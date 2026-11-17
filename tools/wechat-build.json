@@ -1,0 +1,78 @@
+{
+  "platform": "wechatgame",
+  "debug": false,
+  "outputName": "majing-wechat-subpackages",
+  "taskName": "majing-wechat-subpackages",
+  "buildMode": "normal",
+  "mainBundleCompressionType": "subpackage",
+  "packages": {
+    "wechatgame": {
+      "orientation": "portrait",
+      "appid": "touristappid",
+      "buildOpenDataContextTemplate": "",
+      "separateEngine": false,
+      "highPerformanceMode": false,
+      "wasmSubpackage": true
+    }
+  },
+  "name": "Majing",
+  "server": "",
+  "engineModulesConfigKey": "defaultConfig",
+  "buildPath": "project://build",
+  "mangleProperties": false,
+  "md5Cache": false,
+  "skipCompressTexture": false,
+  "sourceMaps": false,
+  "overwriteProjectSettings": {
+    "includeModules": {
+      "gfx-webgl2": "on",
+      "physics": "inherit-project-setting",
+      "physics-2d": "off",
+      "dragon-bones": "off",
+      "spine": "off",
+      "terrain": "off",
+      "tiled-map": "off",
+      "video": "off",
+      "webview": "off",
+      "particle": "off",
+      "particle-2d": "off",
+      "marionette": "off",
+      "skeletal-animation": "off",
+      "light-probe": "off"
+    },
+    "macroConfig": {
+      "cleanupImageCache": "inherit-project-setting"
+    }
+  },
+  "nativeCodeBundleMode": "wasm",
+  "polyfills": {
+    "asyncFunctions": true
+  },
+  "experimentalEraseModules": false,
+  "startSceneAssetBundle": false,
+  "bundleConfigs": [],
+  "inlineEnum": true,
+  "useBuiltinServer": false,
+  "md5CacheOptions": {
+    "excludes": [],
+    "includes": [],
+    "replaceOnly": [],
+    "handleTemplateMd5Link": true
+  },
+  "mainBundleIsRemote": false,
+  "useSplashScreen": true,
+  "bundleCommonChunk": false,
+  "packAutoAtlas": true,
+  "startScene": "6f81ed5b-0a4a-4ffc-b7d0-fabc1906c359",
+  "scenes": [
+    {
+      "url": "db://assets/scenes/Main.scene",
+      "uuid": "6f81ed5b-0a4a-4ffc-b7d0-fabc1906c359"
+    }
+  ],
+  "wasmCompressionMode": false,
+  "binGroupConfig": {
+    "threshold": 16,
+    "enable": false
+  }
+}

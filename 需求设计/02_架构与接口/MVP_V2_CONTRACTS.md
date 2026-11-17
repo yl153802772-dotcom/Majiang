@@ -1,6 +1,20 @@
+> 2026-11-11 道具增补。`use-tool` 携带当前局号、道具类型和可选的当帧牌桌姿态。`tool-used` 给出实际受影响的 BlockID。磁铁继续走选牌与串行结算。移出和翻面只更新目标块的落位。洗牌可替换桌面牌面和位置，保持在槽、已凑副、已消除的牌与实体库存。拒绝时不提交牌局变更。
+
+> 2026-11-11 当前增补：运动选牌与正式落稳协议沿用。取消 `tail-rebuilt`。`endgame-planned` 的 `changes` 最多一项，且 `before/after` 只有一个实体牌面不同。`route` 必须经过真实规则验证，`retained` 为空。若无此事件，则按实际结算继续，剩牌原位保留。表现层依事务和事件顺序驱动单实例特效，牌局立即提交。
+
+> 2026-11-11 TABLE-FLOW-06 历史增补：运动中的选牌可携带本 revision 的完整桌牌姿态，姿态与选牌同事务；正式落稳的 `settle-layout` 仍需通过实体相交校验。该批曾保留局部重组与网格兜底，已由上条覆盖。见[该批验证](../../docs/reports/TABLE-FLOW-06.md)。
+
+> 2026-11-11 ENGINE-PHYSICS-05：负责人退回手写开场后，Main改用Cocos原有Ammo/Bullet，最多24个活动刚体，低速/无穿插后停放，真实撞击与抽牌排队唤醒；不强制回预设落点。新局沿外圈自由落牌，同局重组先安排安全出生位、固定朝向后做短原生落稳，允许水平让位。实际姿态/角度经GameSession校验再用于命中，严格七格及endless-v4/888-v10不变。旧MahjongRigidTable/3.6秒强制归位仅作历史，不是当前Main运行路径。Web五档通关、356游戏测试通过；人工视觉、编辑器GUI、微信/真机仍待验。详见[报告与人工表](../../docs/reports/ENGINE-PHYSICS-05.md)。
+
+> 2026-11-10 TABLE-CONTACT-03当前执行口径：严格七格，吃碰杠胡/听牌均不得超额入槽；6格+双块必拒绝，拒绝保持revision不变。历史“虚拟入槽/可救”描述由此覆盖。生成endless-v4、固定888-v10，保留存档关号，拒绝旧内容版本回放。受限手写物理须以同一倾斜支撑平面、OBB与四元数同步呈现/命中；没有承重侧立牌托住悬空斜牌的固定假姿态。透明字面不改色，牌壳PBR关闭自发光，光照以Main与Bootstrap一致配置为准。新增108严格容量规划回归，五档以本轮报告为准。
+
+> 2026-11-05最新LEVEL-02增补：生成模式endless-v2，普通组合尾局防护、活牌重组与retired载体/实体张数审计、编辑器异步销毁约定，以[无限关卡规范](../02_架构与接口/无限关卡与难度_V1.md)顶部为准；历史固定关条目仅作回归，不将旧“只胡后检查”或“历史定义长度等于实体张数”用于新模式。
+
 # MVP V2 接口与数据约定
 
-日期：2026-10-25。历史契约版本 V2.1；当前契约版本 V2.3（R0.2 将牌同组残块清理与诊断隔离）。配合 `需求设计/02_架构与接口/MVP_GAME_ARCHITECTURE_V2.md`，是编码契约而非已存在 API。
+> 2026-11-01 RULE-FIX-01已实现：吃/碰/杠要求底槽两个整块相邻。胡牌结算先模拟清除并验证剩余完整路线；先保留原牌，再尝试少量改牌，必要时少清大招组并保留本次待清除实体作为配牌，修复单双块配比。总张数、BlockID、双块整体和每种牌最多四张守恒；不自动删除孤牌，不复活历史removed。保留组标记reassembled，everBroken历史保留，不重新获得原始完整组资格。正式关卡ensureSolvableAfterWin=true。每次提交的规划都有完整合法路线；这不表示玩家任意误操作均获胜。108张为纯算法样本，未扩展正式关卡和平台验收。
+
+日期：2026-10-25。历史契约版本 V2.1；当前契约版本 V2.9（八型规则；保留R0.2、直接遮挡及仅吃相邻）。配合 `需求设计/02_架构与接口/MVP_GAME_ARCHITECTURE_V2.md`，是编码契约而非已存在 API。
 状态更新（2026-10-26）：核心数据、规则、会话与表现已有实现，本文是当前公共契约基线；具体API须和实际源码及测试核对，不把设计签名当成逐字实现清单。可增加私有辅助函数，不可擅自改变业务语义/依赖方向；后续物理等能力不能据此自动视为已实现。阶段状态见[项目进度](../项目进度.md)。
 
 ## 1. 文件归属
@@ -51,11 +65,14 @@ type BlockDefinition =
       readonly kind: 'single'; readonly cards: readonly [Card] }
   | { readonly id: BlockID; readonly groupId: GroupID;
       readonly kind: 'identicalPair' | 'sequencePair'; readonly cards: readonly [Card, Card] };
+interface MahjongPilePose { readonly x:number;readonly y:number;readonly width:number;readonly depth:number;readonly tilt:number;readonly angle:number;readonly rotation?:readonly [number,number,number,number]; }
 interface Placement {
   readonly blockId: BlockID;
   readonly x: number; readonly y: number; // 左上原点，块中心，设计像素
   readonly layer: 1 | 2 | 3;
-  readonly blockedBy: readonly GroupID[];
+  readonly blockedBy: readonly GroupID[]; // 历史组锁兼容；当前不作为输入权威
+  readonly pile?:MahjongPilePose;
+  readonly coveredBy?: readonly BlockID[]; // v4必须提供；直接上盖离开board立即解锁
 }
 interface GroupDefinition {
   readonly id: GroupID;
@@ -63,6 +80,7 @@ interface GroupDefinition {
 }
 interface LevelDefinition {
   readonly id: '888'; readonly contentVersion: string;
+  readonly concealedBlocks?: Readonly<Record<BlockID, 'back' | 'edge'>>;
   readonly blocks: readonly BlockDefinition[];
   readonly groups: readonly GroupDefinition[];
   readonly placements: readonly Placement[];
@@ -71,7 +89,7 @@ interface LevelDefinition {
 
 静态配置无完整组“吃/碰/杠/将”强制锁定字段；组表的类型用于内容校验，不限制跨组组合。
 若校验用参考组类型，不能让 CombinationResolver 以它替代真实牌面计算。
-contentVersion 当前为 `888-v3`（R0.2 将牌同组残块清理规则升版）；表现调参不改它；牌池/布局/规则再改动须负责人批准并升版。
+contentVersion 当前为 `888-v9`（八型规则升版）；表现调参不改它；牌池/布局/规则再改动须负责人批准并升版。
 LevelValidator 除静态检查外，完整推荐回放由 Application 测试调用，避免 Domain 导入 Application 形成环。
 
 ## 3. 会话最小接口
@@ -79,6 +97,7 @@ LevelValidator 除静态检查外，完整推荐回放由 Application 测试调�
 ~~~ts
 type GamePhase = 'Collecting' | 'Tenpai' | 'Won' | 'Lost';
 type GameCommand =
+  | {readonly kind:'settle-layout';readonly sessionId:string;readonly baseRevision:number;readonly tiles:readonly {readonly id:BlockID;readonly pose:MahjongPilePose}[]}
   | { readonly kind: 'select'; readonly sessionId: string; readonly blockId: BlockID }
   | { readonly kind: 'restart'; readonly sessionId: string };
 type RejectReason = SelectionRejection | 'stale-session' | 'busy';
@@ -140,7 +159,7 @@ GameSnapshot 至少包含：
 | `combination-resolved` | 类型、两 BlockID、完整 cards、是否进入计番区 | 不从动画回调增加副牌 |
 | `phase-changed` | from/to | 不靠动画切状态 |
 | `ultimate-resolved` | effectId、番型、完整四副一将冻结副本、目标组及每组两块、配置设计位置 | 不从当前 UI 反算番型/目标 |
-| `board-unlocked` | newlySelectable BlockID | 不修改 blockedBy 图 |
+| `board-unlocked` | newlySelectable BlockID | 不修改 coveredBy 图 |
 | `session-ended` | Won/Lost、原因 | 不延迟数据胜负 |
 | `session-restarted` | oldSessionId/newSessionId | 不接收旧局完成回调 |
 
@@ -161,8 +180,13 @@ type SelectionRejection = 'terminal' | 'unknown-block' | 'not-on-board' |
   'blocked' | 'locked' | 'insufficient-space';
 type GroupIntegrity = 'intact' | 'broken' | 'removed';
 type MeldKind = 'chi' | 'peng' | 'kong';
-type Fan = 'qingyise' | 'pengpenghu' | 'pinghu';
+type Fan = 'sigang' | 'qingpeng' | 'qingyise' | 'quandaiyao' | 'yitiaolong' | 'pengpenghu' | 'duanyaojiu' | 'pinghu';
 type FanResult =
+  | { readonly fan: 'sigang'; readonly power: 5 }
+  | { readonly fan: 'qingpeng'; readonly power: 5 }
+  | { readonly fan: 'quandaiyao'; readonly power: 3 }
+  | { readonly fan: 'yitiaolong'; readonly power: 3 }
+  | { readonly fan: 'duanyaojiu'; readonly power: 2 }
   | { readonly fan: 'qingyise'; readonly power: 5 }
   | { readonly fan: 'pengpenghu'; readonly power: 2 }
   | { readonly fan: 'pinghu'; readonly power: 1 };
@@ -220,6 +244,7 @@ type TerminalState =
   | { readonly outcome: 'Lost'; readonly reason: 'full-buffer-stable' }
   | null;
 interface BoardBlockSnapshot {
+  readonly concealed?: 'back' | 'edge'; // 桌面隐藏，选取后底槽揭示
   readonly definition: BlockDefinition;
   readonly placement: Placement;
   readonly selectable: boolean;
@@ -335,7 +360,7 @@ declare function applyCombination(position: RulesPosition, candidate: MatchCandi
 declare function canSelect(position: RulesPosition, blockId: BlockID): SelectionProbe;
 declare function canVirtualInsert(position: RulesPosition, blockId: BlockID): SelectionProbe;
 declare function calculateFan(hand: WinningHand): FanResult;
-declare function selectUltimateTargets(position: RulesPosition, limit: 1 | 2 | 5): readonly UltimateTarget[];
+declare function selectUltimateTargets(position: RulesPosition, limit: 1 | 2 | 3 | 5): readonly UltimateTarget[];
 declare function evaluateTerminal(position: RulesPosition): {
   readonly terminal: TerminalState; readonly stalled: boolean;
 };
@@ -347,7 +372,7 @@ HandResolver.applyCombination；BoardRules.canSelect；TerminalRules.canVirtualI
 UltimateResolver.calculateFan/selectUltimateTargets；GameState.assertPositionInvariants。
 
 - validateLevel 返回全部问题，空数组才有效；不自动修配置。
-- canSelect 只做终局/牌存在/board/blockedBy/逻辑锁验证；canVirtualInsert 额外做实际容量与新块成组模拟，即使容量未满也必须先通过 canSelect，不提交任何状态。
+- canSelect 只做终局/牌存在/board/coveredBy/逻辑锁验证（undefined仅用于历史组锁fixture）；canVirtualInsert 额外做实际容量与新块成组模拟，即使容量未满也必须先通过 canSelect，不提交任何状态。
 - chooseCandidate 在内部用同一枚举器和已定比较器选唯一候选；newBlockId=null 表示稳定扫描阶段。
 - applyCombination 只接受当前 position 中的合法候选，返回新的事务中间态、是否进入计番区和可选的完整胡牌快照。第四副瞬胡也在此检查既有对子；消费本手、番型/目标与大招清除由 GameSession 的下一步骤完成。
 - 中间态不得作为 getSnapshot 的结果暴露；GameSession 必须完成稳定扫描、大招和终局后才提交。
@@ -376,3 +401,27 @@ GameRoot：`mount(session, sceneScope) / pause / resume / unmount`；统一由 B
 
 上述公共接口要改变时，在当前批次报告原因、影响模块和需同步的用例，获得负责人批准后同步文档与调用方。局部私有函数拆分无需冒充需求变更，但仍受该批文件范围约束。
 尚未实现的 API 不承诺兼容旧游戏；通用框架已经通过的公共面不得为了麻将随意破坏。
+
+TABLE-PHYSICS-02：concealed为桌面表现约束，GameSession对隐藏牌输出highlight=none；UI不暴露真实牌面提示。普通select命令直接入槽，未新增flip命令。运动不改状态，落定后恢复输入。
+
+## TABLE-DYNAMIC-03 动态落稳接口（V2.7）
+
+新增命令：`{kind:'settle-layout',sessionId,baseRevision,tiles:[{id,pose}]}`。pose含x/y/width/depth/angle/tilt，可选归一化四元数rotation:[x,y,z,w]；全部为纯数据，Application不引用cc。Placement.pile保存落稳姿态；board快照复制冻结，ReplaySummary.layout保存实际姿态。重复/缺失/未知ID、过期revision、非法数值和四元数拒绝busy；成功revision+1，返回新快照和空事件集。该命令不代表自动选择或自动消牌。
+
+主表现使用Ammo现有引擎后端，代理位置/四元数原样投影；禁止将欧拉角回写到活跃刚体。隐藏状态也从牌面实际法线推导，不能让倾倒后的暗牌泄露提示。
+
+GameSnapshot.moveCount单独累计接受的select，settle-layout不计玩家步数；重开清零。revision继续标识所有已提交事务，不能拿revision当操作步数。
+
+V2.8：配方相邻限制仅对chi生效，peng/kong/pair不要求相邻；枚举器/比较器仍唯一。虚拟入槽复用同一枚举器，因此跨位置碰/杠可解除新增块导致的临时超容量，稳定满七失败未改。版本888-v8。
+
+V2.9 / 888-v9：八型优先级为四杠、清碰、清一色、全带幺、一条龙、碰碰胡、断幺九、平胡；威力5/5/5/3/3/2/2/1。makeUltimateSnapshot接收完整FanResult受约束联合，不可把未知类型退化成平胡。回放继承Fan联合，旧内容版本不混用。实际清除仍由targets和残局规划确定。
+
+
+## 2026-11-05 LEVEL-01 · 新生成模式增量
+
+已批准并实现递增关卡、360秒计时、gapPair、最高324张、按局库存及一体双块。新模式接口和职责见[无限关卡V1](无限关卡与难度_V1.md)；旧888 DTO/48张条款为固定回归依据，不限制新模式。GameSession独占写入，HUD/动画不计算胜负；Framework保持不变。跨关回放必须显式登记下一关配置。实际平台验证见[交付报告](../../docs/reports/LEVEL-01.md)，不代签微信/真机。
+
+
+## 2026-11-10 · TABLE-CONTACT-02实施增量
+
+生成关endless-v3大残局允许零实体退休载体扩容，并通过transfers将仍存活实体重新组合；库存总张数不变，历史消除不复活。动态inventory.blockIds/groupIds才是当前有效载体集合，不能假定初始化ID集合恒定。重组按配方重新配组、标记reassembled/everBroken，失去旧完整组的大招资格；真实位置来自pile，layer仅兼容组元数据。GameSession同事务发送tail-rebuilt与endgame-planned，表现层不得自行改牌或判胜。48～324张的构造只有经真实规则逐步证明Won才提交；必要时保留本次待清除手牌，不自动清孤牌。详见docs/reports/TABLE-CONTACT-02.md。透明字面使用glyphs_alpha与共享unlit材质，禁止再按锁定/听牌状态调暗字面。

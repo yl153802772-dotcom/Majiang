@@ -1,9 +1,15 @@
+import {EngineMahjongTable} from './EngineMahjongTable';
+import {MahjongGeometry} from '../../Domain/MahjongGeometry';
+import type {MahjongPilePose} from '../../Domain/MahjongGeometry';
+import { MahjongNeighbourMotion } from './MahjongNeighbourMotion';
 /**
- * 桌面白膜层：32 个有厚度的 3D 牌块 + 2D 系统字体牌面 + 可选描边。
- * 双重表达只读快照；文字遮挡只是显示裁剪，不改变 blockedBy。
+ * 桌面层：Main使用一体3D麻将与引擎刚体，旧白膜仅供兼容验证。
+ * 物理姿态经GameSession验证后同步遮挡/命中；表现不直接改配方、库存或胜负。
  */
 
 import {
+    isValid,
+    Camera,
     Color,
     Director,
     Graphics,
@@ -12,6 +18,7 @@ import {
     Material,
     Mesh,
     Node,
+    Quat,
     UITransform,
     UIOpacity,
     director,
@@ -25,6 +32,12 @@ import { LEVEL_888 } from '../../Config/Level888';
 import { BLOCK_VISUALS, COLORS } from '../../Config/PresentationConfig';
 import type { TableProjector } from '../TableProjector';
 import { BlockView } from './BlockView';
+import { MahjongModels } from './MahjongModels';
+import type { MahjongArt } from './MahjongModels';
+import { MahjongBlockView } from './MahjongBlockView';
+import { createMahjongEntrance, MahjongEntranceStyle } from './MahjongEntrance';
+import type { MahjongEntranceEffect, MahjongEntranceFactory } from './MahjongEntrance';
+import { getMahjongPilePose, hitMahjongPile } from './MahjongPileLayout';
 
 function colorFromHex(hex: string): Color {
     return new Color().fromHEX(hex);
@@ -33,7 +46,7 @@ function colorFromHex(hex: string): Color {
 function makeUnlitMaterial(hex: string): Material {
     const material = new Material();
     const construction = new LifecycleScope();
-    const transferred = construction.track(() => material.destroy());
+    const transferred = construction.track(() => { if(isValid(material,true))material.destroy(); });
     try {
         material.initialize({ effectName: 'builtin-unlit' });
         material.setProperty('mainColor', colorFromHex(hex));
@@ -65,6 +78,7 @@ export class BoardResources {
     private static releasedMeshes = 0;
     private static releasedMaterials = 0;
 
+    readonly artwork: MahjongModels | null;
     readonly mesh: Mesh;
     readonly normalMaterial: Material;
     readonly dimMaterial: Material;
@@ -72,13 +86,22 @@ export class BoardResources {
     private released = false;
     private readonly lifetime = new LifecycleScope();
 
-    constructor() {
+    constructor(art?: MahjongArt) {
         try {
+            this.artwork = art ? new MahjongModels(art) : null;
+            if (this.artwork) {
+                this.lifetime.add(() => this.artwork!.dispose());
+                this.mesh = this.artwork.neutralMesh;
+                this.normalMaterial = this.artwork.normalMaterial;
+                this.dimMaterial = this.artwork.dimMaterial;
+                this.edgeMaterial = this.artwork.edgeMaterial;
+                return;
+            }
             this.mesh = utils.MeshUtils.createMesh(primitives.box({ width: 1, height: 1, length: 1 }));
             BoardResources.liveMeshes++;
             BoardResources.createdMeshes++;
             this.lifetime.add(() => {
-                if (this.mesh.isValid) this.mesh.destroy();
+                if (isValid(this.mesh, true)) this.mesh.destroy();
                 BoardResources.liveMeshes--;
                 BoardResources.releasedMeshes++;
             });
@@ -95,7 +118,7 @@ export class BoardResources {
         BoardResources.liveMaterials++;
         BoardResources.createdMaterials++;
         this.lifetime.add(() => {
-            if (material.isValid) material.destroy();
+            if (isValid(material, true)) material.destroy();
             BoardResources.liveMaterials--;
             BoardResources.releasedMaterials++;
         });
@@ -103,13 +126,14 @@ export class BoardResources {
     }
 
     static counts(): BoardResourceCounts {
+        const art = MahjongModels.counts();
         return {
-            liveMeshes: BoardResources.liveMeshes,
-            liveMaterials: BoardResources.liveMaterials,
-            createdMeshes: BoardResources.createdMeshes,
-            createdMaterials: BoardResources.createdMaterials,
-            releasedMeshes: BoardResources.releasedMeshes,
-            releasedMaterials: BoardResources.releasedMaterials,
+            liveMeshes: BoardResources.liveMeshes + art.liveMeshes,
+            liveMaterials: BoardResources.liveMaterials + art.liveMaterials,
+            createdMeshes: BoardResources.createdMeshes + art.createdMeshes,
+            createdMaterials: BoardResources.createdMaterials + art.createdMaterials,
+            releasedMeshes: BoardResources.releasedMeshes + art.releasedMeshes,
+            releasedMaterials: BoardResources.releasedMaterials + art.releasedMaterials,
         };
     }
 
@@ -169,17 +193,40 @@ function placeAtDesign(projector: TableProjector, node: Node, x: number, y: numb
 
 export class BoardView {
     private readonly projector: TableProjector;
+    private tableParent:Node;
     private readonly resources: BoardResources;
-    private readonly views = new Map<BlockID, BlockView>();
-    private readonly labelRoot: Node;
+    private readonly views = new Map<BlockID, BlockView | MahjongBlockView>();
+    private readonly labelRoot: Node | null;
     private readonly labels = new Map<BlockID, readonly [Label, Label]>();
-    private readonly highlightRoot: Node;
-    private readonly highlight: Graphics;
+    private readonly highlightRoot: Node | null;
+    private readonly highlight: Graphics | null;
     private lastSnapshot: GameSnapshot | null = null;
+    private rigid:EngineMahjongTable|null=null;
+    private inputSnapshot:GameSnapshot|null=null;
+    private opened=false;
+    private dealSessionId:string|null=null;
+    /** 中文注释：命中只使用最新事实快照，视觉暂留的牌不能再被选择。 */
+    setInputSnapshot(snapshot:GameSnapshot):void{
+        if(this.inputSnapshot===snapshot)return;this.inputSnapshot=snapshot;
+        if(snapshot.board.every(b=>!!b.placement.pile))this.geometry=new MahjongGeometry(snapshot.board.map(b=>({...b.placement.pile!,id:b.definition.id,count:b.definition.cards.length as 1|2})),{left:-100,right:820,top:0,bottom:1280});
+    }
+    get canSelect():boolean{return this.resources.artwork?.art.variants?this.opened:!this.isOpening;}
+    private geometry:MahjongGeometry|null=null;
+    private settled=false;
+    private toolLayout: { readonly ids: ReadonlySet<BlockID>; readonly redeal: boolean } | null = null;
+    private flightCamera:Camera|null=null;
+    private flight:{node:Node;age:number;tilt:number;angle:number;rotation?:readonly [number,number,number,number];from:{x:number;y:number;z:number};to:{x:number;y:number;z:number}}|null=null;
+    private readonly neighbours=new MahjongNeighbourMotion();
+    private readonly entrance:MahjongEntranceEffect|null;
 
-    constructor(tableParent: Node, uiParent: Node, projector: TableProjector, resources: BoardResources) {
-        this.projector = projector;
+    constructor(tableParent: Node, uiParent: Node, projector: TableProjector, resources: BoardResources, entranceFactory?:MahjongEntranceFactory) {
+        this.projector = projector;this.tableParent=tableParent;
         this.resources = resources;
+        this.entrance=resources.artwork?(entranceFactory?.()??createMahjongEntrance(MahjongEntranceStyle.Drop)):null;
+        if (resources.artwork) {
+            this.labelRoot = null; this.highlightRoot = null; this.highlight = null;
+            return; // 中文注释：Main不创建HUD牌面文字、二维框或白膜box占位。
+        }
 
         for (const definition of LEVEL_888.blocks) {
             const view = new BlockView(tableParent, resources.mesh, resources.normalMaterial, resources.dimMaterial, resources.edgeMaterial);
@@ -206,15 +253,60 @@ export class BoardView {
         }
     }
 
+    /** 中文注释：只收缩表现根，快照和牌去向已由会话结算，结束后下一次render恢复。 */
+    shrinkRemoved(entries:readonly BoardBlockSnapshot[],progress:number):void{
+        const k=Math.max(.001,1-Math.min(1,progress));
+        for(const entry of entries)this.views.get(entry.definition.id)?.node.setScale(k,k,k);
+    }
+
     render(snapshot: GameSnapshot): void {
+        const newSession=this.lastSnapshot?.sessionId!==snapshot.sessionId;
+        const previous=this.lastSnapshot;
         this.lastSnapshot = snapshot;
         const boardEntries = snapshot.board;
+        if(this.resources.artwork&&newSession){
+            for(const v of this.views.values())v.dispose();this.views.clear();this.rigid?.clear();
+            for(const entry of boardEntries){const model=new MahjongBlockView(this.tableParent,this.resources.artwork,true);model.bind(entry.definition.id,entry.definition);this.views.set(entry.definition.id,model);}
+        }
         const entryById = new Map(boardEntries.map(entry => [entry.definition.id, entry]));
 
         for (const [blockId, view] of this.views) {
             const entry = entryById.get(blockId);
-            if (entry) view.render(entry, this.projector);
+            if (entry) {view.node.setScale(1,1,1);view.render(entry, this.projector);}
             else view.reset();
+        }
+        if (this.resources.artwork) {
+            if(this.resources.artwork.art.variants){
+                if(!this.rigid)this.rigid=new EngineMahjongTable(this.tableRootForRigid(),this.projector);
+                const toTile=(entry:BoardBlockSnapshot)=>{const id=entry.definition.id;return{id,concealed:entry.concealed,count:entry.definition.cards.length as 1|2,pose:entry.placement.pile??getMahjongPilePose(id),apply:(pose:MahjongPilePose,visible=true)=>{const v=this.views.get(id) as MahjongBlockView;v.setPose(pose,this.projector);v.node.active=visible;}};};
+                if(newSession){this.opened=false;this.cancelFlight();this.settled=false;const opening=this.dealSessionId!==snapshot.sessionId;this.dealSessionId=snapshot.sessionId;this.rigid.start(boardEntries.map(toTile),opening);}
+                else if (this.toolLayout) {
+                    const { ids, redeal } = this.toolLayout;
+                    this.toolLayout = null;
+                    const tiles = boardEntries.filter(entry => ids.has(entry.definition.id)).map(toTile);
+                    if (redeal) {
+                        this.opened = false;
+                        this.settled = false;
+                        this.cancelFlight();
+                        this.rigid.start(tiles);
+                    } else {
+                        this.rigid.applyToolLayout(tiles);
+                    }
+                } else if(previous){const ids=new Set(boardEntries.map(e=>e.definition.id)),removed=previous.board.filter(e=>!ids.has(e.definition.id)).map(e=>e.definition.id);if(removed.length)this.rigid.remove(removed);}
+                if(this.rigid.running){
+                    // 中文注释：HUD秒跳/事件重绘不得把活动刚体瞬间拉回旧快照姿态。
+                    for(const p of this.rigid.poses()){const v=this.views.get(p.id) as MahjongBlockView|undefined;if(v&&this.rigid.isRevealed(p.id)){v.setPose(p.pose,this.projector);v.node.active=true;}}
+                    const visibleFacts=new Set((this.inputSnapshot?.board??boardEntries).map(e=>e.definition.id));
+                    for(const [id,view]of this.views)if(visibleFacts.has(id)&&!this.rigid.isRevealed(id))view.node.active=false;
+                }
+                if(!this.inputSnapshot&&boardEntries.every(e=>!!e.placement.pile))this.geometry=new MahjongGeometry(boardEntries.map(e=>({...e.placement.pile!,id:e.definition.id,count:e.definition.cards.length as 1|2})),{left:-100,right:820,top:0,bottom:1280});
+            } else {
+                const target=(id:string)=>{const pose=getMahjongPilePose(id);return{id,x:pose.x,y:pose.y,depth:pose.depth,apply:(this.views.get(id) as MahjongBlockView).applyMotion};};
+                if(newSession)this.neighbours.finish();
+                else if(previous&&previous.revision!==snapshot.revision){const ids=new Set(boardEntries.map(e=>e.definition.id));const removed=previous.board.filter(e=>!ids.has(e.definition.id)).map(e=>target(e.definition.id));if(removed.length)this.neighbours.start(removed,boardEntries.map(e=>target(e.definition.id)));}
+                if(newSession)this.entrance!.start(boardEntries.map(entry=>{const id=entry.definition.id,pose=getMahjongPilePose(id);return{id,depth:pose.depth,x:pose.x,apply:(this.views.get(id) as MahjongBlockView).applyMotion};}));
+            }
+            return;
         }
         for (const pair of this.labels.values()) {
             pair[0].node.active = false;
@@ -250,25 +342,103 @@ export class BoardView {
             visibleLabels[index].label.node.setSiblingIndex(index);
         }
 
-        this.highlight.clear();
+        this.highlight!.clear();
         for (const entry of boardEntries) {
             if (!entry.selectable) continue;
             const width = entry.definition.cards.length === 2 ? BLOCK_VISUALS.doubleWidth : BLOCK_VISUALS.singleWidth;
             const art = this.projector.logicalToArt(entry.placement.x, entry.placement.y);
             const center = this.projector.designToLocal(art.x, art.y);
-            this.highlight.strokeColor = colorFromHex(
+            this.highlight!.strokeColor = colorFromHex(
                 entry.highlight === 'winning-pair' ? COLORS.winningPairOutline
                     : entry.highlight === 'tenpai-match' ? COLORS.tenpaiMatchOutline
                         : COLORS.selectableOutline,
             );
-            this.highlight.lineWidth = 2.5;
-            this.highlight.rect(center.x - width / 2, center.y - BLOCK_VISUALS.height / 2, width, BLOCK_VISUALS.height);
-            this.highlight.stroke();
+            this.highlight!.lineWidth = 2.5;
+            this.highlight!.rect(center.x - width / 2, center.y - BLOCK_VISUALS.height / 2, width, BLOCK_VISUALS.height);
+            this.highlight!.stroke();
         }
     }
 
+    // 胡牌收尾可以继续画缩退动画，移除碰撞体时保持幸存牌的现有位置。
+    retireHuTargets(ids: readonly BlockID[]): void { this.rigid?.remove(ids, false); }
+    applyToolLayout(ids: readonly BlockID[], redeal: boolean): void {
+        if (this.resources.artwork?.art.variants) this.toolLayout = { ids: new Set(ids), redeal };
+    }
     refreshLayout(): void {
         if (this.lastSnapshot) this.render(this.lastSnapshot);
+    }
+
+    get isOpening():boolean {return !!this.flight||!!this.rigid?.running||(this.entrance?.running??false)||this.neighbours.running;}
+    get motionStats(){return this.entrance?.stats??null;}
+    update(dt:number):void {this.entrance?.update(dt);this.neighbours.update(dt);if(this.rigid?.update(dt)){this.settled=true;this.opened=true;}
+        if(this.flight){this.syncFlightCamera();const f=this.flight;f.age+=Math.min(dt,.05);const t=Math.min(1,f.age/.16),q=1-Math.pow(1-t,3);if(f.rotation){const sign=f.rotation[3]<0?-1:1,v=f.rotation.map((n,i)=>n*sign*(1-q)+(i===3?q:0)),d=Math.hypot(...v);f.node.setRotation(new Quat(v[0]/d,v[1]/d,v[2]/d,v[3]/d));}else f.node.setRotationFromEuler(f.tilt*(1-q),0,f.angle*(1-q));f.node.setPosition(f.from.x+(f.to.x-f.from.x)*q,f.from.y+(f.to.y-f.from.y)*q,f.from.z+(f.to.z-f.from.z)*q+Math.sin(t*Math.PI)*.22);if(t===1)this.cancelFlight();}}
+    hitTest(x:number,y:number):BlockID|null {
+        const snapshot=this.inputSnapshot??this.lastSnapshot;if(!snapshot||!this.canSelect)return null;
+        const live=this.takeMovingLayout();
+        if(live){
+            const poses=new Map(live.map(t=>[t.id,t.pose]));
+            const tiles=snapshot.board.flatMap(b=>{const id=b.definition.id,p=poses.get(id);return p?[{...p,id,count:b.definition.cards.length as 1|2}]:[];});
+            return new MahjongGeometry(tiles,{left:-100,right:820,top:0,bottom:1280}).hit(snapshot.board,x,y);
+        }
+        return this.geometry?this.geometry.hit(snapshot.board,x,y):hitMahjongPile(snapshot.board,x,y);
+    }
+
+    private tableRootForRigid():Node {return this.views.values().next().value!.node.parent!;}
+    get isFlying(){return !!this.flight;}
+    takeMovingLayout(){return this.opened&&this.rigid?.running?this.rigid.poses():null;}
+    takeSettled(){if(!this.settled)return null;this.settled=false;return this.rigid!.poses();}
+    pausePhysics(){this.rigid?.pause();if(this.flightCamera?.node&&this.flightCamera.node.isValid!==false)this.flightCamera.enabled=false;}
+    resumePhysics(){this.rigid?.resume();if(this.flightCamera&&this.flight)this.flightCamera.enabled=true;}
+
+    /** 中文注释：回首页时回收本局刚体和牌节点，保留场景共享资源供下一局复用。 */
+    clearRound(): void {
+        this.cancelFlight();
+        this.rigid?.clear();
+        this.entrance?.finish();
+        this.neighbours.finish();
+        this.opened = this.settled = false;
+        this.toolLayout = null;
+        this.lastSnapshot = this.inputSnapshot = this.geometry = null;
+        if (this.resources.artwork) {
+            for (const tile of this.views.values()) tile.dispose();
+            this.views.clear();
+        } else {
+            for (const tile of this.views.values()) tile.reset();
+        }
+    }
+    cancelFlight(): void {
+        if (this.flightCamera?.node && this.flightCamera.node.isValid !== false) this.flightCamera.enabled = false;
+        if (!this.flight) return;
+        if (isValid(this.flight.node, true)) {
+            this.flight.node.active = false;
+            this.flight.node.destroy();
+        }
+        this.flight = null;
+    }
+    fly(entry:BoardBlockSnapshot,target:{x:number;y:number}):void{
+        const models=this.resources.artwork;if(!models?.art.variants)return;this.cancelFlight();
+        this.ensureFlightCamera();
+        const root=new Node('FlyingMahjong');this.tableRootForRigid().addChild(root);
+        const pose=entry.placement.pile??getMahjongPilePose(entry.definition.id);
+        const highest=Math.max(pose.depth,...(this.lastSnapshot?.board.map(b=>b.placement.pile?.depth??0)??[]))/100+.8;
+        const from=this.projector.designToWorld(pose.x,pose.y,highest),to=this.projector.designToWorld(target.x,target.y,highest);
+        const owner=models;
+        if(!owner){root.destroy();return;}
+        const cards=entry.definition.cards.length===2?[owner.createJoined(root,entry.definition.cards)]:[owner.createCard(root,entry.definition.cards[0])];
+        for(const c of cards){const scale=this.projector.designToWorldScale(70)/.028;c.root.setScale(scale,scale,scale);c.edgeNode.active=false;c.shadowNode.active=false;}
+        const layer=(node:Node):void=>{node.layer=1<<21;for(const child of node.children)layer(child);};layer(root);
+        root.setPosition(from.x,from.y,from.z);if(pose.rotation)root.setRotation(new Quat(...pose.rotation));else root.setRotationFromEuler(pose.tilt,0,pose.angle);this.flight={node:root,age:0,tilt:pose.tilt,angle:pose.angle,rotation:pose.rotation,from,to};
+    }
+
+    private ensureFlightCamera():void {
+        if(!this.flightCamera){const source=this.projector.getCamera();if(!source)throw new Error('Flight requires board camera');
+            const n=new Node('MahjongFlightCamera');source.node.parent!.addChild(n);this.flightCamera=n.addComponent(Camera);
+            this.flightCamera.priority=30;this.flightCamera.visibility=1<<21;this.flightCamera.clearFlags=Camera.ClearFlag.DEPTH_ONLY;
+        }this.syncFlightCamera();this.flightCamera.enabled=true;
+    }
+    private syncFlightCamera():void {const source=this.projector.getCamera(),camera=this.flightCamera;if(!source||!camera)return;
+        camera.projection=source.projection;camera.orthoHeight=source.orthoHeight;camera.near=source.near;camera.far=source.far;camera.rect=source.rect;
+        camera.node.setWorldPosition(source.node.worldPosition);camera.node.setWorldRotation(source.node.worldRotation);
     }
 
     private isLabelOccluded(
@@ -296,9 +466,13 @@ export class BoardView {
     }
 
     dispose(): void {
+        this.entrance?.dispose();
+        this.rigid?.dispose();this.cancelFlight();if(this.flightCamera){if(isValid(this.flightCamera.node,true))this.flightCamera.node.destroy();this.flightCamera=null;}
+        this.neighbours.dispose();
+        this.lastSnapshot=null;
         for (const view of this.views.values()) view.dispose();
         this.views.clear();
-        this.labelRoot.destroy();
-        this.highlightRoot.destroy();
+        if (isValid(this.labelRoot, true)) this.labelRoot!.destroy();
+        if (isValid(this.highlightRoot, true)) this.highlightRoot!.destroy();
     }
 }

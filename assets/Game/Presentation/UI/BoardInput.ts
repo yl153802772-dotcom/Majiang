@@ -47,6 +47,8 @@ export interface BoardInputOptions {
     readonly onReject?: (reason: RejectReason) => void;
     readonly onSample?: (sample: TouchSample) => void;
     readonly now?: () => number;
+    /** Main散落牌堆按实际旋转牌面命中；旧矩形模式仅用于兼容路径。 */
+    readonly hitTest?: (designX:number,designY:number)=>BlockID|null;
 }
 
 const SLIDE_CANCEL_DESIGN = 12;
@@ -63,6 +65,7 @@ export class BoardInput {
     private readonly onReject?: (reason: RejectReason) => void;
     private readonly onSample?: (sample: TouchSample) => void;
     private readonly clock: () => number;
+    private readonly hitTestOverride?:BoardInputOptions['hitTest'];
     private node: TouchTargetLike | null = null;
     private enabled = true;
     private activeId: number | null = null;
@@ -83,6 +86,7 @@ export class BoardInput {
         this.onReject = options.onReject;
         this.onSample = options.onSample;
         this.clock = options.now ?? defaultNow;
+        this.hitTestOverride=options.hitTest;
     }
 
     attach(node: TouchTargetLike): void {
@@ -183,7 +187,7 @@ export class BoardInput {
             ? this.projector.artToLogical(design.x, design.y)
             : design;
 
-        const hit = this.hitTest(logical.x, logical.y);
+        const hit = this.hitTestOverride?this.hitTestOverride(design.x,design.y):this.hitTest(logical.x, logical.y);
         if (!hit) return;
         const result = this.onSelect(hit);
         if (!result.accepted) this.onReject?.(result.reason);

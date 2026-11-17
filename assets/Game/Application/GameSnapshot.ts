@@ -5,7 +5,7 @@
 
 import type { Card } from '../Domain/CardTypes';
 import type { BlockDefinition, BlockID, GroupID } from '../Domain/BlockTypes';
-import type { Placement } from '../Domain/LevelDefinition';
+import type { LevelDefinition,Placement } from '../Domain/LevelDefinition';
 import type {
     GamePhase,
     GroupIntegrity,
@@ -15,6 +15,7 @@ import type {
 
 export interface BoardBlockSnapshot {
     readonly definition: BlockDefinition;
+    readonly concealed?: 'back'|'edge';
     readonly placement: Placement;
     readonly selectable: boolean;
     readonly disabledReason: 'blocked' | 'locked' | 'terminal' | null;
@@ -36,6 +37,8 @@ export interface GroupSnapshot {
 }
 
 export interface BlockAudit {
+    readonly retired?:boolean;
+    readonly tileCount?:number;
     readonly blockId: BlockID;
     readonly location: 'board' | 'buffer' | 'meld' | 'pair' | 'removed';
     readonly enterOrder: number | null;
@@ -44,7 +47,11 @@ export interface BlockAudit {
 export interface GameSnapshot {
     readonly sessionId: string;
     readonly revision: number;
-    readonly levelId: '888';
+    readonly moveCount: number;
+    readonly levelId: string;
+    readonly levelNumber?:number;
+    readonly generation?:LevelDefinition['generation'];
+    readonly remainingSeconds?:number;
     readonly contentVersion: string;
     readonly phase: GamePhase;
     readonly board: readonly BoardBlockSnapshot[];

@@ -1,0 +1,14 @@
+{
+  "ver": "1.2.0",
+  "importer": "directory",
+  "imported": true,
+  "uuid": "8258b955-e4fa-40c4-8ac9-1d7a5beb085a",
+  "files": [],
+  "subMetas": {},
+  "userData": {
+    "isBundle": true,
+    "bundleConfigID": "wechat-local-subpackage",
+    "bundleName": "game-3d",
+    "priority": 1
+  }
+}

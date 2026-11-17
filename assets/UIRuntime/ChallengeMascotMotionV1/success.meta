@@ -1,0 +1,14 @@
+{
+  "ver": "1.2.0",
+  "importer": "directory",
+  "imported": true,
+  "uuid": "d9bf91ab-2081-4e00-92f7-c39656fbe6b3",
+  "files": [],
+  "subMetas": {},
+  "userData": {
+    "isBundle": true,
+    "bundleConfigID": "wechat-local-subpackage",
+    "bundleName": "game-result-success",
+    "priority": 1
+  }
+}

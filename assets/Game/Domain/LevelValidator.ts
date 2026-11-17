@@ -106,7 +106,7 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
         issues.push({ code, path, message });
     };
 
-    if (level.id !== '888') {
+    if (level.id !== '888' && !/^level-[1-9]\d*$/.test(level.id)) {
         add('level-id', 'id', '固定关 ID 必须为 888。');
     }
     if (typeof level.contentVersion !== 'string' || level.contentVersion.length === 0) {
@@ -115,8 +115,12 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
         add('level-content-version', 'contentVersion', '888 关 contentVersion 必须形如 888-v<正整数>。');
     }
 
+    if (level.ensureSolvableAfterWin !== undefined && typeof level.ensureSolvableAfterWin !== 'boolean') add('level-repair-policy', 'ensureSolvableAfterWin', '残局校验开关必须为布尔值。');
     const blocks = Array.isArray(level.blocks) ? level.blocks : [];
     const groups = Array.isArray(level.groups) ? level.groups : [];
+    if(level.concealedBlocks)for(const [id,pose] of Object.entries(level.concealedBlocks)){
+        if(!blocks.some(b=>b.id===id)||(pose!=='back'&&pose!=='edge'))add('concealed-block','concealedBlocks.'+id,'赌牌必须引用现有Block并使用back/edge。');
+    }
     const placements = Array.isArray(level.placements) ? level.placements : [];
     if (!Array.isArray(level.blocks)) add('level-blocks', 'blocks', 'blocks 必须是数组。');
     if (!Array.isArray(level.groups)) add('level-groups', 'groups', 'groups 必须是数组。');
@@ -169,7 +173,7 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
         }
 
         const kind = block.kind;
-        if (kind !== 'single' && kind !== 'identicalPair' && kind !== 'sequencePair') {
+        if (kind !== 'single' && kind !== 'identicalPair' && kind !== 'sequencePair' && kind !== 'gapPair') {
             add('block-kind', `${blockPath}.kind`, '未知 Block 类型。');
             continue;
         }
@@ -181,10 +185,10 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
         if (kind === 'identicalPair' && valid !== null && valid.length === 2 && !cardsEqual(valid[0], valid[1])) {
             add('block-pair-not-identical', `${blockPath}.cards`, '同牌双块的两张牌必须完全相同。');
         }
-        if (kind === 'sequencePair' && valid !== null && valid.length === 2) {
+        if ((kind === 'sequencePair' || kind === 'gapPair') && valid !== null && valid.length === 2) {
             if (valid[0].suit !== valid[1].suit) {
                 add('block-sequence-suit', `${blockPath}.cards`, '顺子双块的两张牌必须同花色。');
-            } else if (valid[0].rank + 1 !== valid[1].rank) {
+            } else if (valid[0].rank + (kind==='gapPair'?2:1) !== valid[1].rank) {
                 add('block-sequence-order', `${blockPath}.cards`, '顺子双块必须是 1-2 至 8-9 的升序连续牌。');
             }
         }
@@ -259,7 +263,7 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
         } else {
             placementByBlock.set(placement.blockId, placement);
         }
-        if (placement.layer !== 1 && placement.layer !== 2 && placement.layer !== 3) {
+        if (!Number.isInteger(placement.layer) || placement.layer<1 || placement.layer>(level.generation?16:3)) {
             add('placement-layer', `${placementPath}.layer`, 'layer 必须是 1、2 或 3。');
         }
         if (typeof placement.x !== 'number' || !Number.isFinite(placement.x) ||
@@ -306,6 +310,23 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
         }
     }
 
+    const direct=placements.some(p=>p.coveredBy!==undefined);
+    if(direct||level.contentVersion==='888-v4'){
+        const graph=new Map<string,readonly string[]>();
+        for(let i=0;i<placements.length;i++){
+            const p=placements[i],path=`placements[${i}].coveredBy`;
+            if(!Array.isArray(p.coveredBy)){add('cover-shape',path,'直接遮挡模式每块都必须提供coveredBy数组。');continue;}
+            const ids=new Set<string>();
+            for(const id of p.coveredBy){
+                if(!isBlockId(id)||!blockById.has(id))add('cover-reference',path,'盖牌必须引用现有BlockID。');
+                if(id===p.blockId)add('cover-self',path,'不能遮挡自己。');
+                if(ids.has(id))add('cover-duplicate',path,'直接盖牌不能重复。');ids.add(id);
+            }
+            graph.set(p.blockId,Array.from(ids));
+        }
+        for(const cycle of findBlockingCycles(graph))add('cover-cycle','placements',`直接遮挡有环：${cycle.join(' -> ')}`);
+    }
+
     for (let index = 0; index < groups.length; index++) {
         const group = groups[index];
         const blockIds: readonly BlockID[] = Array.isArray(group.blockIds) ? group.blockIds : [];
@@ -338,11 +359,17 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
 
     for (const key of Array.from(cardCounts.keys()).sort()) {
         const count = cardCounts.get(key) ?? 0;
-        if (count > 4) {
+        if (count > 4*(level.generation?.deckCount??1)) {
             add('card-count-exceeded', 'blocks', `牌面 ${key} 出现 ${count} 张，超过 4 张上限。`);
         }
     }
 
+    if(level.id!=='888'){
+        const g=level.generation;
+        if(!g||!Number.isSafeInteger(g.levelNumber)||g.levelNumber<1||level.id!=='level-'+g.levelNumber||!Number.isInteger(g.seed)||!Number.isInteger(g.difficulty)||g.difficulty<0||g.difficulty>4||!Number.isInteger(g.tileCount)||g.tileCount<3||g.tileCount>324||g.tileCount%3!==0||![1,2,3].includes(g.deckCount)||g.deckCount!==Math.ceil(g.tileCount/108))add('generation-policy','generation','生成关元数据不合法。');
+        if(g&&totalTileCount!==g.tileCount)add('generation-inventory','blocks','实体张数不符合生成库存。');
+        if(blocks.length>324||groups.length>162)add('generation-cap','blocks','生成关超过实体上限。');
+    }
     if (level.id === '888') {
         if (blocks.length !== 32) add('level-block-count', 'blocks', `固定关必须有 32 个 Block，实际 ${blocks.length} 个。`);
         if (groups.length !== 16) add('level-group-count', 'groups', `固定关必须有 16 个组，实际 ${groups.length} 个。`);
@@ -384,7 +411,7 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
                 .filter(placement => Array.isArray(placement.blockedBy) && placement.blockedBy.length === 0)
                 .map(placement => placement.blockId),
         )).sort();
-        if (selectable.join(',') !== EXPECTED_INITIAL_SELECTABLE.join(',')) {
+        if (!direct&&selectable.join(',') !== EXPECTED_INITIAL_SELECTABLE.join(',')) {
             add('initial-selectable-mismatch', 'placements',
                 `初始可点击集合必须是 ${EXPECTED_INITIAL_SELECTABLE.join(',')}，实际 ${selectable.join(',')}。`);
         }

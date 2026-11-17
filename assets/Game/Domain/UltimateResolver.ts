@@ -94,7 +94,7 @@ function allCards(hand: WinningHand): readonly Card[] {
     return cards;
 }
 
-/** 只取最高番：清一色 5 > 碰碰胡 2 > 平胡 1。 */
+/** 已批准八型优先级；仅检查已提交四副及将牌，不重拆副牌、不累加威力。 */
 export function calculateFan(hand: WinningHand): FanResult {
     if (!hand || !Array.isArray(hand.melds) || hand.melds.length !== 4) {
         handFailure('winning hand must contain exactly four melds');
@@ -109,10 +109,29 @@ export function calculateFan(hand: WinningHand): FanResult {
     const cards = allCards(hand);
     const suit = cards[0].suit;
     const allSameSuit = cards.every(card => card.suit === suit);
+    const allPungs = hand.melds.every(meld => meld.kind === 'peng' || meld.kind === 'kong');
+    if (hand.melds.every(meld => meld.kind === 'kong')) return { fan: 'sigang', power: 5 };
+    if (allSameSuit && allPungs) return { fan: 'qingpeng', power: 5 };
     if (allSameSuit) return { fan: 'qingyise', power: 5 };
 
-    const allPungs = hand.melds.every(meld => meld.kind === 'peng' || meld.kind === 'kong');
+    const terminal = (card: Card): boolean => card.rank === 1 || card.rank === 9;
+    if (hand.melds.some(meld => meld.kind === 'chi') &&
+        hand.melds.every(meld => meld.cards.some(terminal)) && hand.pair.cards.every(terminal)) {
+        return { fan: 'quandaiyao', power: 3 };
+    }
+    // 一条龙必须是同花色的三副实际吃；散布在碰/杠或不同花色中的1～9不算。
+    const straights = new Map<string, Set<number>>();
+    for (const meld of hand.melds) {
+        if (meld.kind !== 'chi') continue;
+        const starts = straights.get(meld.cards[0].suit) ?? new Set<number>();
+        starts.add(meld.cards.reduce((minimum: number, card: Card) => Math.min(minimum, card.rank), 9));
+        straights.set(meld.cards[0].suit, starts);
+    }
+    if (Array.from(straights.values()).some(starts => starts.has(1) && starts.has(4) && starts.has(7))) {
+        return { fan: 'yitiaolong', power: 3 };
+    }
     if (allPungs) return { fan: 'pengpenghu', power: 2 };
+    if (cards.every(card => card.rank >= 2 && card.rank <= 8)) return { fan: 'duanyaojiu', power: 2 };
 
     return { fan: 'pinghu', power: 1 };
 }
@@ -145,6 +164,8 @@ function copyPlacement(placement: Placement): Placement {
         y: placement.y,
         layer: placement.layer,
         blockedBy: Array.from(placement.blockedBy),
+        ...(placement.pile ? { pile: { ...placement.pile } } : {}),
+        ...(placement.coveredBy!==undefined?{coveredBy:Array.from(placement.coveredBy)}:{}),
     };
 }
 
@@ -168,9 +189,9 @@ interface EligibleGroup {
 }
 
 /** 目标必须 intact 且两块仍在桌面；blockedBy 不参与资格判断。 */
-export function selectUltimateTargets(position: RulesPosition, limit: 1 | 2 | 5): readonly UltimateTarget[] {
-    if (limit !== 1 && limit !== 2 && limit !== 5) {
-        throw new Error('selectUltimateTargets: limit must be 1, 2 or 5');
+export function selectUltimateTargets(position: RulesPosition, limit: FanResult['power']): readonly UltimateTarget[] {
+    if (limit !== 1 && limit !== 2 && limit !== 3 && limit !== 5) {
+        throw new Error('selectUltimateTargets: limit must be 1, 2, 3 or 5');
     }
     const blockById = new Map<BlockID, RuleBlock>();
     for (const block of position.blocks) blockById.set(block.definition.id, block);

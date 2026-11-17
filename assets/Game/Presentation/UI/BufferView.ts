@@ -2,7 +2,7 @@
  * 七槽 2D 表达：连续格位、单块 1 格、双块连续 2 格，绝不生成第八格。
  */
 
-import { Graphics, Label, Node, UITransform } from 'cc';
+import { isValid, Graphics, Label, Node, UITransform } from 'cc';
 import type { GameSnapshot } from '../../Application/GameSnapshot';
 import { COLORS, UI_LAYOUT } from '../../Config/PresentationConfig';
 import type { TableProjector } from '../TableProjector';
@@ -112,6 +112,6 @@ export class BufferView {
     }
 
     dispose(): void {
-        this.root.destroy();
+        if (isValid(this.root, true)) this.root.destroy();
     }
 }

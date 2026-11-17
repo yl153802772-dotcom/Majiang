@@ -1,0 +1,14 @@
+{
+  "ver": "1.2.0",
+  "importer": "directory",
+  "imported": true,
+  "uuid": "1757da8c-96ad-4e63-943f-93de7704794b",
+  "files": [],
+  "subMetas": {},
+  "userData": {
+    "isBundle": true,
+    "bundleConfigID": "wechat-local-subpackage",
+    "bundleName": "game-vfx",
+    "priority": 1
+  }
+}

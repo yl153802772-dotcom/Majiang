@@ -4,7 +4,7 @@
  * 将牌支持两个相同单块，也支持一个同牌双块独立成将。
  */
 
-import { cardsEqual } from './CardTypes';
+import { cardKey, cardsEqual } from './CardTypes';
 import type { Card } from './CardTypes';
 import type { BlockID } from './BlockTypes';
 import type {
@@ -21,7 +21,7 @@ function copyCard(card: Card): Card {
     return { suit: card.suit, rank: card.rank };
 }
 
-function matchSingleWithPair(single: Card, pair: readonly Card[]): { readonly kind: 'chi' | 'peng'; readonly cards: readonly Card[] } | null {
+export function matchSingleWithPair(single: Card, pair: readonly Card[]): { readonly kind: 'chi' | 'peng'; readonly cards: readonly Card[] } | null {
     if (pair.length !== 2) return null;
     if (cardsEqual(pair[0], pair[1])) {
         if (!cardsEqual(single, pair[0])) return null;
@@ -151,7 +151,10 @@ export function enumerateCandidates(position: RulesPosition): readonly MatchCand
         for (let secondIndex = index + 1; secondIndex < position.bufferIds.length; secondIndex++) {
             const second = requireBufferBlock(blockById, position.bufferIds[secondIndex], secondIndex);
             const candidate = buildTwoBlockCandidate(position, block, second, index, secondIndex);
-            if (candidate) candidates.push(candidate);
+            // 仅吃要求相邻整块；碰、杠和将可以跨过其他牌，保留唯一候选比较器。
+            if (candidate && (candidate.kind !== 'chi' || secondIndex === index + 1)) {
+                candidates.push(candidate);
+            }
         }
     }
     return candidates;
@@ -186,7 +189,7 @@ function compareIdTuples(
  * 4. 槽索引排序元组升序；5. 参与 BlockID 排序元组升序。
  * 同牌双块将和两单块将共用同一比较器，不额外偏好某一种。
  */
-function compareCandidates(a: MatchCandidate, b: MatchCandidate, newBlockId: BlockID | null): number {
+function compareCandidates(a: MatchCandidate, b: MatchCandidate, newBlockId: BlockID | null, sameBase?: ReadonlySet<string>): number {
     const aPair = a.kind === 'pair' ? 1 : 0;
     const bPair = b.kind === 'pair' ? 1 : 0;
     if (aPair !== bPair) return bPair - aPair;
@@ -195,6 +198,13 @@ function compareCandidates(a: MatchCandidate, b: MatchCandidate, newBlockId: Blo
         const aNew = a.blockIds.includes(newBlockId) ? 1 : 0;
         const bNew = b.blockIds.includes(newBlockId) ? 1 : 0;
         if (aNew !== bNew) return bNew - aNew;
+    }
+
+    if (sameBase?.size) {
+        const priority = (candidate: MatchCandidate): number =>
+            Number(candidate.kind !== 'chi' && sameBase.has(cardKey(candidate.cards[0])));
+        const preferred = priority(b) - priority(a);
+        if (preferred) return preferred;
     }
 
     const aOrders = maxMin(a.enterOrders);
@@ -211,9 +221,9 @@ function compareCandidates(a: MatchCandidate, b: MatchCandidate, newBlockId: Blo
 }
 
 /** 使用同一枚举器与比较器选唯一候选；newBlockId=null 表示稳定扫描。 */
-export function chooseCandidate(position: RulesPosition, newBlockId: BlockID | null): MatchCandidate | null {
+export function chooseCandidate(position: RulesPosition, newBlockId: BlockID | null, sameBase?: ReadonlySet<string>): MatchCandidate | null {
     const candidates = Array.from(enumerateCandidates(position));
     if (candidates.length === 0) return null;
-    candidates.sort((a, b) => compareCandidates(a, b, newBlockId));
+    candidates.sort((a, b) => compareCandidates(a, b, newBlockId, sameBase));
     return candidates[0];
 }

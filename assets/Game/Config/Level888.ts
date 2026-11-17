@@ -4,11 +4,15 @@
  * 本文件只保存静态数据，不生成随机布局，也不包含玩法、物理或 UI 参数。
  */
 
+import { COVERING_888, CONCEALED_888, GEOMETRY_888 } from './MahjongLayout888';
 import type { LevelDefinition } from '../Domain/LevelDefinition';
 
-export const LEVEL_888: LevelDefinition = {
+const LEVEL_DATA_888: LevelDefinition = {
     id: '888',
-    contentVersion: '888-v3',
+    contentVersion: '888-v13',
+    concealedBlocks: CONCEALED_888,
+    // 负责人批准结构修复：胡牌事务内验证完整清除路线。
+    ensureSolvableAfterWin: true,
     blocks: [
         { id: 'B01', groupId: 'G01', kind: 'single', cards: [{ suit: 'tong', rank: 1 }] },
         { id: 'B02', groupId: 'G01', kind: 'identicalPair', cards: [{ suit: 'tong', rank: 1 }, { suit: 'tong', rank: 1 }] },
@@ -96,3 +100,6 @@ export const LEVEL_888: LevelDefinition = {
         { blockId: 'B32', x: 520, y: 720, layer: 1, blockedBy: ['G06', 'G07', 'G08', 'G09', 'G10'] },
     ],
 };
+
+/** 当前规则只认实际直接盖牌；blockedBy旧组表保留作历史元数据，不参与v4可选性。 */
+export const LEVEL_888:LevelDefinition={...LEVEL_DATA_888,placements:LEVEL_DATA_888.placements.map(p=>({...p,pile:GEOMETRY_888.getPose(p.blockId),coveredBy:Array.from(COVERING_888.get(p.blockId)??[])}))};

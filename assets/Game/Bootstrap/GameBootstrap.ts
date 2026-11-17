@@ -1,15 +1,21 @@
+import { loadMahjongArt } from '../Presentation/Table3D/MahjongModels';
+import type { MahjongArt } from '../Presentation/Table3D/MahjongModels';
+import { createMahjongEntrance, MahjongEntranceStyle } from '../Presentation/Table3D/MahjongEntrance';
+import { PILE_TABLE } from '../Presentation/Table3D/MahjongPileLayout';
 import '../Presentation/UI/MainUiShape';
 /**
  * 唯一游戏启动入口：替换 FrameworkBootstrap，构造三相机/2D+3D 场景，
  * 用同一个 App 帧驱动；本批不启用刚体。
  */
 
-import {
+import { isValid,
     _decorator,
     Camera,
+    DirectionalLight,
     Canvas,
     Color,
     Component,
+    Enum,
     Graphics,
     Layers,
     Node,
@@ -23,22 +29,30 @@ import {
     instantiate,
     profiler,
     screen,
+    sys,
 } from 'cc';
 import { DEBUG } from 'cc/env';
 import { App } from '../../Framework/Core/App';
+import { AudioSystem } from '../../Framework/Core/AudioSystem';
 import { ViewportService } from '../../Framework/Core/ViewportService';
 import { RuntimeLifecycle } from '../../Framework/Core/RuntimeLifecycle';
 import { SkyWhiteGameView, SKY_BOARD, SKY_MELD, skyBufferTarget } from '../Presentation/UI/SkyWhiteGameView';
 import { GameAppLifecycle } from './GameAppLifecycle';
 import { PauseController } from '../../Framework/Kernel/PauseController';
+import {runCleanups} from '../../Framework/Kernel/Contracts';
 import type { Module } from '../../Framework/Kernel/Contracts';
 import { LifecycleScope } from '../../Framework/Kernel/LifecycleScope';
 import { GameSession } from '../Application/GameSession';
-import { LEVEL_888 } from '../Config/Level888';
+import { generateLevel } from '../Config/GeneratedLevel';
+import {chooseDifficulty} from '../Config/DifficultyProfiles';
+import type {CompletionMetric,DifficultyProfile} from '../Config/DifficultyProfiles';
+import {StorageStore} from '../../Framework/Kernel/StorageStore';
+import {PlatformManager} from '../../Framework/Core/Platform/PlatformManager';
+import { PlatformRuntime } from '../../Framework/Core/Platform/PlatformRuntime';
 import { COLORS, UI_LAYOUT } from '../Config/PresentationConfig';
 import { GameRoot } from '../Presentation/GameRoot';
+import { FunctionalPages } from '../Presentation/UI/FunctionalPages';
 import { ResManager } from '../../Framework/Core/ResManager';
-import type { ResourceHandle } from '../../Framework/Kernel/ResourceCache';
 import { TableProjector } from '../Presentation/TableProjector';
 import {
     createLabelNode,
@@ -65,9 +79,14 @@ export class GameBootstrap extends Component {
     @property(Camera) sceneBackgroundCamera: Camera | null = null;
     @property(Camera) sceneBoardCamera: Camera | null = null;
     @property(Camera) sceneOverlayCamera: Camera | null = null;
+    @property(Prefab) legacyBackground: Prefab | null = null;
     @property({ tooltip: '仅在Main内检查第一层UI与第三层背景；关闭后运行原MVP。' }) layoutOnly = false;
+    @property({type:Enum(MahjongEntranceStyle),tooltip:'麻将出场：Drop重力落牌，Ripple两侧汇入，Instant立即摆放。后续可替换出场接口。'})
+    mahjongEntrance=MahjongEntranceStyle.Drop;
     private managedUiRoot: Node | null = null;
     private skyView: SkyWhiteGameView | null = null;
+    private functionalPages: FunctionalPages | null = null;
+    private boardArt: MahjongArt | undefined;
     private runtime: RuntimeLifecycle | null = null;
     private backgroundInstance: Node | null = null;
     private authoredHud: Node | null = null;
@@ -82,8 +101,6 @@ export class GameBootstrap extends Component {
     private uiCanvasNode: Node | null = null;
     private tableRoot: Node | null = null;
     private backgroundRoot: Node | null = null;
-    private backgroundHandle: ResourceHandle<Prefab> | null = null;
-    private backgroundLoads = 0;
     private viewport: ViewportService | null = null;
     private readonly cameras: Camera[] = [];
     private pauses: PauseController | null = null;
@@ -94,7 +111,13 @@ export class GameBootstrap extends Component {
     private backgrounded = false;
     private nextStartupFault: 'init' | 'start' | null = null;
     private diagnosticReportFrames = 0;
+    @property({tooltip:'实体麻将数量上限：108、216或324；不等于固定每关数量。'}) maxTiles=324;
     private sessionCounter = 0;
+    private progressStore:StorageStore|null=null;
+    private levelNumber=1;
+    private levelSeed=20261105;
+    private history:CompletionMetric[]=[];
+    private currentProfile:DifficultyProfile|null=null;
     private driving = false;
     private starting = false;
     private retrying = false;
@@ -155,6 +178,8 @@ export class GameBootstrap extends Component {
         if (!this.driving) return;
         try {
             App.Instance.update(Math.min(dt, 0.25));
+            this.gameRoot?.update(dt);
+            this.functionalPages?.update(dt);
             if (DEBUG && this.diagnosticsEnabled && this.diagnosticReportFrames > 0 && --this.diagnosticReportFrames === 0) {
                 this.reportDiagnostics();
             }
@@ -175,18 +200,22 @@ export class GameBootstrap extends Component {
             game.off(Game.EVENT_HIDE, this.hide, this);
             game.off(Game.EVENT_SHOW, this.show, this);
         }
+        // 中文注释：编辑器停播会将Component字段置null；异步清理只使用此刻捕获的普通对象/句柄。
+        const root=this.gameRoot,pages=this.functionalPages,assets=this.authoredAssets,lifetime=this.lifetime,sceneScope=this.sceneLifetime,errorScope=this.errorLifetime,viewport=this.viewport,pauses=this.pauses;
+        const background=this.backgroundInstance;
+        const diagnostics=this.diagnosticsObject,global=globalThis as typeof globalThis&{__R0__?:object};
+        if(diagnostics&&global.__R0__===diagnostics)delete global.__R0__;this.diagnosticsObject=null;
+        this.backgroundInstance=null;
+        this.gameRoot=null;this.functionalPages=null;this.session=null;this.skyView=null;this.runtime=null;this.viewport=null;this.pauses=null;
         const close = async (): Promise<void> => {
-            this.releaseBackground();
-            try {
-                await App.Instance.dispose();
-            } catch (error) {
-                console.error('[R0] App dispose failed', error, (error as { causes?: unknown }).causes);
-                throw error;
-            } finally {
-                this.cleanupGame();
-                this.cleanupScene();
-                this.clearError();
-            }
+            let cleanupError:unknown;
+            try{runCleanups('Game owners teardown',[
+                ()=>root?.unmount(),()=>pages?.dispose(),()=>assets?.dispose(),
+                ()=>{if(isValid(background, true)){background!.active=false;background!.removeFromParent();background!.destroy();}},
+            ]);}catch(error){cleanupError=error;}
+            try{await App.Instance.dispose();}
+            finally{runCleanups('Scene owners teardown',[()=>lifetime?.dispose(),()=>sceneScope?.dispose(),()=>errorScope?.dispose(),()=>viewport?.dispose(),()=>pauses?.dispose()]);}
+            if(cleanupError)throw cleanupError;
         };
         if (token) {
             void GameAppLifecycle.release(token, close).catch(error => {
@@ -277,50 +306,83 @@ export class GameBootstrap extends Component {
         this.diagnosticsObject = diagnostics;
     }
 
-    private async loadGameBackground(current: () => boolean): Promise<void> {
-        if (this.sceneHud) return; // 中文注释：已保存场景持有背景Prefab，不再重复加载旧背景。
-        if (!this.backgroundRoot) return;
-        try {
-            this.backgroundLoads++;
-            const handle = await ResManager.Instance.acquire('Prefabs/Pages/GameBackground', Prefab, {
-                bundle: 'game-ui', scope: this.lifetime, timeoutMs: 15000,
-            });
-            this.backgroundHandle = handle;
-            if (!current() || !this.backgroundRoot) { handle.release(); if (this.backgroundHandle === handle) this.backgroundHandle = null; return; }
-            const node = instantiate(handle.value);
-            const applyLayer = (n: Node): void => {
-                n.layer = Layers.Enum.UI_3D;
-                for (const child of n.children) applyLayer(child);
-            };
-            applyLayer(node);
-            node.setPosition(0, 0, 0);
-            this.backgroundRoot.addChild(node);
-            this.backgroundInstance = node;
-        } catch (error) {
-            console.error('[GAME-UI-01] game-ui background load failed', error);
-        }
+    private mountLegacyBackground(): void {
+        if (this.sceneHud || !this.backgroundRoot || !this.legacyBackground) return;
+        const node = this.backgroundInstance = instantiate(this.legacyBackground);
+        const applyLayer = (child: Node): void => {
+            child.layer = Layers.Enum.UI_3D;
+            for (const descendant of child.children) applyLayer(descendant);
+        };
+        applyLayer(node);
+        node.setPosition(0, 0, 0);
+        this.backgroundRoot.addChild(node);
     }
 
     private releaseBackground(): void {
         if (this.backgroundInstance?.isValid) this.destroyOwnedNode(this.backgroundInstance);
         this.backgroundInstance = null;
-        const handle = this.backgroundHandle; this.backgroundHandle = null;
-        if (handle) { try { handle.release(); } catch (error) { console.error('[GAME-UI-01] background release failed', error); } }
     }
 
     private createSession(): GameSession {
-        return new GameSession({
-            level: LEVEL_888,
-            nextSessionId: () => 'r0-' + (++this.sessionCounter),
+        const make=(number:number,seed:number,history:readonly CompletionMetric[])=>{
+            const cap=[108,216,324].includes(this.maxTiles)?this.maxTiles:324;
+            const profile=number===this.levelNumber&&this.currentProfile?{...this.currentProfile,tiles:Math.min(this.currentProfile.tiles,cap)}:chooseDifficulty(number,history,cap);
+            // 中文注释：有界重试；没有路线证据则报错保留当前已通关局，不能交付无证据牌桌。
+            let error:unknown;for(let i=0;i<4;i++)try{return generateLevel(number,(seed+i*7919)|0,profile).level;}catch(e){error=e;}
+            throw error;
+        };
+        const level=make(this.levelNumber,this.levelSeed,this.history);
+        let lastCompletion:CompletionMetric|null=null;
+        const session=new GameSession({level,nextSessionId:()=> 'r0-'+(++this.sessionCounter),
+            nextLevel:(current,stats)=>{
+                const number=current.generation!.levelNumber+1;
+                const metric={level:number-1,tier:current.generation!.difficulty,seconds:stats.seconds,moves:stats.moves};
+                lastCompletion=metric;
+                return make(number,(Math.imul(current.generation!.seed,1664525)+1013904223)|0,this.history.concat(metric).slice(-3));
+            }});
+        session.subscribe(result=>{
+            const snapshot=result.snapshot;
+            if(snapshot.phase==='Won') {
+                lastCompletion={level:snapshot.levelNumber!,tier:snapshot.generation!.difficulty,seconds:360-(snapshot.remainingSeconds??360),moves:snapshot.moveCount};
+                this.functionalPages?.recordWin(lastCompletion.level);
+            }
+            if(snapshot.levelNumber!==this.levelNumber){
+                if(lastCompletion)this.history=this.history.concat(lastCompletion).slice(-3);
+                this.levelNumber=snapshot.levelNumber!;
+                // 从不可变关卡内容版本读取种子，后续重开/刷新保持同局。
+                this.levelSeed=snapshot.generation!.seed;this.currentProfile=snapshot.generation!.profile??null;
+                if(this.progressStore){this.progressStore.set('progress',{level:this.levelNumber,seed:this.levelSeed,history:this.history,profile:this.currentProfile});void this.progressStore.flush().catch(error=>{console.error('[LEVEL] progress save failed',error);this.skyView?.showToast('进度保存失败，本次仍可继续');});}
+            }
         });
+        return session;
+    }
+    private async loadProgress():Promise<void>{
+        const store=new StorageStore(PlatformManager.Instance.adapter,'majing.endless.v1');
+        try{
+            await store.init();const value=store.get<{level:number;seed:number;history:CompletionMetric[];profile?:DifficultyProfile}|null>('progress',null);
+            if(value){if(!Number.isSafeInteger(value.level)||value.level<1||!Number.isInteger(value.seed)||!Array.isArray(value.history))throw Error('Invalid saved progress');
+                if(value.profile){const p=value.profile;if(!Number.isInteger(p.tier)||p.tier<0||p.tier>4||!Number.isInteger(p.tiles)||p.tiles<48||p.tiles>324||p.tiles%3!==0||![p.gapRatio,p.backRatio,p.edgeRatio,p.scatter].every(n=>Number.isFinite(n)&&n>=0&&n<=1)||p.backRatio+p.edgeRatio>1||!Number.isFinite(p.angle)||p.angle<0||p.angle>45)throw Error('Invalid saved profile');this.currentProfile={...p};}
+                this.levelNumber=value.level;this.levelSeed=value.seed;this.history=value.history.filter(h=>Number.isSafeInteger(h.level)&&h.level>0&&Number.isInteger(h.tier)&&h.tier>=0&&h.tier<=4&&Number.isFinite(h.seconds)&&h.seconds>0&&h.seconds<=360&&Number.isInteger(h.moves)&&h.moves>0).slice(-3);}
+            this.progressStore=store;
+        }catch(error){console.error('[LEVEL] progress unavailable; using session progress',error);this.progressStore=null;}
     }
 
     private composeGame(): void {
         this.gameCleaned = false;
         this.buildScene();
         this.pauses = new PauseController();
-        this.runtime = new RuntimeLifecycle({ pauses: this.pauses, onError: error => console.error('[SKY-GAME] lifecycle', error) });
-        this.viewport = new ViewportService({ width: 720, height: 1280 });
+        this.runtime = new RuntimeLifecycle({ pauses: this.pauses, audio: this.sceneHud ? AudioSystem.Instance : undefined,
+            onError: error => console.error('[SKY-GAME] lifecycle', error) });
+        this.viewport = new ViewportService({ width: 720, height: 1280 }, () => {
+            const metrics = PlatformRuntime.Instance.readWindow();
+            if (!metrics?.menu) return 0;
+            // 中文注释：微信胶囊从屏幕顶部量起，先换成同一物理像素坐标，再扣除安全区已留的空间。
+            const scale = view.getScaleY();
+            const visible = view.getVisibleSize(), origin = view.getVisibleOrigin(), safe = sys.getSafeAreaRect(false);
+            const safeTop = Math.min(origin.y + visible.height, safe.y + safe.height);
+            const capsuleBottom = screen.windowSize.height - (metrics.menu.top + metrics.menu.height + 8) * metrics.pixelRatio;
+            return Math.max(0, safeTop - (capsuleBottom - view.getViewportRect().y) / scale);
+        });
         this.viewport.start();
         this.viewport.applyContent(this.contentRoot!);
         if (this.sceneHud) {
@@ -337,6 +399,8 @@ export class GameBootstrap extends Component {
 
     private createGameRoot(): void {
         this.gameRoot = new GameRoot({
+            boardArt: this.boardArt,
+            entranceFactory:()=>createMahjongEntrance(this.mahjongEntrance),
             contentRoot: this.contentRoot!,
             tableRoot: this.tableRoot!,
             projector: this.projector,
@@ -344,11 +408,19 @@ export class GameBootstrap extends Component {
             cameras: this.cameras,
             cameraUnits: [1, 0.01, 1],
             pauses: this.pauses ?? undefined,
+            onFailure: (snapshot, showFallback) => this.functionalPages?.showFailure(snapshot, showFallback) ?? false,
+            onSelection: () => this.functionalPages?.onSelection(),
             diagnostics: this.diagnosticsEnabled,
-            inputRect: this.sceneHud ? SKY_BOARD : undefined,
+            inputRect: this.boardArt?{x:PILE_TABLE.left,y:PILE_TABLE.top,width:PILE_TABLE.right-PILE_TABLE.left,height:PILE_TABLE.bottom-PILE_TABLE.top}:this.sceneHud ? SKY_BOARD : undefined,
+            meldLanding:(index,progress)=>this.skyView?.meldLanding(index,progress),
+            resetMeldLanding:()=>this.skyView?.resetMeldLanding(),
+            comboMeldTarget: (index,root)=>this.skyView!.meldFxTarget(index,root),
             effectTargets: this.sceneHud ? { buffer: skyBufferTarget, meld: { x: 360, y: SKY_MELD.y } } : undefined,
-            createViews: this.sceneHud ? (parent, projector, restart) => {
-                const view = this.skyView = new SkyWhiteGameView(parent, this.authoredHud!, projector, this.pauses!, restart);
+            createViews: this.sceneHud ? (parent, projector, restart, useTool) => {
+                const view = this.skyView = new SkyWhiteGameView(parent, this.authoredHud!, projector, this.pauses!, restart, this.boardArt!, useTool, {
+                    rules: () => this.functionalPages?.openRules(),
+                    pause: () => this.functionalPages?.openPause(),
+                });
                 return { hud: view,
                     buffer: { render: snapshot => view.renderBuffer(snapshot), dispose: () => {} },
                     meld: { render: snapshot => view.renderMeld(snapshot), dispose: () => {} } };
@@ -357,19 +429,22 @@ export class GameBootstrap extends Component {
         this.managedUiRoot?.setSiblingIndex(this.contentRoot!.children.length - 1);
     }
 
-    private async loadAuthoredViews(current: () => boolean): Promise<void> {
+    private async loadAuthoredViews(current: () => boolean,captureOwners:()=>void=()=>{}): Promise<void> {
         if (!this.sceneHud || !this.sceneBackground) return;
         // 中文注释：Main直接保存本地可编辑UI；禁止按历史预览再次加载/替换布局。
+        const assets = this.authoredAssets = new LifecycleScope();captureOwners();
         if (this.sceneHud.getChildByName('TopHud')) {
+            const art = await loadMahjongArt(assets);
+            if (!current() || !assets.isActive) return;
+            this.boardArt = art;
             this.authoredHud = this.sceneHud;
-            this.createGameRoot();
+            this.createGameRoot();captureOwners();
             return;
         }
-        const assets = this.authoredAssets = new LifecycleScope();
         for (const [path, parent, isHud] of [
             ['GameHUD', this.sceneHud, true], ['SkyBackground', this.sceneBackground, false],
         ] as const) {
-            const handle = await ResManager.Instance.acquire('SkyWhiteV2/Prefabs/' + path, Prefab,
+            const handle = await ResManager.Instance.acquire(path, Prefab,
                 { bundle: 'game-ui', scope: assets, timeoutMs: 15000 });
             if (!current() || !assets.isActive) { handle.release(); return; }
             const node = instantiate(handle.value);
@@ -379,7 +454,7 @@ export class GameBootstrap extends Component {
             if (isHud) this.authoredHud = node;
         }
         if (!current()) return;
-        this.createGameRoot();
+        this.createGameRoot();captureOwners();
         await this.skyView?.loadArt();
     }
 
@@ -388,37 +463,85 @@ export class GameBootstrap extends Component {
         this.starting = true;
         const generation = this.generation;
         const current = (): boolean => this.owns && this.generation === generation;
-        const session = this.session;
+        let session = this.session;
         const scope = this.lifetime;
         if (!session) {
             this.starting = false;
             return;
         }
+        let ownedRoot=this.gameRoot,ownedAssets=this.authoredAssets,ownedPages: FunctionalPages | null = null;
+        const captureOwners=():void=>{ownedRoot=this.gameRoot;ownedAssets=this.authoredAssets;};
         const gameModule: Module = {
             dependencies: ['resources', 'timers', 'presentation', 'runtime', ...(this.managedUiRoot ? ['ui'] : [])],
-            init: async () => { this.injectStartupFault('init'); await this.loadAuthoredViews(current); },
-            start: () => {
-                const root = this.gameRoot;
-                if (!current() || !root) throw new Error('Game views not ready or startup cancelled');
-                root.mount(session, scope);
-                root.refreshViewport();
+            init: async () => {
+                this.injectStartupFault('init');
+                await this.loadProgress();
+                if (!current()) return;
+                session!.dispose();
+                session = this.session = this.createSession();
+            },
+            start: async () => {
+                if (!current()) return;
+                if (this.sceneHud) {
+                    let entered = false;
+                    const authoredHud = this.sceneHud, table = this.tableRoot!;
+                    const setTableVisible = (visible: boolean): void => { authoredHud.active = table.active = visible; };
+                    setTableVisible(false);
+                    ownedPages = this.functionalPages = new FunctionalPages({
+                        canvas: this.uiCanvasNode!, viewport: this.viewport!, pauses: this.pauses!,
+                        storage: PlatformManager.Instance.adapter,
+                        snapshot: () => session!.getSnapshot(),
+                        restart: () => ownedRoot?.restart() ?? false,
+                        leaveFailedRound: () => ownedRoot?.leaveFailedRound(),
+                        start: async () => {
+                            if (entered) {
+                                if (!ownedRoot?.restart()) throw new Error('Round restart failed');
+                                return;
+                            }
+                            try {
+                                await this.loadAuthoredViews(current, captureOwners);
+                                if (!current()) return;
+                                const root = ownedRoot;
+                                if (!root) throw new Error('Game views unavailable');
+                                root.refreshViewport();
+                                root.mount(session!, scope);
+                                if (this.boardArt) void root.loadComboFx(this.boardArt);
+                                entered = true;
+                            } catch (error) {
+                                if (!current()) return;
+                                const failedRoot = ownedRoot, failedAssets = ownedAssets;
+                                this.gameRoot = ownedRoot = null;
+                                this.boardArt = undefined;
+                                this.authoredHud = this.skyView = null;
+                                runCleanups('Round load rollback', [() => failedRoot?.unmount(), () => failedAssets?.dispose()]);
+                                throw error;
+                            }
+                        },
+                        setTableVisible,
+                        showToast: message => this.skyView?.showToast(message),
+                    });
+                    await ownedPages.start();
+                    if (!current()) return;
+                } else {
+                    const root = ownedRoot!;
+                    root.refreshViewport();
+                    root.mount(session!, scope);
+                    this.mountLegacyBackground();
+                }
                 this.injectStartupFault('start');
             },
             dispose: () => {
-                this.gameRoot?.unmount();
-                this.authoredAssets.dispose();
-                session.dispose();
+                runCleanups('Game module teardown',[()=>ownedRoot?.unmount(),()=>ownedPages?.dispose(),()=>ownedAssets?.dispose(),()=>session?.dispose()]);
             },
         };
         try {
             await App.Instance.init({
                 uiRoot: this.managedUiRoot ?? undefined,
+                audioRoot: this.sceneHud ? this.node : undefined,
                 modules: [{ name: 'runtime', module: this.runtime! }, { name: 'game', module: gameModule }],
             });
             if (!current()) return;
             await App.Instance.start();
-            if (!current()) return;
-            await this.loadGameBackground(current);
             if (!current()) return;
             this.driving = true;
             this.clearError();
@@ -478,7 +601,11 @@ export class GameBootstrap extends Component {
                 this.uiCanvasNode = this.sceneOverlayCanvas;
                 this.tableRoot = this.sceneBoardRoot;
                 this.cameras.push(this.sceneBackgroundCamera, this.sceneBoardCamera, this.sceneOverlayCamera);
-                this.sceneBoardCamera.node.setPosition(0, 0, 10);
+                this.sceneBoardCamera.node.setPosition(0, 0, Math.max(64,PILE_TABLE.cameraZ));
+                // 中文注释：使用公共灯光setter，避免旧序列化字段/缓存使运行时回退到默认65000。
+                const keyLight=this.node.getChildByName('BoardKeyLight')?.getComponent(DirectionalLight);
+                if(keyLight){keyLight.illuminance=58000;keyLight.node.setRotationFromEuler(-65,-18,0);}
+                const ambient=this.node.scene?.globals.ambient;if(ambient)ambient.skyIllum=22000;
                 this.projector.setCamera(this.sceneBoardCamera);
                 this.managedUiRoot = createUiNode(this.sceneContentRoot, 'ManagedUI', 720, 1280);
                 const managed = this.managedUiRoot;
@@ -661,7 +788,7 @@ export class GameBootstrap extends Component {
     }
 
     private destroyOwnedNode(node: Node): void {
-        if (!node.isValid) return;
+        if (!isValid(node, true)) return;
         node.active = false;
         node.removeFromParent();
         node.destroy();
@@ -702,8 +829,11 @@ export class GameBootstrap extends Component {
         };
         this.releaseBackground();
         step('game-root', () => this.gameRoot?.unmount());
-        step('authored-views', () => this.authoredAssets.dispose());
+        step('functional-pages', () => this.functionalPages?.dispose());
+        this.functionalPages = null;
+        step('authored-views', () => this.authoredAssets?.dispose());
         this.authoredHud = null;
+        this.boardArt = undefined;
         step('session', () => this.session?.dispose());
         const lifetime = this.lifetime as LifecycleScope | null;
         step('lifetime', () => { if (lifetime?.isActive) lifetime.dispose(); });

@@ -77,6 +77,7 @@ function copyMeld(meld: MeldRecord): MeldRecord {
 
 function copyBlocks(blocks: readonly RuleBlock[]): RuleBlock[] {
     return blocks.map(block => ({
+        ...block,
         definition: block.definition,
         placement: block.placement,
         location: block.location,
@@ -228,6 +229,7 @@ export function applyCombination(position: RulesPosition, candidate: MatchCandid
     const groups = position.groups.map(group => deriveGroupState(group, blockById));
 
     const next: RulesPosition = {
+        ...position,
         phase,
         blocks,
         groups,

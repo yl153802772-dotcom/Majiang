@@ -28,12 +28,21 @@ export type GroupIntegrity = 'intact' | 'broken' | 'removed';
 
 export type MeldKind = 'chi' | 'peng' | 'kong';
 
-export type Fan = 'qingyise' | 'pengpenghu' | 'pinghu';
-
-export type FanResult =
-    | { readonly fan: 'qingyise'; readonly power: 5 }
-    | { readonly fan: 'pengpenghu'; readonly power: 2 }
-    | { readonly fan: 'pinghu'; readonly power: 1 };
+/** 已批准 V2.9：显示名与固定威力共用一份表；同次胡牌不叠加。 */
+export const FAN_RULES = {
+    sigang: { label: '四杠', power: 5 },
+    qingpeng: { label: '清碰', power: 5 },
+    qingyise: { label: '清一色', power: 5 },
+    quandaiyao: { label: '全带幺', power: 3 },
+    yitiaolong: { label: '一条龙', power: 3 },
+    pengpenghu: { label: '碰碰胡', power: 2 },
+    duanyaojiu: { label: '断幺九', power: 2 },
+    pinghu: { label: '平胡', power: 1 },
+} as const;
+export type Fan = keyof typeof FAN_RULES;
+export type FanResult = {
+    [K in Fan]: { readonly fan: K; readonly power: typeof FAN_RULES[K]['power'] }
+}[Fan];
 
 export interface MeldRecord {
     readonly meldId: string;
@@ -92,11 +101,13 @@ export type UltimateSnapshot = FanResult & {
 
 export type TerminalState =
     | { readonly outcome: 'Won'; readonly reason: 'board-and-buffer-cleared' }
-    | { readonly outcome: 'Lost'; readonly reason: 'full-buffer-stable' }
+    | { readonly outcome: 'Lost'; readonly reason: 'full-buffer-stable' | 'time-expired' }
     | null;
 
 /** 单块规则的输入状态；不含局号、事件或引擎对象。 */
 export interface RuleBlock {
+    /** 重组后空载体：保留原定义作历史审计，不再拥有实体牌；只能位于removed。 */
+    readonly retired?:boolean;
     readonly definition: BlockDefinition;
     readonly placement: Placement;
     readonly location: BlockLocation;
@@ -108,9 +119,14 @@ export interface RuleGroup {
     readonly definition: GroupDefinition;
     readonly integrity: GroupIntegrity;
     readonly everBroken: boolean;
+    /** 结构修复保留回桌；不恢复原始完整组资格。 */
+    readonly reassembled?: boolean;
 }
 
 export interface RulesPosition {
+    readonly timedOut?:boolean;
+    readonly revealedBoardIds?: readonly BlockID[];
+    readonly inventory?: {readonly blockIds:readonly string[];readonly groupIds:readonly string[];readonly totalTiles:number;readonly maxCopies:number};
     readonly phase: GamePhase;
     readonly blocks: readonly RuleBlock[];
     readonly groups: readonly RuleGroup[];
@@ -203,10 +219,10 @@ export function deriveGroupState(
         if (block.location === 'board') onBoard++;
     }
     if (onBoard === 2) {
-        if (group.everBroken) {
+        if (group.everBroken && !group.reassembled) {
             throw new Error(`deriveGroupState: group ${group.definition.id} is intact but marked everBroken`);
         }
-        return { definition: group.definition, integrity: 'intact', everBroken: false };
+        return group.reassembled ? { ...group, integrity: 'broken', everBroken: true } : { definition: group.definition, integrity: 'intact', everBroken: false };
     }
     if (onBoard === 0) {
         let everBroken = group.everBroken;
@@ -214,13 +230,14 @@ export function deriveGroupState(
             const block = blockById.get(blockId);
             if (block && block.enterOrder !== null) everBroken = true;
         }
-        return { definition: group.definition, integrity: 'removed', everBroken };
+        return { ...group, integrity: 'removed', everBroken };
     }
-    return { definition: group.definition, integrity: 'broken', everBroken: true };
+    return { ...group, integrity: 'broken', everBroken: true };
 }
 
 function validateBlockDefinition(block: RuleBlock, path: string): void {
     if (!block || typeof block !== 'object') invariantFailure(`${path} must be an object`);
+    if(block.retired!==undefined&&typeof block.retired!=='boolean')invariantFailure(`${path}.retired must be boolean`);
     const definition = block.definition;
     if (!definition || typeof definition !== 'object') invariantFailure(`${path}.definition must be an object`);
     const placement = block.placement;
@@ -237,12 +254,12 @@ function validateBlockDefinition(block: RuleBlock, path: string): void {
         if (definition.cards.length !== 2 || !cardsEqual(definition.cards[0], definition.cards[1])) {
             invariantFailure(`${path} identicalPair must have two identical cards`);
         }
-    } else if (definition.kind === 'sequencePair') {
+    } else if (definition.kind === 'sequencePair' || definition.kind === 'gapPair') {
         if (definition.cards.length !== 2) invariantFailure(`${path} sequencePair must have two cards`);
         if (definition.cards[0].suit !== definition.cards[1].suit) {
             invariantFailure(`${path} sequencePair must use one suit`);
         }
-        if (definition.cards[0].rank + 1 !== definition.cards[1].rank) {
+        if (definition.cards[0].rank + (definition.kind==='gapPair'?2:1) !== definition.cards[1].rank) {
             invariantFailure(`${path} sequencePair must be ascending consecutive ranks`);
         }
     } else {
@@ -252,7 +269,7 @@ function validateBlockDefinition(block: RuleBlock, path: string): void {
     if (block.placement.blockId !== definition.id) {
         invariantFailure(`${path}.placement.blockId must equal the block definition id`);
     }
-    if (block.placement.layer !== 1 && block.placement.layer !== 2 && block.placement.layer !== 3) {
+    if (!Number.isInteger(block.placement.layer) || block.placement.layer < 1 || block.placement.layer > 16) {
         invariantFailure(`${path}.placement.layer must be 1, 2 or 3`);
     }
     if (!Array.isArray(block.placement.blockedBy)) {
@@ -411,7 +428,7 @@ export function assertPositionInvariants(position: RulesPosition): void {
             const block = blockById.get(blockId);
             if (block && block.location === 'board') onBoard++;
         }
-        if (onBoard === 2 && group.everBroken) {
+        if (onBoard === 2 && group.everBroken && !group.reassembled) {
             invariantFailure(`${path} is intact but marked everBroken`);
         }
         const derived = deriveGroupState(group, blockById);
@@ -441,40 +458,52 @@ export function assertPositionInvariants(position: RulesPosition): void {
             }
             blockers.add(blockerId);
         }
+        if(block.placement.coveredBy!==undefined){
+            if(!Array.isArray(block.placement.coveredBy))invariantFailure(`blocks[${index}].placement.coveredBy must be an array`);
+            const covers=new Set<BlockID>();
+            for(const id of block.placement.coveredBy){
+                if(!isBlockId(id)||!blockById.has(id)||id===block.definition.id||covers.has(id))
+                    invariantFailure(`blocks[${index}].placement.coveredBy has invalid/duplicate reference`);
+                covers.add(id);
+            }
+        }
     }
+    if(position.blocks.some(b=>b.placement.coveredBy!==undefined)&&position.blocks.some(b=>b.placement.coveredBy===undefined))
+        invariantFailure('direct-cover positions cannot mix legacy group locks');
 
-    if (position.blocks.length !== FIXED_BLOCK_COUNT) {
+    if (position.blocks.length !== (position.inventory?.blockIds.length??FIXED_BLOCK_COUNT)) {
         invariantFailure(`fixed level must contain exactly ${FIXED_BLOCK_COUNT} blocks, found ${position.blocks.length}`);
     }
-    if (position.groups.length !== FIXED_GROUP_COUNT) {
+    if (position.groups.length !== (position.inventory?.groupIds.length??FIXED_GROUP_COUNT)) {
         invariantFailure(`fixed level must contain exactly ${FIXED_GROUP_COUNT} groups, found ${position.groups.length}`);
     }
     let totalTiles = 0;
     const faceCounts = new Map<string, number>();
     for (const block of position.blocks) {
+        if(block.retired){if(block.location!=='removed')invariantFailure('retired carrier must be removed');continue;}
         totalTiles += block.definition.cards.length;
         for (const card of block.definition.cards) {
             const key = cardKey(card);
             faceCounts.set(key, (faceCounts.get(key) ?? 0) + 1);
         }
     }
-    if (totalTiles !== FIXED_TILE_COUNT) {
+    if (totalTiles !== (position.inventory?.totalTiles??FIXED_TILE_COUNT)) {
         invariantFailure(`fixed level must conserve exactly ${FIXED_TILE_COUNT} tiles, found ${totalTiles}`);
     }
-    for (const expected of FIXED_BLOCK_IDS) {
+    for (const expected of position.inventory?.blockIds??FIXED_BLOCK_IDS) {
         if (!blockById.has(expected)) invariantFailure(`fixed level is missing BlockID ${expected}`);
     }
     for (const actual of blockById.keys()) {
-        if (!FIXED_BLOCK_IDS.includes(actual)) invariantFailure(`fixed level contains unexpected BlockID ${actual}`);
+        if (!(position.inventory?.blockIds??FIXED_BLOCK_IDS).includes(actual)) invariantFailure(`fixed level contains unexpected BlockID ${actual}`);
     }
-    for (const expected of FIXED_GROUP_IDS) {
+    for (const expected of position.inventory?.groupIds??FIXED_GROUP_IDS) {
         if (!groupById.has(expected)) invariantFailure(`fixed level is missing GroupID ${expected}`);
     }
     for (const actual of groupById.keys()) {
-        if (!FIXED_GROUP_IDS.includes(actual)) invariantFailure(`fixed level contains unexpected GroupID ${actual}`);
+        if (!(position.inventory?.groupIds??FIXED_GROUP_IDS).includes(actual)) invariantFailure(`fixed level contains unexpected GroupID ${actual}`);
     }
     for (const [face, count] of faceCounts) {
-        if (count > MAX_COPIES_PER_FACE) {
+        if (count > (position.inventory?.maxCopies??MAX_COPIES_PER_FACE)) {
             invariantFailure(`tile face ${face} appears ${count} times, exceeding four`);
         }
     }
@@ -566,6 +595,7 @@ export function assertPositionInvariants(position: RulesPosition): void {
 
     // 用非终局 phase 复算候选与终局，避免 Lost/Won 自我确认，并拒绝未稳定扫描的中间态。
     const probe: RulesPosition = {
+        ...position,
         phase: position.melds.length === 4 ? 'Tenpai' : 'Collecting',
         blocks: position.blocks,
         groups: position.groups,
@@ -576,7 +606,7 @@ export function assertPositionInvariants(position: RulesPosition): void {
     if (enumerateCandidates(probe).length !== 0) {
         invariantFailure('stable position still contains an unresolved combination');
     }
-    const terminal = evaluateTerminal(probe).terminal;
+    const terminal = evaluateTerminal(probe,false).terminal;
     if (position.phase === 'Won' && terminal?.outcome !== 'Won') {
         invariantFailure('Won phase does not satisfy the board-and-buffer-cleared terminal condition');
     }

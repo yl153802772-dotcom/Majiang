@@ -3,8 +3,10 @@
  * 与 MVP_V2_CONTRACTS.md §4.1 对齐。
  */
 
+import type { FaceRepair } from '../Domain/EndgamePlanner';
 import type { BlockID } from '../Domain/BlockTypes';
 import type { Placement } from '../Domain/LevelDefinition';
+import type { BoardTool } from '../Domain/BoardTools';
 import type {
     GamePhase,
     MeldRecord,
@@ -13,6 +15,8 @@ import type {
 } from '../Domain/GameState';
 
 export interface GameEventPayloads {
+    readonly 'tool-used': { readonly tool: BoardTool; readonly blockIds: readonly BlockID[] };
+    readonly 'deal-back-placed': { readonly blockIds: readonly BlockID[] };
     readonly 'block-selected': {
         readonly blockId: BlockID;
         readonly from: Placement;
@@ -28,6 +32,7 @@ export interface GameEventPayloads {
         readonly to: GamePhase;
     };
     readonly 'ultimate-resolved': UltimateSnapshot;
+    readonly 'endgame-planned': { readonly changes: readonly FaceRepair[]; readonly route: readonly BlockID[]; readonly visited: number; readonly retained: readonly BlockID[] };
     readonly 'board-unlocked': {
         readonly newlySelectable: readonly BlockID[];
     };

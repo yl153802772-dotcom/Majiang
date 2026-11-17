@@ -9,6 +9,8 @@ export interface SkyWhiteModalData {
     readonly pauses: PauseController;
     readonly kind: 'menu' | 'help';
     readonly restart: () => void;
+    readonly settings?: () => void;
+    readonly home?: () => void;
 }
 
 /** 中文注释：模态与资源由通用UIManager持有，展示期只拥有本窗口暂停租约。 */
@@ -27,16 +29,30 @@ export class SkyWhiteModal extends UIBase {
         const render = (): void => {
             title.string = this.data?.kind === 'help' ? '玩法帮助' : '游戏暂停';
             rules.string = this.data?.kind === 'help'
-                ? '单块与双块凑成吃、碰或杠。\n四副听牌，相同双块或两单块作将。\n胡牌触发大招，底槽稳定满七格失败。\n清空桌面与底槽即可通关。'
-                : '关闭窗口继续游戏\n后台恢复不会解除其他暂停原因';
+                ? '吃牌的两块须在底槽相邻，碰杠可隔位。\n四副听牌，相同双块或两单块作将。\n清空桌面与底槽即可通关。'
+                : '游戏已暂停\n返回首页将结束本局进度';
         };
         this.renderContent = render;
-        createTextButton(this.node, projector, 'ModalClose', '继续 / 关闭', 250, 800, 190, 52, () => this.close());
-        createTextButton(this.node, projector, 'ModalRestart', '重开', 485, 800, 150, 52, () => {
+        createTextButton(this.node, projector, 'ModalClose', '继续', 245, 727, 190, 52, () => this.close());
+        createTextButton(this.node, projector, 'ModalRestart', '重开', 475, 727, 190, 52, () => {
             const restart = this.data?.restart;
             this.close();
             restart?.();
         });
+        const settings = createTextButton(this.node, projector, 'ModalSettings', '设置', 245, 805, 190, 52, () => {
+            this.data?.settings?.();
+            this.close();
+        });
+        const home = createTextButton(this.node, projector, 'ModalHome', '返回首页', 475, 805, 190, 52, () => {
+            this.data?.home?.();
+            this.close();
+        });
+        const renderWithNavigation = this.renderContent;
+        this.renderContent = () => {
+            renderWithNavigation();
+            settings.node.active = !!this.data?.settings;
+            home.node.active = !!this.data?.home;
+        };
     }
     private renderContent: () => void = () => {};
     onShow(data?: unknown): void {

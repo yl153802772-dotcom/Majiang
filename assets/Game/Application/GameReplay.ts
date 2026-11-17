@@ -14,6 +14,8 @@ export interface ReplayInput {
     readonly levelId: string;
     readonly contentVersion: string;
     readonly commands: readonly GameCommand[];
+    /** 中文注释：跨关回放显式携带各关已生成配置，不依赖玩家存档或全局难度历史。 */
+    readonly levels?:readonly LevelDefinition[];
 }
 
 export interface ReplayBufferEntry {
@@ -38,10 +40,16 @@ export interface ReplayGroupEntry {
 }
 
 export interface ReplaySummary {
+    readonly levelId:string;
+    readonly contentVersion:string;
+    readonly levelNumber?:number;
     readonly sessionId: string;
     readonly revision: number;
     readonly phase: string;
+    readonly remainingSeconds?:number;
     readonly boardBlockIds: readonly string[];
+    readonly boardCards: readonly { readonly blockId: string; readonly cards: readonly string[] }[];
+    readonly layout:readonly {readonly id:string;readonly pose:unknown}[];
     readonly selectableBlockIds: readonly string[];
     readonly buffer: readonly ReplayBufferEntry[];
     readonly occupiedSlots: number;
@@ -86,10 +94,14 @@ function cardText(card: { readonly suit: string; readonly rank: number }): strin
 
 function summarize(snapshot: GameSnapshot): ReplaySummary {
     return {
+        levelId:snapshot.levelId,contentVersion:snapshot.contentVersion,levelNumber:snapshot.levelNumber,
         sessionId: snapshot.sessionId,
         revision: snapshot.revision,
         phase: snapshot.phase,
+        remainingSeconds:snapshot.remainingSeconds,
         boardBlockIds: snapshot.board.map(block => block.definition.id).sort(),
+        boardCards: snapshot.board.map(b => ({ blockId: b.definition.id, cards: b.definition.cards.map(cardText) })),
+        layout:snapshot.board.filter(b=>b.placement.pile).map(b=>({id:b.definition.id,pose:b.placement.pile})),
         selectableBlockIds: snapshot.board.filter(block => block.selectable).map(block => block.definition.id).sort(),
         buffer: snapshot.buffer.map(block => ({
             blockId: block.blockId,
@@ -153,6 +165,7 @@ export function replay(level: LevelDefinition, input: ReplayInput): ReplayResult
     const session = new GameSession({
         level,
         nextSessionId: () => 'replay-' + (++sequence),
+        nextLevel:current=>{const id='level-'+((current.generation?.levelNumber??0)+1);const registered=input.levels?.filter(l=>l.id===id)??[];if(registered.length!==1)throw Error('Replay next-level requires one explicit configuration: '+id);return registered[0];},
     });
     try {
         const steps: ReplayStep[] = [];

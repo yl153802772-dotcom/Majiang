@@ -2,7 +2,7 @@
  * 四副计番区 2D 表达：显示吃/碰/杠类型与全部牌面，杠保留四张。
  */
 
-import { Graphics, Label, Node, UITransform } from 'cc';
+import { isValid, Graphics, Label, Node, UITransform } from 'cc';
 import type { GameSnapshot } from '../../Application/GameSnapshot';
 import type { MeldRecord } from '../../Domain/GameState';
 import { COLORS } from '../../Config/PresentationConfig';
@@ -104,6 +104,6 @@ export class MeldView {
     }
 
     dispose(): void {
-        this.root.destroy();
+        if (isValid(this.root, true)) this.root.destroy();
     }
 }

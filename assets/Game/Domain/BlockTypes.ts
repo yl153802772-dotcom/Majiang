@@ -6,10 +6,10 @@
 
 import type { Card } from './CardTypes';
 
-/** 牌块 ID，格式 /^B\d{2}$/；固定关校验精确 B01～B32。 */
+/** 牌块 ID，格式 /^B(?:\d{2}|[1-9]\d{2})$/；固定关校验精确 B01～B32。 */
 export type BlockID = string;
 
-/** 组 ID，格式 /^G\d{2}$/；固定关校验精确 G01～G16。 */
+/** 组 ID，格式 /^G(?:\d{2}|[1-9]\d{2})$/；固定关校验精确 G01～G16。 */
 export type GroupID = string;
 
 /** 单块：恰好 1 张牌。 */
@@ -24,7 +24,7 @@ export interface SingleBlockDefinition {
 export interface PairBlockDefinition {
     readonly id: BlockID;
     readonly groupId: GroupID;
-    readonly kind: 'identicalPair' | 'sequencePair';
+    readonly kind: 'identicalPair' | 'sequencePair' | 'gapPair';
     readonly cards: readonly [Card, Card];
 }
 
@@ -41,10 +41,10 @@ export function getBlockCardCount(block: BlockDefinition): 1 | 2 {
 
 /** 运行时判定 BlockID 格式。 */
 export function isBlockId(value: unknown): value is BlockID {
-    return typeof value === 'string' && /^B\d{2}$/.test(value);
+    return typeof value === 'string' && /^B(?:\d{2}|[1-9]\d{2})$/.test(value);
 }
 
 /** 运行时判定 GroupID 格式。 */
 export function isGroupId(value: unknown): value is GroupID {
-    return typeof value === 'string' && /^G\d{2}$/.test(value);
+    return typeof value === 'string' && /^G(?:\d{2}|[1-9]\d{2})$/.test(value);
 }

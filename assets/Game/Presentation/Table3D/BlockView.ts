@@ -2,7 +2,7 @@
  * 单块白膜视图：真实有厚度的 Mesh，只展示快照，不写规则状态。
  */
 
-import { Layers, Material, Mesh, MeshRenderer, Node, Vec3 } from 'cc';
+import { Layers, Material, Mesh, MeshRenderer, Node, Vec3, isValid } from 'cc';
 import type { BoardBlockSnapshot } from '../../Application/GameSnapshot';
 import type { BlockDefinition, BlockID } from '../../Domain/BlockTypes';
 import { BLOCK_3D, BLOCK_VISUALS } from '../../Config/PresentationConfig';
@@ -72,6 +72,6 @@ export class BlockView {
     }
 
     dispose(): void {
-        this.node.destroy();
+        if (isValid(this.node, true)) this.node.destroy();
     }
 }

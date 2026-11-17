@@ -5,5 +5,10 @@
   "uuid": "b3098a9b-345e-4f18-8915-d603e199a676",
   "files": [],
   "subMetas": {},
-  "userData": {}
+  "userData": {
+    "isBundle": true,
+    "bundleConfigID": "wechat-local-subpackage",
+    "bundleName": "game-ui",
+    "priority": 1
+  }
 }

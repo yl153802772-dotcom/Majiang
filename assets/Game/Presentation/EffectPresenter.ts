@@ -3,7 +3,8 @@
  * 只消费已提交事件；旧局/重复事件忽略，全部效果有界且可取消，不回写规则。
  */
 
-import { Graphics, Label, Node, Tween, UITransform, Vec3, tween } from 'cc';
+import { FAN_RULES } from '../Domain/GameState';
+import { isValid, Graphics, Label, Node, Tween, UITransform, Vec3, tween } from 'cc';
 import type { GameEvent } from '../Application/GameEvent';
 import type { GameSnapshot } from '../Application/GameSnapshot';
 import type { BlockID, BlockDefinition } from '../Domain/BlockTypes';
@@ -62,10 +63,10 @@ export class EffectPresenter {
     constructor(parent: Node, projector: TableProjector, private readonly targets?: {
         buffer(snapshot: GameSnapshot, blockId: BlockID): { x: number; y: number };
         readonly meld: { x: number; y: number };
-    }) {
+    }, private readonly tileGhosts = true) {
         this.projector = projector;
         this.root = createUiNode(parent, 'EffectLayer', 720, 1280);
-        for (let index = 0; index < MAX_GHOSTS; index++) {
+        for (let index = 0; index < (tileGhosts ? MAX_GHOSTS : 0); index++) {
             const node = createUiNode(this.root, 'Ghost' + index, 132, 88);
             const transform = node.getComponent(UITransform);
             if (!transform) throw new Error('Effect ghost requires UITransform');
@@ -79,7 +80,7 @@ export class EffectPresenter {
         this.banner = createUiNode(this.root, 'Banner', 520, 58);
         drawPanel(this.banner.addComponent(Graphics), 520, 58, COLORS.panel, COLORS.ultimate, 14);
         this.bannerLabel = createLabelNode(this.banner, 'BannerText', '', 24, hexColor(COLORS.text), 500, 54);
-        this.banner.active = false;
+        if (isValid(this.banner, true)) this.banner.active = false;
     }
 
     present(events: readonly GameEvent[], snapshot: GameSnapshot): void {
@@ -118,22 +119,24 @@ export class EffectPresenter {
             ghost.tween?.stop();
             ghost.tween = null;
             ghost.busy = false;
-            ghost.node.active = false;
+            if (isValid(ghost.node, true)) ghost.node.active = false;
         }
         if (this.bannerTimer !== null) clearTimeout(this.bannerTimer);
         this.bannerTimer = null;
-        this.banner.active = false;
+        if (isValid(this.banner, true)) this.banner.active = false;
     }
 
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true;
         this.cancelSession(this.activeSessionId);
-        this.root.destroy();
+        // 中文注释：编辑器可能已将节点排入销毁队列；严格检查同时排除ToDestroy。
+        if (isValid(this.root, true)) this.root.destroy();
     }
 
     private presentEvent(event: GameEvent, snapshot: GameSnapshot): void {
         if (event.kind === 'block-selected') {
+            if (!this.tileGhosts) return;
             this.flyBlock(event.payload.blockId, event.payload.from.x, event.payload.from.y,
                 event.payload.finalRegion, snapshot);
             return;
@@ -148,10 +151,9 @@ export class EffectPresenter {
             const cleanupTiles = event.payload.pairCleanup
                 .reduce((total, entry) => total + entry.cards.length, 0);
             const cleanupText = cleanupTiles > 0 ? ` · 将牌同组收尾 ${cleanupTiles} 张` : '';
-            const text = event.payload.fan === 'qingyise' ? `胡牌！清一色 · 大招清除 ${cleared} 组${cleanupText}`
-                : event.payload.fan === 'pengpenghu' ? `胡牌！碰碰胡 · 大招清除 ${cleared} 组${cleanupText}`
-                    : `胡牌！平胡 · 大招清除 ${cleared} 组${cleanupText}`;
+            const text = `胡牌！${FAN_RULES[event.payload.fan].label} · 大招清除 ${cleared} 组${cleanupText}`;
             this.showBanner(text, COLORS.ultimate, TIMING.ultimateBurstMs + 900);
+            if (!this.tileGhosts) return;
             for (const target of event.payload.targets) {
                 for (const block of target.blocks) {
                     this.flashTarget(block.definition.cards.length === 2 ? block.definition.id : block.definition.id,
@@ -230,7 +232,7 @@ export class EffectPresenter {
         ghost.tween = tween(ghost.node)
             .to(durationMs / 1000, { position: new Vec3(end.x, end.y, 0), scale: new Vec3(0.82, 0.82, 1) })
             .call(() => {
-                ghost.node.active = false;
+                if (isValid(ghost.node, true)) ghost.node.active = false;
                 ghost.busy = false;
                 ghost.tween = null;
             })
@@ -246,7 +248,7 @@ export class EffectPresenter {
         this.banner.active = true;
         this.banner.setSiblingIndex(this.root.children.length - 1);
         this.bannerTimer = setTimeout(() => {
-            this.banner.active = false;
+            if (isValid(this.banner, true)) this.banner.active = false;
             this.bannerTimer = null;
         }, Math.min(durationMs, PHYSICS_BUDGET.effectTimeoutMs));
     }

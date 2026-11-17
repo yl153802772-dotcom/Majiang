@@ -1,5 +1,5 @@
 /**
- * 七槽容量、虚拟入槽与严格终局。
+ * 七槽硬容量与严格终局。
  * 救槽判断复用 canSelect 与同一配方枚举器，不另写近似算法。
  */
 
@@ -25,53 +25,25 @@ function occupiedSlots(position: RulesPosition, blockById: ReadonlyMap<BlockID, 
     return total;
 }
 
-function maxEnterOrder(position: RulesPosition): number {
-    let maximum = 0;
-    for (const block of position.blocks) {
-        if (block.enterOrder !== null && block.enterOrder > maximum) maximum = block.enterOrder;
-    }
-    return maximum;
-}
-
-/**
- * 真实/虚拟入槽共用的合法性探针：先通过 canSelect；超过七格时，
- * 只有本次新块自身直接参与合法配方或将牌才获准，旧块之间的组合不能兜底。
+/** 中文注释：严格七格，必须先放得下完整块；不再允许靠随后吃碰杠胡绕过容量。
+ * 保留函数名兼容调用方和事件契约，不再执行虚拟超额入槽。
  */
 export function canVirtualInsert(position: RulesPosition, blockId: BlockID): SelectionProbe {
     const selection = canSelect(position, blockId);
     if (!selection.legal) return selection;
-
     const blockById = blockMapOf(position);
     const block = blockById.get(blockId);
     if (!block) return { legal: false, reason: 'unknown-block' };
-    const occupied = occupiedSlots(position, blockById);
-    const addedSlots = block.definition.cards.length;
-    if (occupied + addedSlots <= BUFFER_CAPACITY) return { legal: true };
-
-    const simulatedBlock: RuleBlock = {
-        definition: block.definition,
-        placement: block.placement,
-        location: 'buffer',
-        enterOrder: maxEnterOrder(position) + 1,
-    };
-    const simulated: RulesPosition = {
-        phase: position.phase,
-        blocks: position.blocks.map(entry => entry.definition.id === blockId ? simulatedBlock : entry),
-        groups: position.groups,
-        bufferIds: Array.from(position.bufferIds).concat(blockId),
-        melds: position.melds,
-        logicalLocks: position.logicalLocks,
-    };
-    const participates = enumerateCandidates(simulated)
-        .some(candidate => candidate.blockIds[0] === blockId || candidate.blockIds[1] === blockId);
-    return participates ? { legal: true } : { legal: false, reason: 'insufficient-space' };
+    return occupiedSlots(position, blockById) + block.definition.cards.length <= BUFFER_CAPACITY
+        ? { legal: true } : { legal: false, reason: 'insufficient-space' };
 }
 
 /** 纯终局推导：不清理 UI、不等待动画、不修改输入。 */
-export function evaluateTerminal(position: RulesPosition): {
+export function evaluateTerminal(position: RulesPosition,includeStalled=true): {
     readonly terminal: TerminalState;
     readonly stalled: boolean;
 } {
+    if(position.timedOut)return{terminal:{outcome:'Lost',reason:'time-expired'},stalled:false};
     const blockById = blockMapOf(position);
     const occupied = occupiedSlots(position, blockById);
     const boardBlocks = position.blocks.filter(block => block.location === 'board');
@@ -99,6 +71,6 @@ export function evaluateTerminal(position: RulesPosition): {
         };
     }
 
-    const stalled = occupied < BUFFER_CAPACITY && candidates.length === 0 && !hasRescue();
+    const stalled = includeStalled && occupied < BUFFER_CAPACITY && candidates.length === 0 && !hasRescue();
     return { terminal: null, stalled };
 }

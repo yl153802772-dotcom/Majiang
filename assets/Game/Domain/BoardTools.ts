@@ -1,0 +1,242 @@
+import type { BlockDefinition, BlockID } from './BlockTypes';
+import { SUITS, cardKey } from './CardTypes';
+import type { Rank, Suit } from './CardTypes';
+import { canSelect } from './BoardRules';
+import { deriveGroupState } from './GameState';
+import type { RuleBlock, RulesPosition } from './GameState';
+import { containPilePose, frontCos } from './MahjongGeometry';
+import type { MahjongPilePose } from './MahjongGeometry';
+import { supportPlan, TABLE_COLLIDER_SKIN, TABLE_VIEW_TILT, tableRotation, tileBoxWithSkin, verticalContactWindow } from './MahjongContacts';
+
+export type BoardTool = 'magnet' | 'remove' | 'shuffle' | 'flip';
+export interface BoardToolChange {
+    readonly next: RulesPosition;
+    readonly blockIds: readonly BlockID[];
+}
+type Concealed = 'back' | 'edge';
+type ConcealedCards = Readonly<Record<string, Concealed>>;
+const AREA = { left: 28, right: 622, top: 184, bottom: 978 };
+const SEATS = [267, 425, 582, 739, 896].flatMap(y => [126, 325, 524].map(x => ({ x, y })));
+
+export function concealedOnBoard(position: RulesPosition, block: RuleBlock, concealed?: ConcealedCards): Concealed | undefined {
+    if (position.revealedBoardIds?.includes(block.definition.id)) return undefined;
+    const cosine = block.placement.pile ? frontCos(block.placement.pile) : 1;
+    return concealed?.[block.definition.id] ?? (cosine < 0 ? 'back' : cosine < .35 ? 'edge' : undefined);
+}
+
+function upright(x: number, y: number, angle: number, count: number, tilt = 0): MahjongPilePose {
+    return { x, y, width: 86, depth: 0, angle, tilt, rotation: tableRotation(angle, tilt), joined: count === 2 };
+}
+
+function placeOne(position: RulesPosition, block: RuleBlock, base: MahjongPilePose, minimumDepth: number): MahjongPilePose | null {
+    const count = block.definition.cards.length as 1 | 2;
+    const pose = containPilePose(base, count, AREA);
+    const tile = { id: block.definition.id, count, pose };
+    const placed = tileBoxWithSkin(tile, TABLE_COLLIDER_SKIN);
+    const tilt = TABLE_VIEW_TILT * Math.PI / 180;
+    const normalY = -Math.sin(tilt), normalZ = Math.cos(tilt);
+    const floor = -(pose.y - AREA.top) * Math.tan(tilt);
+    const radius = placed.half.reduce((total, half, index) => total + half
+        * Math.abs(placed.axes[index][1] * normalY + placed.axes[index][2] * normalZ), 0);
+    let depth = Math.max(minimumDepth, floor + radius / normalZ + 1);
+    const windows: { low: number; high: number }[] = [];
+    for (const other of position.blocks) {
+        const otherPose = other.placement.pile;
+        if (other === block || other.location !== 'board' || !otherPose) continue;
+        const obstacle = tileBoxWithSkin({ id: other.definition.id, pose: otherPose, count: other.definition.cards.length as 1 | 2 }, TABLE_COLLIDER_SKIN);
+        if (Math.abs(otherPose.x - pose.x) >= obstacle.radius[0] + placed.radius[0]
+            || Math.abs(otherPose.y - pose.y) >= obstacle.radius[1] + placed.radius[1]) continue;
+        const window = verticalContactWindow(obstacle, placed);
+        if (window) windows.push({ low: otherPose.depth + window[0], high: otherPose.depth + window[1] });
+    }
+    for (const { low, high } of windows.sort((a, b) => a.low - b.low)) {
+        if (depth > low - .15 && depth < high + .15) depth = high + .15;
+    }
+    return depth <= 4096 ? { ...pose, depth } : null;
+}
+
+function setFaceUp(position: RulesPosition, block: RuleBlock, pose: MahjongPilePose): RulesPosition {
+    const id = block.definition.id;
+    const returned = block.location === 'buffer';
+    const blocks = position.blocks.map(b => b === block ? {
+        ...b, location: 'board' as const, enterOrder: null, placement: { ...b.placement, pile: pose },
+    } : b);
+    const ids = position.revealedBoardIds ?? [];
+    const next = { ...position, blocks, revealedBoardIds: ids.includes(id) ? ids : [...ids, id] };
+    if (!returned) return next;
+    const byId = new Map(blocks.map(b => [b.definition.id, b]));
+    return {
+        ...next, bufferIds: position.bufferIds.slice(0, -1),
+        groups: position.groups.map(g => {
+            if (g.definition.id !== block.definition.groupId) return g;
+            // 曾经拆开的组回桌后继续保留破组记录。
+            return deriveGroupState({ ...g, reassembled: true }, byId);
+        }),
+    };
+}
+
+export function removeRightmost(position: RulesPosition): BoardToolChange | null {
+    const id = position.bufferIds[position.bufferIds.length - 1];
+    const block = position.blocks.find(b => b.definition.id === id && b.location === 'buffer');
+    if (!block) return null;
+    const old = block.placement.pile;
+    const count = block.definition.cards.length;
+    const seats = old ? [{ x: old.x, y: old.y }, ...SEATS] : SEATS;
+    // 优先使用桌面空位。密集牌局允许放在可点击的牌堆表层。
+    const candidates = seats.map(({ x, y }) => placeOne(position, block, upright(x, y, old?.angle ?? 0, count), -Infinity))
+        .filter((pose): pose is MahjongPilePose => pose !== null)
+        .sort((a, b) => {
+            const slope = Math.tan(TABLE_VIEW_TILT * Math.PI / 180);
+            return a.depth + a.y * slope - (b.depth + b.y * slope);
+        });
+    for (const pose of candidates) {
+        const next = setFaceUp(position, block, pose);
+        if (canSelect(next, id).legal) return { next, blockIds: [id] };
+    }
+    return null;
+}
+
+function backTarget(position: RulesPosition, concealed?: ConcealedCards): { block: RuleBlock; pose: MahjongPilePose } | null {
+    for (const block of position.blocks) {
+        const { id, kind } = block.definition;
+        if (block.location !== 'board' || kind !== 'single'
+            || concealedOnBoard(position, block, concealed) !== 'back' || !canSelect(position, id).legal) continue;
+        const old = block.placement.pile;
+        if (!old) continue;
+        const pose = placeOne(position, block, upright(old.x, old.y, old.angle, 1), old.depth);
+        if (pose && pose.x === old.x && pose.y === old.y) return { block, pose };
+    }
+    return null;
+}
+
+export function flipFirstBack(position: RulesPosition, concealed?: ConcealedCards): BoardToolChange | null {
+    const target = backTarget(position, concealed);
+    return target ? { next: setFaceUp(position, target.block, target.pose), blockIds: [target.block.definition.id] } : null;
+}
+
+/** 发牌落稳时才补位。发出的暗牌全被盖住时，留出一张实际可翻的单牌。 */
+export function ensureDealBackTile(position: RulesPosition, concealed?: ConcealedCards): BoardToolChange | null {
+    if (backTarget(position, concealed)) return null;
+    for (const block of position.blocks) {
+        const id = block.definition.id, old = block.placement.pile;
+        if (block.location !== 'board' || block.definition.kind !== 'single' || !old
+            || concealedOnBoard(position, block, concealed) || position.revealedBoardIds?.includes(id)
+            || !canSelect(position, id).legal) continue;
+        const pile = placeOne(position, block, upright(old.x, old.y, old.angle, 1, 180), old.depth);
+        if (!pile || pile.x !== old.x || pile.y !== old.y) continue;
+        const next = { ...position, blocks: position.blocks.map(b => b === block
+            ? { ...b, placement: { ...b.placement, pile } } : b) };
+        if (backTarget(next, concealed)) return { next, blockIds: [id] };
+    }
+    return null;
+}
+
+function randomOrder<T>(values: readonly T[], next: () => number): T[] {
+    const list = values.slice();
+    for (let index = list.length - 1; index > 0; index--) {
+        const other = Math.floor(next() * (index + 1));
+        [list[index], list[other]] = [list[other], list[index]];
+    }
+    return list;
+}
+
+function withIdentity(target: RuleBlock, source: BlockDefinition): BlockDefinition {
+    return { ...source, id: target.definition.id, groupId: target.definition.groupId };
+}
+
+function faceKey(definition: BlockDefinition): string {
+    return definition.cards.map(cardKey).join('/');
+}
+
+/** 换组牌面时成副搬运。同尺寸的牌才可交换，桌面以外的库存保留。 */
+function permuteBoardFaces(position: RulesPosition, board: readonly RuleBlock[], next: () => number): Map<BlockID, BlockDefinition> {
+    const byId = new Map(board.map(block => [block.definition.id, block]));
+    const buckets = new Map<string, RuleBlock[][]>();
+    for (const group of position.groups) {
+        const blocks = group.definition.blockIds.map(id => byId.get(id)).filter((b): b is RuleBlock => !!b)
+            .sort((a, b) => a.definition.cards.length - b.definition.cards.length);
+        if (!blocks.length) continue;
+        const shape = blocks.map(b => b.definition.cards.length).join('/');
+        const bucket = buckets.get(shape) ?? [];
+        bucket.push(blocks);
+        buckets.set(shape, bucket);
+    }
+    const definitions = new Map<BlockID, BlockDefinition>();
+    for (const bucket of buckets.values()) {
+        const payload = randomOrder(bucket, next);
+        bucket.forEach((unit, i) => unit.forEach((block, j) =>
+            definitions.set(block.definition.id, withIdentity(block, payload[i][j].definition))));
+    }
+    return definitions;
+}
+
+function withinStock(position: RulesPosition, definitions: ReadonlyMap<BlockID, BlockDefinition>): boolean {
+    const counts = new Map<string, number>();
+    const maxCopies = position.inventory?.maxCopies ?? 4;
+    for (const block of position.blocks) {
+        if (block.retired) continue;
+        for (const card of (definitions.get(block.definition.id) ?? block.definition).cards) {
+            const key = cardKey(card), n = (counts.get(key) ?? 0) + 1;
+            if (n > maxCopies) return false;
+            counts.set(key, n);
+        }
+    }
+    return true;
+}
+
+function recolorBoard(definitions: Map<BlockID, BlockDefinition>, shift: number, reverse: boolean): Map<BlockID, BlockDefinition> {
+    const result = new Map<BlockID, BlockDefinition>();
+    const suitOf = (suit: Suit) => SUITS[(SUITS.indexOf(suit) + shift) % SUITS.length];
+    for (const [id, definition] of definitions) {
+        const remap = (card: BlockDefinition['cards'][number]) => ({
+            suit: suitOf(card.suit), rank: (reverse ? 10 - card.rank : card.rank) as Rank,
+        });
+        if (definition.kind === 'single') result.set(id, { ...definition, cards: [remap(definition.cards[0])] });
+        else {
+            const [a, b] = definition.cards.map(remap);
+            result.set(id, { ...definition, cards: a.rank <= b.rank ? [a, b] : [b, a] });
+        }
+    }
+    return result;
+}
+
+export function redealBoard(position: RulesPosition, seed: number, concealed?: ConcealedCards): BoardToolChange | null {
+    const board = position.blocks.filter(b => b.location === 'board');
+    if (!board.length) return null;
+    let state = seed >>> 0;
+    const random = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
+    let definitions: Map<BlockID, BlockDefinition> | null = null, bestChanged = 0;
+    for (let attempt = 0; attempt < 8 && bestChanged < board.length; attempt++) {
+        const permuted = permuteBoardFaces(position, board, random);
+        for (const shift of [0, 1, 2]) for (const reverse of [false, true]) {
+            const proposal = shift || reverse ? recolorBoard(permuted, shift, reverse) : permuted;
+            const changed = board.filter(b => faceKey(b.definition) !== faceKey(proposal.get(b.definition.id)!)).length;
+            if (changed > bestChanged && withinStock(position, proposal)) {
+                definitions = proposal;
+                bestChanged = changed;
+            }
+        }
+    }
+    if (!definitions) return null;
+    const byId = new Map(position.blocks.map(b => [b.definition.id, b]));
+    const free = 7 - position.bufferIds.reduce((n, id) => n + byId.get(id)!.definition.cards.length, 0);
+    const ordered = randomOrder(board, random);
+    // 留出一块放得进当前底槽的牌在最上面。单双块和原有组归属保持。
+    const top = ordered.findIndex(b => b.definition.cards.length <= free && !position.logicalLocks.includes(b.definition.id));
+    if (top >= 0) ordered.push(ordered.splice(top, 1)[0]);
+    const seats = randomOrder(SEATS, random);
+    const raw = ordered.map((block, index) => {
+        const seat = seats[index % seats.length], count = block.definition.cards.length as 1 | 2;
+        const hidden = concealedOnBoard(position, block, concealed);
+        const tilt = hidden === 'back' ? 180 : hidden === 'edge' ? 90 : 0;
+        const pose = upright(seat.x + (random() - .5) * 46, seat.y + (random() - .5) * 62, (random() - .5) * 40, count, tilt);
+        return { id: block.definition.id, count, order: index, pose: containPilePose({ ...pose, width: pose.width + TABLE_COLLIDER_SKIN }, count, AREA) };
+    });
+    const poses = new Map(supportPlan(raw, false, undefined, TABLE_VIEW_TILT).tiles.map(tile =>
+        [tile.id, { ...tile.pose, width: 86, depth: tile.pose.depth + 1 }]));
+    const next = { ...position, blocks: position.blocks.map(block => {
+        const definition = definitions!.get(block.definition.id), pile = poses.get(block.definition.id);
+        return definition && pile ? { ...block, definition, placement: { ...block.placement, pile } } : block;
+    }) };
+    return { next, blockIds: board.map(b => b.definition.id) };
+}

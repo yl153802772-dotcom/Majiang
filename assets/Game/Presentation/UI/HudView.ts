@@ -3,7 +3,7 @@
  * 只读快照，不计算规则。
  */
 
-import { Color, Graphics, Label, Layers, Node, UITransform } from 'cc';
+import { isValid, Color, Graphics, Label, Layers, Node, UITransform } from 'cc';
 import type { Card } from '../../Domain/CardTypes';
 import type { GameSnapshot } from '../../Application/GameSnapshot';
 import { COLORS, UI_LAYOUT } from '../../Config/PresentationConfig';
@@ -170,7 +170,7 @@ export class HudView {
 
         this.toastLabel = createLabelNode(this.root, 'Toast', '', 18, hexColor(COLORS.warn), 660, 30);
         placeAtDesign(projector, this.toastLabel.node, 360, 1138);
-        this.toastLabel.node.active = false;
+        if (isValid(this.toastLabel.node, true)) this.toastLabel.node.active = false;
         this.metricsLabel = createLabelNode(this.root, 'Metrics', 'TouchEnd --', 12, hexColor(COLORS.textDim), 430, 22);
         placeAtDesign(projector, this.metricsLabel.node, 360, 1252);
     }
@@ -192,7 +192,7 @@ export class HudView {
         this.toastLabel.string = message;
         this.toastLabel.node.active = true;
         this.toastTimer = setTimeout(() => {
-            this.toastLabel.node.active = false;
+            if (isValid(this.toastLabel.node, true)) this.toastLabel.node.active = false;
             this.toastTimer = null;
         }, 1200);
     }
@@ -200,7 +200,7 @@ export class HudView {
     hideToast(): void {
         if (this.toastTimer !== null) clearTimeout(this.toastTimer);
         this.toastTimer = null;
-        this.toastLabel.node.active = false;
+        if (isValid(this.toastLabel.node, true)) this.toastLabel.node.active = false;
     }
 
     get restartNode(): Node {
@@ -213,6 +213,6 @@ export class HudView {
 
     dispose(): void {
         this.hideToast();
-        this.root.destroy();
+        if (isValid(this.root, true)) this.root.destroy();
     }
 }

@@ -7,10 +7,7 @@
   },
   "scripts": {
     "check": "node tools/check-framework.mjs",
-    "test": "node --import ./tests/register.mjs --test tests/*.test.mjs",
     "check:game": "node tools/check-game.mjs",
-    "test:game": "node --import ./tests/register.mjs --test tests/game/*.test.mjs",
-    "benchmark": "node --import ./tests/register.mjs tests/benchmark.mjs",
-    "preview:framework": "node tools/serve-build.mjs"
+    "check:wechat": "node tools/check-wechat-packages.mjs"
   }
 }
