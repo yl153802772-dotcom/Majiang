@@ -366,7 +366,8 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
 
     if(level.id!=='888'){
         const g=level.generation;
-        if(!g||!Number.isSafeInteger(g.levelNumber)||g.levelNumber<1||level.id!=='level-'+g.levelNumber||!Number.isInteger(g.seed)||!Number.isInteger(g.difficulty)||g.difficulty<0||g.difficulty>4||!Number.isInteger(g.tileCount)||g.tileCount<3||g.tileCount>324||g.tileCount%3!==0||![1,2,3].includes(g.deckCount)||g.deckCount!==Math.ceil(g.tileCount/108))add('generation-policy','generation','生成关元数据不合法。');
+        if(!g||!Number.isSafeInteger(g.levelNumber)||g.levelNumber<1||level.id!=='level-'+g.levelNumber||!Number.isInteger(g.seed)||!Number.isInteger(g.difficulty)||g.difficulty<0||g.difficulty>4||!Number.isInteger(g.tileCount)||g.tileCount<3||g.tileCount>324||(g.tutorial?g.levelNumber!==1||g.tileCount!==14:g.tileCount%3!==0)||![1,2,3].includes(g.deckCount)||g.deckCount!==Math.ceil(g.tileCount/108))add('generation-policy','generation','生成关元数据不合法。');
+        if(g?.tutorial&&(groups.length!==5||blocks.length!==10||groups.filter(group=>blockById.has(group.blockIds[0])&&blockById.has(group.blockIds[1])&&classifyGroup(blockById.get(group.blockIds[0])!,blockById.get(group.blockIds[1])!)==='pair').length!==1||Object.keys(level.concealedBlocks??{}).length))add('tutorial-hand','generation','教学关须为四副加两单块将，14张明牌。');
         if(g&&totalTileCount!==g.tileCount)add('generation-inventory','blocks','实体张数不符合生成库存。');
         if(blocks.length>324||groups.length>162)add('generation-cap','blocks','生成关超过实体上限。');
     }

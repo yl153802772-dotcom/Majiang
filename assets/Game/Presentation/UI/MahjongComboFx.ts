@@ -113,7 +113,7 @@ export class MahjongComboFx extends Component {
     }
     private card(tile:MahjongUiTile,card:NonNullable<ComboFxRequest['cards'][number]>,w=92,h=120):void{
         tile.setCard(card,this.faces!,w,h);const rendered=this.renderedCards.get(card.suit+':'+card.rank);
-        if(rendered&&tile.face){tile.body!.clear();tile.face.spriteFrame=rendered;tile.face.node.setPosition(0,0,0);tile.face.node.getComponent(UITransform)!.setContentSize(w*136/92,h*204/120);}
+        if(rendered&&isValid(rendered,true)&&isValid(rendered.texture,true)&&tile.face){tile.hideBodyForModel();tile.face.spriteFrame=rendered;tile.face.node.setPosition(0,0,0);tile.face.node.getComponent(UITransform)!.setContentSize(w*136/92,h*204/120);}
     }
     getDebugInfo(){return{active:this.clock.activeCount,capacity:this.voices.length,paused:this.clock.paused,jobs:this.clock.slots.filter(j=>j!==null).map(j=>({kind:j!.request.kind,age:j!.age}))};}
     private paint(index:number):void {
@@ -125,20 +125,20 @@ export class MahjongComboFx extends Component {
         v.badge.node.setPosition(l.glyphOffset[0],-l.glyphOffset[1]+s.lift,0);v.badge.node.setScale(s.scale,s.scale,1);opacity(v.badge,alpha);
         for(const p of [v.back,v.front,v.blueBack,v.blueFront]){p.node.setScale(s.ringScale,s.ringScale,1);opacity(p,s.ringAlpha);}
         v.arrows.forEach((p,i)=>{
-            opacity(p,s.arrowAlpha);const spread=1-Math.pow(1-Math.min(1,Math.max(0,(job.age-.025)/.12)),3);
+            opacity(p,s.arrowAlpha);const spread=1-Math.pow(1-Math.min(1,Math.max(0,(job.age-FX_CHOREOGRAPHY[r.kind].guide)/.12)),3);
             p.node.setScale((i===1?-1:1)*(.62+.38*spread),.84+.16*spread,1);
             const guideMove=Math.max(0,Math.min(1,(job.age-FX_CHOREOGRAPHY[r.kind].guide)/(FX_CHOREOGRAPHY[r.kind].contact-FX_CHOREOGRAPHY[r.kind].guide||1)));
             p.node.setPosition(r.kind==='chi'?-62+16*guideMove:(i===0?-78+10*guideMove:78-10*guideMove),r.kind==='chi'?-24+spread*8:-13,0);
         });
         if(r.kind==='chi'){
             // 中文注释：云先铺开，主字再轻弹；停留时仅次级云带轻流动，避免机械抖动。
-            const t=Math.max(0,job.age-.20),open=1-Math.pow(1-Math.min(1,t/.20),3),breath=Math.sin(t*4.5)*Math.min(1,t/.30);
+            const t=Math.max(0,job.age-FX_CHOREOGRAPHY.chi.word),open=1-Math.pow(1-Math.min(1,t/.20),3),breath=Math.sin(t*4.5)*Math.min(1,t/.30);
             const drift=Math.sin(t*5)*5.5,leave=s.depart;
             v.curl.node.setPosition(-32*(1-open)+drift,90+10*open+breath*3.5+leave*8,0);
             v.curl.node.setScale((.68+.32*open)*(1+.035*breath),(.35+.65*open)*(1+.060*breath),1);v.curl.node.angle=-5*(1-open)+breath*.7;
-            opacity(v.curl,(1-Math.max(0,Math.min(1,(job.age-1.08)/.10)))*Math.min(1,t/.09)*.72);
+            opacity(v.curl,alpha*.72);
             v.curlEcho.node.setPosition(10+Math.sin(t*6+1)*10,88+Math.cos(t*5+1)*5,0);v.curlEcho.node.setScale(.92+.07*open,.66+.24*open,1);v.curlEcho.node.angle=2+breath;
-            opacity(v.curlEcho,Math.min(1,Math.max(0,(t-.06)/.14))*(1-Math.max(0,Math.min(1,(job.age-1.08)/.10)))*.18);
+            opacity(v.curlEcho,Math.min(1,Math.max(0,(t-.06)/.14))*alpha*.18);
         }else if(r.kind==='peng'){const c=V6.titleCurls.peng,wave=Math.sin(job.age*5);v.curl.node.setPosition(c.offset[0]+wave*3,-c.offset[1]+s.lift*.3+wave*2,0);v.curl.node.setScale(s.scale*(1+.02*wave),s.scale,1);v.curl.node.angle=wave;opacity(v.curl,alpha*.8);}
 
         const dest=!hu&&r.counted?r.destination:undefined,depart=dest?s.depart:0,k=1+((r.kind==='kong'?33:40)/92-1)*depart;
@@ -173,7 +173,7 @@ export class MahjongComboFx extends Component {
                 opacity(p,puff.alpha*(1-puff.rise*.75)*.55);
             });
             for(const [p,offset] of [[v.plate,h.fanPlate.offset],[v.text,h.fanText.offset]] as const){p.node.setPosition(offset[0],-offset[1],0);opacity(p,alpha);}
-            v.rays.node.setPosition(0,150,0);const rayScale=.65+.55*Math.min(1,Math.max(0,(job.age-.60)/.22));v.rays.node.setScale(rayScale,rayScale*1.15,1);v.rays.sprite.color=new Color(255,231,166,255);v.rays.node.angle=job.age*9;opacity(v.rays,Math.min(1,c.raysAlpha*1.6));
+            v.rays.node.setPosition(0,150,0);const rayScale=.65+.55*Math.min(1,Math.max(0,(job.age-FX_CHOREOGRAPHY.hu.word)/.22));v.rays.node.setScale(rayScale,rayScale*1.15,1);v.rays.sprite.color=new Color(255,231,166,255);v.rays.node.angle=job.age*9;opacity(v.rays,Math.min(1,c.raysAlpha*1.6));
             v.rayEchoes.forEach((p,i)=>{p.node.setPosition((i-1)*24,190,0);p.node.setScale(.85+.05*Math.sin(job.age*4+i),rayScale,1);p.node.angle=(i-1)*24+Math.sin(job.age*3)*2;p.sprite.color=new Color(255,231,166,255);opacity(p,Math.min(1,c.raysAlpha*1.8));});
             v.halo.node.setPosition(0,-h.glyphOffset[1]+s.lift,0);v.halo.node.setScale(s.scale*(1+.02*Math.sin(job.age*6)),s.scale,1);opacity(v.halo,alpha*(.16+.04*Math.sin(job.age*7)));
             v.tail.node.setPosition(h.tail.offset[0],-h.tail.offset[1],0);v.tail.node.angle=13;opacity(v.tail,s.tailAlpha);
@@ -181,14 +181,14 @@ export class MahjongComboFx extends Component {
         if(hu){
             const cards=r.huMelds?.flatMap((m,slot)=>m.cards.map((card,i)=>({card,slot,i,count:m.cards.length,source:m.source})))??[];
             v.orbitTiles.forEach((tile,i)=>{
-                const c=cards[i];if(!c)return;tile.node.active=job.age<.95;
-                const pull=Math.min(1,job.age/.35),turn=Math.max(0,Math.min(1,(job.age-.35)/.48));
+                const c=cards[i];if(!c)return;const age=Math.max(0,job.age-FX_CHOREOGRAPHY.hu.cards);tile.node.active=job.age>=FX_CHOREOGRAPHY.hu.cards&&age<.95;
+                const pull=Math.min(1,age/.35),turn=Math.max(0,Math.min(1,(age-.35)/.48));
                 const angle=c.slot*Math.PI/2-Math.PI/2+turn*Math.PI*.85;
                 const x=Math.cos(angle)*205+(c.i-(c.count-1)/2)*38;
                 const y=40+Math.sin(angle)*140;
                 tile.node.setPosition((c.source.x-o.x+(c.i-(c.count-1)/2)*38)*(1-pull)+x*pull,(o.y-c.source.y)*(1-pull)+y*pull,0);
                 tile.node.setScale(1,1,1);tile.node.angle=Math.sin(turn*Math.PI)*8*(c.slot%2?1:-1);
-                v.orbitOpacity[i].opacity=Math.round((1-Math.max(0,Math.min(1,(job.age-.80)/.15)))*(1-.65*Math.min(1,Math.max(0,(job.age-.64)/.10)))*255);
+                v.orbitOpacity[i].opacity=Math.round(Math.min(1,age/.09)*(1-Math.max(0,Math.min(1,(age-.80)/.15)))*(1-.65*Math.min(1,Math.max(0,(age-.64)/.10)))*255);
             });
         }
         v.petals.forEach((p,i)=>{

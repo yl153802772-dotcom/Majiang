@@ -54,6 +54,17 @@ function settleForSearch(position: RulesPosition, newest: BlockID | null, record
 }
 
 export interface SearchBudget { remaining: number; visited: number }
+/** 独立重放证明：必须逐步合法且最终桌面和底槽同时清空。 */
+export function verifyClearingRoute(position: RulesPosition, route: readonly BlockID[]): boolean {
+    let current = position;
+    for (const id of route) {
+        if (current.phase === 'Won') return true;
+        const next = simulateEndgameMove(current, id);
+        if (!next || next.phase === 'Lost') return false;
+        current = next;
+    }
+    return current.phase === 'Won';
+}
 export function findClearingRoute(position: RulesPosition, budget: SearchBudget): readonly BlockID[] | null {
     const visited = new Set<string>();
     const search = (p: RulesPosition): readonly BlockID[] | null => {
@@ -96,7 +107,7 @@ function remainingBlocks(position: RulesPosition): readonly RuleBlock[] {
     return position.blocks.filter(b => b.location === 'board' || b.location === 'buffer');
 }
 
-function proveUnchanged(position: RulesPosition, budget: SearchBudget): readonly BlockID[] | null {
+export function proveClearingRoute(position: RulesPosition, budget: SearchBudget): readonly BlockID[] | null {
     const grouped = findGroupClearingRoute(position);
     if (grouped) return grouped;
     if (remainingBlocks(position).length > 24) return findGuidedRoute(position, budget);
@@ -154,7 +165,7 @@ function proveSingleFace(position: RulesPosition, budget: SearchBudget): Residua
         if (budget.remaining <= 0) break;
         const next = applySingleFaceRepair(position, change);
         const attempt = { remaining: Math.min(40, budget.remaining), visited: 0 };
-        const route = proveUnchanged(next, attempt);
+        const route = proveClearingRoute(next, attempt);
         budget.visited += attempt.visited;
         budget.remaining -= attempt.visited;
         if (route) return { next, changes: [change], route, visited: budget.visited };
@@ -166,7 +177,7 @@ function proveSingleFace(position: RulesPosition, budget: SearchBudget): Residua
 export function planResidualRepair(position: RulesPosition): ResidualPlan | null {
     if (!remainingBlocks(position).length) return null;
     const original = { remaining: 96, visited: 0 };
-    if (proveUnchanged(position, original)) return null;
+    if (proveClearingRoute(position, original)) return null;
     return proveSingleFace(position, { remaining: REPAIR_BUDGET - original.visited, visited: original.visited });
 }
 
@@ -179,7 +190,7 @@ export function planEndgame(position: RulesPosition, targets: readonly UltimateT
         candidates.push({ targets: selected, next });
         const size = remainingBlocks(next).length;
         const budget = { remaining: size <= 24 ? 128 : count === targets.length ? size + 48 : 0, visited: 0 };
-        const route = proveUnchanged(next, budget);
+        const route = proveClearingRoute(next, budget);
         visited += budget.visited;
         if (route) return { next, targets: selected, cleanup, changes: [], route, visited, retained: [] };
     }

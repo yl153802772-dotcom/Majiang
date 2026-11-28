@@ -146,9 +146,9 @@ export class HudView {
         const title = createLabelNode(this.root, 'Title', '赛博雀神', 30, hexColor(COLORS.text), 520, 44);
         title.isBold = true;
         placeAtDesign(projector, title.node, 360, 40);
-        const subtitle = createLabelNode(this.root, 'Subtitle', '七槽麻将堆叠消除', 16, hexColor(COLORS.textDim), 520, 26);
+        const subtitle = createLabelNode(this.root, 'Subtitle', '六格起步 · 最多八格', 16, hexColor(COLORS.textDim), 520, 26);
         placeAtDesign(projector, subtitle.node, 360, 76);
-        this.phaseLabel = createLabelNode(this.root, 'Phase', '凑副 · 副牌 0/4 · 占位 0/7', 17, hexColor(COLORS.text), 520, 28);
+        this.phaseLabel = createLabelNode(this.root, 'Phase', '凑副 · 副牌 0/4 · 占位 0/6', 17, hexColor(COLORS.text), 520, 28);
         placeAtDesign(projector, this.phaseLabel.node, 360, 104);
 
         this.restartButton = createTextButton(
@@ -177,7 +177,7 @@ export class HudView {
 
     render(snapshot: GameSnapshot, lastTouchMs: number | null): void {
         const stalled = snapshot.stalled ? ' · 无可行动作' : '';
-        this.phaseLabel.string = `${phaseText(snapshot)} · 副牌 ${snapshot.melds.length}/4 · 占位 ${snapshot.occupiedSlots}/7${stalled}`;
+        this.phaseLabel.string = `${phaseText(snapshot)} · 副牌 ${snapshot.melds.length}/4 · 占位 ${snapshot.occupiedSlots}/${snapshot.bufferCapacity}${stalled}`;
         this.metricsLabel.string = lastTouchMs === null ? 'TouchEnd --' : `TouchEnd ${lastTouchMs.toFixed(1)} ms`;
     }
 

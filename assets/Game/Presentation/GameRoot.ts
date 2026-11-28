@@ -25,8 +25,9 @@ import { BufferView } from './UI/BufferView';
 import { HudView, createUiNode, placeAtDesign } from './UI/HudView';
 import { MeldView } from './UI/MeldView';
 import { ResultView } from './UI/ResultView';
-import { MahjongSettlement, composeSettlementSnapshot } from './UI/MahjongSettlement';
+import { MahjongSettlement, composeSettlementSnapshot, selectedBuffer } from './UI/MahjongSettlement';
 import { COMBO_FX_SECONDS } from './UI/MahjongFxTimeline';
+import type { ArenaFinishReason } from '../Domain/ArenaScoring';
 import { mountMahjongComboFx } from './UI/MahjongFxMount';
 import type { ComboFxAnchors } from './UI/MahjongFxEventBridge';
 import { TouchPerformanceRecorder } from './TouchPerformanceRecorder';
@@ -50,6 +51,7 @@ export interface GameRootOptions {
     readonly pauses?: PauseController;
     readonly diagnostics?: boolean;
     readonly onFailure?: (snapshot: GameSnapshot, showFallback: () => void) => boolean;
+    readonly onVictory?: (snapshot: GameSnapshot) => boolean;
     readonly onSelection?: () => void;
     readonly createViews?: (parent: Node, projector: TableProjector, restart: () => void, useTool: (tool: BoardTool) => void) => {
         hud: Pick<HudView, 'render' | 'showToast' | 'setMetrics' | 'dispose'>;
@@ -69,10 +71,11 @@ function rejectText(reason: RejectReason): string {
     if (reason === 'stale-session') return '旧局输入已忽略';
     if (reason === 'unknown-block') return '未知牌块';
     if (reason === 'no-magnet-match') return '没有可以吸入并配对的牌';
+    if (reason === 'empty-magnet-buffer') return '请先选择一块牌，再用磁铁补齐';
     if (reason === 'empty-buffer') return '底槽没有可移出的牌';
     if (reason === 'no-table-space') return '桌面没有可放置的位置';
     if (reason === 'no-back-tile') return '没有可翻面的背面单牌';
-    if (reason === 'shuffle-unavailable') return '当前剩牌无法重新发牌';
+    if (reason === 'shuffle-unavailable') return '未生成可完整消除的牌局，原牌桌已保留';
     return '该牌不在桌面';
 }
 
@@ -92,6 +95,7 @@ export class GameRoot {
     private readonly cameraUnits: readonly number[];
     private readonly pauses?: PauseController;
     private readonly onFailure: GameRootOptions['onFailure'];
+    private readonly onVictory: GameRootOptions['onVictory'];
     private readonly onSelection: GameRootOptions['onSelection'];
     private readonly diagnostics: boolean;
     private readonly boardResources: BoardResources;
@@ -109,6 +113,7 @@ export class GameRoot {
     private currentSnapshot: GameSnapshot | null = null;
     private currentSessionId = '';
     private presentedFailure?: string;
+    private presentedVictory?: string;
     private resultTimer: ReturnType<typeof setTimeout> | null = null;
     private lastTouchMs: number | null = null;
     private paused = false;
@@ -138,6 +143,7 @@ export class GameRoot {
         this.cameraUnits = options.cameraUnits ?? [];
         this.pauses = options.pauses;
         this.onFailure = options.onFailure;
+        this.onVictory = options.onVictory;
         this.onSelection = options.onSelection;
         this.diagnostics = options.diagnostics === true;
         try {
@@ -272,6 +278,7 @@ export class GameRoot {
     update(dt:number):void {
         if(!this.mounted||this.disposed||this.paused)return;
         this.resultView.update(dt);
+        this.boardView.updateHint(dt);
         this.flushClock();
         if(this.boardView.isOpening){
             this.boardView.update(dt);
@@ -322,7 +329,7 @@ export class GameRoot {
                 combo.fx.playPetalBurst(points);
             }
         }
-        if(!this.settlements.length&&this.currentSnapshot){if(this.currentSnapshot.terminal)this.resultView.show(this.currentSnapshot);else if(!this.paused)this.input.setEnabled(this.readyForInput);}
+        if(!this.settlements.length&&this.currentSnapshot){if(this.currentSnapshot.terminal)this.presentResult(this.currentSnapshot);else if(!this.paused)this.input.setEnabled(this.readyForInput);}
     }
 
     unmount(): void {
@@ -464,7 +471,11 @@ export class GameRoot {
     private flushClock():void{
         if(!this.roundStarted||this.paused||!this.session||this.currentSnapshot?.terminal){this.clockAt=null;return;}
         const now=game.totalTime,elapsed=this.clockAt===null?0:now-this.clockAt;this.clockAt=now;
-        if(elapsed>0)this.session.dispatch({kind:'advance-time',sessionId:this.session.getSnapshot().sessionId,elapsedMs:Math.min(360000,elapsed)});
+        if(elapsed>0){const elapsedMs=Math.min(360000,elapsed);this.session.dispatch({kind:'advance-time',sessionId:this.session.getSnapshot().sessionId,elapsedMs,comboElapsedMs:this.readyForInput?elapsedMs:0});}
+    }
+    finishArena(reason:ArenaFinishReason):boolean {
+        if(!this.session||this.disposed)return false;
+        return this.session.dispatch({kind:'finish-arena',sessionId:this.session.getSnapshot().sessionId,reason}).accepted;
     }
     private nextLevel():void{
         if(!this.session)return;
@@ -510,12 +521,30 @@ export class GameRoot {
         this.currentSnapshot = null;
     }
 
-    private useTool(tool: BoardTool): void {
-        if (!this.session || this.paused) return;
+    revive(sessionId: string, failureRevision: number): boolean {
+        if (this.disposed || !this.session) return false;
+        return this.session.dispatch({ kind: 'revive', sessionId, failureRevision }).accepted;
+    }
+
+    expandBuffer(sessionId: string, expectedCapacity: number): boolean {
+        if (this.disposed || !this.session) return false;
+        this.input.cancelGesture();
+        return this.session.dispatch({ kind: 'expand-buffer', sessionId, expectedCapacity }).accepted;
+    }
+
+    canUseTool(tool: BoardTool): boolean {
+        if (!this.session || this.disposed || this.session.getSnapshot().terminal) return false;
         if (!this.readyForInput || (tool !== 'magnet' && this.settlement)) {
             this.hud.showToast('当前动画结束后可使用道具');
-            return;
+            return false;
         }
+        return true;
+    }
+
+    applyRewardedTool(tool: BoardTool): boolean { return this.useTool(tool, true); }
+
+    private useTool(tool: BoardTool, rewarded = false): boolean {
+        if (!this.session || this.disposed || (this.paused && !rewarded) || !this.canUseTool(tool)) return false;
         this.flushClock();
         this.input.cancelGesture();
         const snapshot = this.session.getSnapshot();
@@ -525,9 +554,11 @@ export class GameRoot {
             const result = this.session.dispatch({ kind: 'use-tool', tool, sessionId: snapshot.sessionId,
                 ...(poses ? { movingFrame: { baseRevision: snapshot.revision, tiles: poses.filter(tile => live.has(tile.id)) } } : {}) });
             if (!result.accepted) this.hud.showToast(rejectText(result.reason));
+            return result.accepted;
         } catch (error) {
             console.error('[TABLE] tool transaction failed', error);
             this.hud.showToast('道具使用失败，请重试');
+            return false;
         }
     }
 
@@ -538,10 +569,8 @@ export class GameRoot {
         const entry = before.board.find(b => b.definition.id === id);
         if (!entry) return;
         const snapshot = result.snapshot;
-        const count = entry.definition.cards.length as 1 | 2;
         const landing = snapshot.buffer.some(b => b.blockId === id) ? snapshot : {
-            ...snapshot, buffer: [...before.buffer, { blockId: id, cards: entry.definition.cards,
-                startSlot: Math.min(before.occupiedSlots, 7 - count), slotCount: count }],
+            ...snapshot, buffer: selectedBuffer(before, result),
         };
         const target = this.effectTargets?.buffer(landing, id) ?? { x: 360, y: 1166 };
         this.boardView.fly?.({ ...entry, placement: selected.payload.from }, target);
@@ -550,11 +579,18 @@ export class GameRoot {
 
     private onAccepted(result: AcceptedCommand): void {
         const snapshot = result.snapshot;
-        if(this.currentSnapshot&&snapshot.sessionId===this.currentSessionId&&snapshot.board===this.currentSnapshot.board&&snapshot.remainingSeconds!==this.currentSnapshot.remainingSeconds&&!snapshot.terminal){this.currentSnapshot=snapshot;this.hud.render(snapshot,this.lastTouchMs);return;}
+        if(result.events.some(event=>event.kind==='arena-finished')){
+            this.currentSnapshot=snapshot;this.clearResultTimer();this.input.setEnabled(false);
+            this.hud.render(snapshot,this.lastTouchMs);
+            if(this.presentedVictory!==snapshot.sessionId){this.presentedVictory=snapshot.sessionId;this.onVictory?.(snapshot);}
+            return;
+        }
+        if(this.currentSnapshot&&snapshot.sessionId===this.currentSessionId&&snapshot.board===this.currentSnapshot.board&&!result.events.length&&!snapshot.terminal){this.currentSnapshot=snapshot;this.hud.render(snapshot,this.lastTouchMs);return;}
         const previousSessionId = this.currentSessionId;
         if (snapshot.sessionId !== previousSessionId) {
             this.input.cancelGesture();this.roundStarted=false;this.clockAt=null;
             this.presentedFailure = undefined;
+            this.presentedVictory = undefined;
             this.touchPerformance.reset(snapshot.sessionId);
             this.clearResultTimer();
             this.resultView.hide();
@@ -567,6 +603,12 @@ export class GameRoot {
             this.boardView.retireHuTargets?.(this.currentSnapshot.board.filter(b => !remaining.has(b.definition.id)).map(b => b.definition.id));
         }
         const tool = result.events.find(event => event.kind === 'tool-used')?.payload;
+        if (result.events.some(event => event.kind === 'session-revived')) {
+            this.presentedFailure = undefined;
+            this.clockAt = null;
+            this.clearResultTimer();
+            this.resultView.hide();
+        }
         const back = result.events.find(event => event.kind === 'deal-back-placed')?.payload;
         if (back) this.boardView.applyToolLayout?.(back.blockIds, false);
         if (tool && tool.tool !== 'magnet') {
@@ -575,7 +617,7 @@ export class GameRoot {
                 this.boardView.cancelFlight?.();
                 this.flyingId = null;
             }
-            this.boardView.applyToolLayout?.(tool.blockIds, tool.tool === 'shuffle');
+            this.boardView.applyToolLayout?.(tool.blockIds, tool.tool === 'shuffle', tool.tool === 'remove');
         }
         const selected=result.events.find(e=>e.kind==='block-selected');
         if (selected) this.onSelection?.();
@@ -602,7 +644,8 @@ export class GameRoot {
                 this.hud.showToast(fanText(event.payload.fan, event.payload.targets.length, cleanupTiles));
             }
         }
-        if (tool) this.hud.showToast({ magnet: '已吸入配牌', remove: '已移出最右侧牌', shuffle: '已重发桌面剩牌', flip: '已翻正一张牌' }[tool.tool]);
+        if (tool) this.hud.showToast({ magnet: '已吸入配牌', remove: '底槽全部牌已移回桌面', shuffle: '已重发桌面剩牌', flip: '已翻正当前露出的暗牌' }[tool.tool]);
+        if (result.events.some(event => event.kind === 'buffer-expanded')) this.hud.showToast('本局底槽已扩为' + snapshot.bufferCapacity + '格');
         if (snapshot.stalled && selected) this.hud.showToast('暂无可行动作，可从暂停菜单重开');
         this.refreshTerminalState();
     }
@@ -612,7 +655,7 @@ export class GameRoot {
         const facts=snapshot;
         snapshot=composeSettlementSnapshot(snapshot,this.settlements);
         this.boardView.render(snapshot);
-        this.hud.render({...snapshot,levelId:facts.levelId,levelNumber:facts.levelNumber,remainingSeconds:facts.remainingSeconds,board:facts.board}, this.lastTouchMs);
+        this.hud.render({...snapshot,levelId:facts.levelId,levelNumber:facts.levelNumber,remainingSeconds:facts.remainingSeconds,board:facts.board,arenaScore:facts.arenaScore,arenaOutcome:facts.arenaOutcome}, this.lastTouchMs);
         this.bufferView.render(this.flyingId?{...snapshot,buffer:snapshot.buffer.filter(b=>b.blockId!==this.flyingId)}:snapshot);
         this.meldView.render(snapshot);
     }
@@ -653,12 +696,19 @@ export class GameRoot {
             if (!this.currentSnapshot || this.currentSnapshot.sessionId !== sessionId) return;
             this.effects.cancelSession(sessionId);
             this.comboFx?.fx.cancelAll();
-            this.resultView.show(this.currentSnapshot);
+            this.presentResult(this.currentSnapshot);
         }, this.comboFx ? Math.max(Math.ceil(COMBO_FX_SECONDS.hu*1000)+100,this.resultDelayMs) : this.resultDelayMs);
     }
 
     private clearResultTimer(): void {
         if (this.resultTimer !== null) clearTimeout(this.resultTimer);
         this.resultTimer = null;
+    }
+    private presentResult(snapshot: GameSnapshot): void {
+        if(snapshot.mode==='arena'&&snapshot.phase==='Won') {
+            if(this.presentedVictory===snapshot.sessionId)return;
+            if(this.finishArena('cleared'))return;
+        }
+        this.resultView.show(snapshot);
     }
 }

@@ -8,6 +8,20 @@ type SettlementEvent = Extract<GameEvent, { kind: 'combination-resolved' | 'ulti
 type Buffer = GameSnapshot['buffer'];
 type Melds = GameSnapshot['melds'];
 
+/** 将已提交的入槽位置还原给飞牌／分拍展示；不重新决定规则组合。 */
+export function selectedBuffer(before: GameSnapshot, result: AcceptedCommand): Buffer {
+    const selected = result.events.find(e => e.kind === 'block-selected');
+    const entry = selected && before.board.find(b => b.definition.id === selected.payload.blockId);
+    if (!entry || !selected) return before.buffer;
+    const index = selected.payload.bufferIndex ?? before.buffer.length;
+    const buffer = [...before.buffer.slice(0, index), {
+        blockId: entry.definition.id, cards: entry.definition.cards,
+        startSlot: 0, slotCount: entry.definition.cards.length as 1 | 2,
+    }, ...before.buffer.slice(index)];
+    let slot = 0;
+    return buffer.map(block => { const placed = {...block, startSlot:slot}; slot += block.slotCount; return placed; });
+}
+
 interface Beat {
     readonly event: SettlementEvent;
     readonly bufferBefore: Buffer;
@@ -27,10 +41,7 @@ export class MahjongSettlement {
     constructor(readonly before: GameSnapshot, readonly result: AcceptedCommand) {
         const selected = result.events.find(e => e.kind === 'block-selected');
         const entry = selected && before.board.find(b => b.definition.id === selected.payload.blockId);
-        let buffer: Buffer = entry ? [...before.buffer, {
-            blockId: entry.definition.id, cards: entry.definition.cards,
-            startSlot: before.occupiedSlots, slotCount: entry.definition.cards.length as 1 | 2,
-        }] : before.buffer;
+        let buffer: Buffer = selectedBuffer(before, result);
         let melds = before.melds;
         const beats: Beat[] = [];
         for (const event of result.events) {
@@ -136,7 +147,7 @@ export function composeSettlementSnapshot(committed: GameSnapshot, jobs: readonl
     // 队首入槽时优先保留真实槽序。其余空格可显示后续仍在槽内的牌。
     const shown = head.stage === 'source' || head.stage === 'buffer' ? head.bufferForDisplay : [];
     for (const block of [...shown, ...committed.buffer]) {
-        if (seen.has(block.blockId) || occupiedSlots + block.slotCount > 7) continue;
+        if (seen.has(block.blockId) || occupiedSlots + block.slotCount > committed.bufferCapacity) continue;
         seen.add(block.blockId);
         buffer.push({ ...block, startSlot: occupiedSlots });
         occupiedSlots += block.slotCount;

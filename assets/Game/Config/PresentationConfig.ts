@@ -73,7 +73,7 @@ export const UI_LAYOUT = {
     footer: { top: 1160, bottom: 1280 },
     margin: 20,
     meldSlots: 4,
-    bufferSlots: 7,
+    bufferSlots: 8,
     restart: { x: 612, y: 58, width: 88, height: 44 },
 } as const;
 

@@ -64,6 +64,8 @@ export class MahjongModels {
     readonly normalMaterial: Material;
     readonly dimMaterial: Material;
     readonly edgeMaterial: Material;
+    readonly hintMaterial: Material;
+    private readonly hintColor = new Color(98, 212, 255, 0);
     private readonly faceMaterials = new Map<string, Material>();
     private readonly variantMeshes = new Map<string,Mesh>();
     private readonly edges = new Map<string, Material>();
@@ -81,14 +83,14 @@ export class MahjongModels {
             const mesh = renderer?.mesh, material = renderer?.getSharedMaterial(0);
             if (!mesh || !material) throw new Error('Mahjong prefab mesh/material missing');
             this.sourceMesh = this.trackMesh(mesh, false);
-            // 中文注释：暖白亮面牌壳、薄绿色底边；场景内共享一份PBR，不以自发光冒充高光。
+            // 中文注释：单牌和联牌共用瓷质牌壳，圆角反射主光，透明牌字独立保色。
             this.normalMaterial = this.trackMaterial(new Material());this.normalMaterial.copy(material,{defines:{USE_INSTANCING:true,USE_PBR_MAP:false,USE_EMISSIVE_MAP:false}});
             this.normalMaterial.setProperty('albedoScale',new Vec3(1,1,1));
             this.normalMaterial.setProperty('emissive',new Color(0,0,0,255));
             this.normalMaterial.setProperty('metallic',0);
             this.normalMaterial.setProperty('occlusion',1);
-            this.normalMaterial.setProperty('roughness',0.24);
-            this.normalMaterial.setProperty('specularIntensity',.48);
+            this.normalMaterial.setProperty('roughness',0.34);
+            this.normalMaterial.setProperty('specularIntensity',1);
             const positions = mesh.readAttribute(0, gfx.AttributeName.ATTR_POSITION);
             const normals = mesh.readAttribute(0, gfx.AttributeName.ATTR_NORMAL);
             const uv = mesh.readAttribute(0, gfx.AttributeName.ATTR_TEX_COORD);
@@ -117,6 +119,10 @@ export class MahjongModels {
                 edge.setProperty('mainColor', new Color().fromHEX(hex)); this.edges.set(kind, edge);
             }
             this.edgeMaterial = this.edges.get('selectable')!;
+            // 单面、深度测试的透明提示。不能再用放大的不透明封闭牌壳作高亮。
+            this.hintMaterial = this.trackMaterial(new Material());
+            this.hintMaterial.initialize({effectName:'builtin-unlit',technique:1,defines:{USE_INSTANCING:true}});
+            this.hintMaterial.setProperty('mainColor', this.hintColor);
             for(const [key,prefab] of Array.from(art.variants??[])){
                 const mesh=prefab.data.getComponentInChildren(MeshRenderer)?.mesh;
                 if(!mesh)throw new Error("V2 mesh missing: "+key);
@@ -232,5 +238,11 @@ export class MahjongModels {
         return { root, body, edge, edgeNode,shadowNode, faceMesh,faceBody };
     }
     highlight(kind: string): Material { return this.edges.get(kind) ?? this.edgeMaterial; }
+    setHintOpacity(opacity: number): void {
+        const alpha = Math.round(Math.max(0, Math.min(.28, opacity)) * 255);
+        if (this.hintColor.a === alpha) return;
+        this.hintColor.a = alpha;
+        this.hintMaterial.setProperty('mainColor', this.hintColor);
+    }
     dispose(): void { this.lifetime.dispose(); }
 }

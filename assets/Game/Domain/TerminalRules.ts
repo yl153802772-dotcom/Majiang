@@ -1,14 +1,13 @@
 /**
- * 七槽硬容量与严格终局。
+ * 已解锁槽位的硬容量与严格终局。
  * 救槽判断复用 canSelect 与同一配方枚举器，不另写近似算法。
  */
 
 import { canSelect } from './BoardRules';
 import { enumerateCandidates } from './CombinationResolver';
+import { bufferCapacityOf } from './GameState';
 import type { BlockID } from './BlockTypes';
 import type { RuleBlock, RulesPosition, SelectionProbe, TerminalState } from './GameState';
-
-const BUFFER_CAPACITY = 7;
 
 function blockMapOf(position: RulesPosition): ReadonlyMap<BlockID, RuleBlock> {
     const blockById = new Map<BlockID, RuleBlock>();
@@ -25,7 +24,7 @@ function occupiedSlots(position: RulesPosition, blockById: ReadonlyMap<BlockID, 
     return total;
 }
 
-/** 中文注释：严格七格，必须先放得下完整块；不再允许靠随后吃碰杠胡绕过容量。
+/** 中文注释：必须先放得下完整块；不允许靠随后吃碰杠胡绕过当前已解锁容量。
  * 保留函数名兼容调用方和事件契约，不再执行虚拟超额入槽。
  */
 export function canVirtualInsert(position: RulesPosition, blockId: BlockID): SelectionProbe {
@@ -34,7 +33,7 @@ export function canVirtualInsert(position: RulesPosition, blockId: BlockID): Sel
     const blockById = blockMapOf(position);
     const block = blockById.get(blockId);
     if (!block) return { legal: false, reason: 'unknown-block' };
-    return occupiedSlots(position, blockById) + block.definition.cards.length <= BUFFER_CAPACITY
+    return occupiedSlots(position, blockById) + block.definition.cards.length <= bufferCapacityOf(position)
         ? { legal: true } : { legal: false, reason: 'insufficient-space' };
 }
 
@@ -63,14 +62,15 @@ export function evaluateTerminal(position: RulesPosition,includeStalled=true): {
         return false;
     };
 
-    if (occupied === BUFFER_CAPACITY && candidates.length === 0) {
-        // R0.1：稳定满七即失败，不再以桌面仍有可救牌为理由维持非终局。
+    const capacity = bufferCapacityOf(position);
+    if (occupied === capacity && candidates.length === 0) {
+        // 稳定满当前容量即失败，不以桌面仍有可救牌为理由维持非终局。
         return {
             terminal: { outcome: 'Lost', reason: 'full-buffer-stable' },
             stalled: false,
         };
     }
 
-    const stalled = includeStalled && occupied < BUFFER_CAPACITY && candidates.length === 0 && !hasRescue();
+    const stalled = includeStalled && occupied < capacity && candidates.length === 0 && !hasRescue();
     return { terminal: null, stalled };
 }

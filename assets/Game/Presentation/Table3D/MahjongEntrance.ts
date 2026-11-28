@@ -107,7 +107,8 @@ export interface MahjongDealCue {readonly id:BlockID;readonly delay:number;reado
 export interface MahjongDealPattern {plan(targets:readonly MahjongDealTarget[]):readonly MahjongDealCue[];}
 /** 录屏参考：左下起步，沿底边→右边→顶边→左边绕外圈，再向中心填充。 */
 export class PerimeterMahjongDeal implements MahjongDealPattern {
-    constructor(private readonly span=(count:number)=>Math.min(2.65,Math.max(.16,(count-1)*.042))){}
+    // 中文注释：逐张间隔比上版缩短约20%，保留外圈到中央的节奏；实际出生仍受物理占位与24活动体上限限制。
+    constructor(private readonly span=(count:number)=>Math.max(0,count-1)*(count<=12?.12:count<=36?.08:count<=72?.06:count<=144?.044:.036)){}
     plan(targets:readonly MahjongDealTarget[]):readonly MahjongDealCue[]{
         if(!targets.length)return[];
         const xs=targets.map(t=>t.x),ys=targets.map(t=>t.y),cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2;

@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const source = readFileSync(new URL('../build-templates/wechatgame/openDataContext/index.js', import.meta.url), 'utf8');
+const writes = [];
+const calls = [];
+let message;
+let current = '';
+let friends = [];
+const canvas = { width: 640, height: 960, getContext: () => ({
+    clearRect: () => calls.push('clear'), fillRect: () => {}, fillText: value => calls.push(value),
+    set fillStyle(_) {}, set font(_) {}, set textAlign(_) {},
+}) };
+const wx = {
+    getSharedCanvas: () => canvas,
+    onMessage: callback => { message = callback; },
+    getUserCloudStorage: ({ success }) => success({ KVDataList: current ? [{ key: 'majing_friend_best_v1', value: current }] : [] }),
+    setUserCloudStorage: ({ KVDataList, success }) => { current = KVDataList[0].value; writes.push(JSON.parse(current)); success(); },
+    getFriendCloudStorage: ({ success }) => success({ data: friends }),
+};
+vm.runInNewContext(source, { wx, Promise, Number, JSON, String }, { filename: 'openDataContext/index.js' });
+const send = data => message({ type: 'majing-friend-rank-v1', ...data });
+const drain = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
+
+send({ action: 'record', level: 2, seconds: 100 });
+send({ action: 'record', level: 1, seconds: 1 });
+send({ action: 'record', level: 2, seconds: 90 });
+send({ action: 'record', level: 2, seconds: 120 });
+send({ action: 'record', level: 3, seconds: -1 });
+await drain();
+assert.deepEqual(writes.map(row => `${row.level}:${row.seconds}`), ['2:100', '2:90']);
+friends = [
+    { nickname: '较慢', KVDataList: [{ key: 'majing_friend_best_v1', value: '{"level":2,"seconds":110}' }] },
+    { nickname: '较快', KVDataList: [{ key: 'majing_friend_best_v1', value: '{"level":2,"seconds":90}' }] },
+    { nickname: '较高关', KVDataList: [{ key: 'majing_friend_best_v1', value: '{"level":3,"seconds":300}' }] },
+    { nickname: '无成绩', KVDataList: [] },
+];
+send({ action: 'show' });
+await drain();
+const ordered = calls.filter(value => ['较慢', '较快', '较高关'].includes(value));
+assert.deepEqual(ordered, ['较高关', '较快', '较慢']);
+assert.ok(!calls.includes('无成绩'));
+send({ action: 'hide' });
+assert.equal(calls.at(-1), 'clear');
+console.log('Friend leaderboard open-data tests passed: personal best, queue, rank order, empty rows, hide.');

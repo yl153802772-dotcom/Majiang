@@ -6,6 +6,7 @@
 import type { Card } from '../Domain/CardTypes';
 import type { BlockDefinition, BlockID, GroupID } from '../Domain/BlockTypes';
 import type { LevelDefinition,Placement } from '../Domain/LevelDefinition';
+import type { ArenaScore, ArenaOutcome } from '../Domain/ArenaScoring';
 import type {
     GamePhase,
     GroupIntegrity,
@@ -45,6 +46,12 @@ export interface BlockAudit {
 }
 
 export interface GameSnapshot {
+    readonly arenaScore:ArenaScore|null;
+    readonly arenaOutcome:ArenaOutcome|null;
+    readonly mode: 'normal' | 'arena';
+    readonly roundId: string;
+    readonly roundSeconds: number;
+    readonly elapsedSeconds:number;
     readonly sessionId: string;
     readonly revision: number;
     readonly moveCount: number;
@@ -57,6 +64,7 @@ export interface GameSnapshot {
     readonly board: readonly BoardBlockSnapshot[];
     readonly buffer: readonly BufferBlockSnapshot[];
     readonly occupiedSlots: number;
+    readonly bufferCapacity: 6 | 7 | 8;
     readonly melds: readonly MeldRecord[];
     readonly groups: readonly GroupSnapshot[];
     readonly terminal: TerminalState;

@@ -53,7 +53,7 @@ export class MahjongBlockView {
         // 中文注释：生成关由快照提供实际摆位，不查询旧888关的ID坐标。
         this.updateFaces(definition);
     }
-    render(entry: BoardBlockSnapshot, projector: TableProjector): void {
+    render(entry: BoardBlockSnapshot, projector: TableProjector, hint = false): void {
         if (!this.bound) throw new Error('Mahjong block not bound');
         this.updateFaces(entry.definition);
         if(entry.placement.pile)this.pose=entry.placement.pile;
@@ -67,16 +67,24 @@ export class MahjongBlockView {
         this.cards.forEach((card, i) => {
             card.root.setScale(scale, scale, scale);
             card.root.setPosition(this.cards.length === 2 ? (this.pose?projector.designToWorldScale((i===0?-1:1)*this.pose.width*0.515):projector.logicalToWorldScale((i === 0 ? -1 : 1) * MAHJONG_MODEL.doubleOffset)) : 0, 0, 0);
-            if(card.faceBody){card.faceBody.mesh=card.faceMesh;card.faceBody.enabled=!entry.concealed;}
-            card.faceBodies?.forEach(face=>face.enabled=!entry.concealed);
-            // 赌牌只在桌面隐藏字形，实际入槽仍由真实快照显示。
-            for(const child of card.root.children)if(child.name.startsWith('FaceDecal-'))child.active=!entry.concealed;
+            // 字面是实体模型的一部分，暗牌标记不能关闭渲染；是否可见由真实姿态和深度遮挡决定。
+            // 否则侧立/倒扣牌被碰翻后，会露出没有字的白色正面。
+            if(card.faceBody){card.faceBody.mesh=card.faceMesh;card.faceBody.enabled=true;}
+            card.faceBodies?.forEach(face=>face.enabled=true);
+            for(const child of card.root.children)if(child.name.startsWith('FaceDecal-'))child.active=true;
             card.body.setSharedMaterial(this.models.normalMaterial, 0);
             // 只为表层可交互牌绘制接触阴影，省掉被覆盖的底层透明overdraw；网格仍整局复用。
             card.shadowNode.active=entry.selectable;
-            // 图一普通牌不套荧光框；只为听牌/胡牌候选保留明确提示。
-            card.edgeNode.active = entry.selectable&&(!this.pile||entry.highlight==='tenpai-match'||entry.highlight==='winning-pair');
-            card.edge.setSharedMaterial(this.models.highlight(entry.highlight), 0);
+            card.edgeNode.active = entry.selectable && (!this.pile || hint);
+            if (this.pile) {
+                // 提示只贴平整正面，沿真实姿态遮挡；不放大牌体，不覆盖侧面和背面。
+                card.edge.mesh = card.faceMesh;
+                card.edgeNode.setScale(1, 1, 1);
+                card.edgeNode.setPosition(0, -MAHJONG_MODEL.thickness / 2 + .00018, 0);
+                card.edge.setSharedMaterial(this.models.hintMaterial, 0);
+                card.edge.shadowCastingMode = 0;
+                card.edge.receiveShadow = 0;
+            } else card.edge.setSharedMaterial(this.models.highlight(entry.highlight), 0);
         });
         this.applyMotion(this.motion);
     }

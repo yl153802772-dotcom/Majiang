@@ -3,6 +3,7 @@ import { SUITS, cardKey } from './CardTypes';
 import type { Rank, Suit } from './CardTypes';
 import { canSelect } from './BoardRules';
 import { deriveGroupState } from './GameState';
+import { proveClearingRoute, verifyClearingRoute } from './EndgamePlanner';
 import type { RuleBlock, RulesPosition } from './GameState';
 import { containPilePose, frontCos } from './MahjongGeometry';
 import type { MahjongPilePose } from './MahjongGeometry';
@@ -12,6 +13,8 @@ export type BoardTool = 'magnet' | 'remove' | 'shuffle' | 'flip';
 export interface BoardToolChange {
     readonly next: RulesPosition;
     readonly blockIds: readonly BlockID[];
+    /** 洗牌只有完整消除证明存在时才输出；其余道具不附带该字段。 */
+    readonly clearingRoute?: readonly BlockID[];
 }
 type Concealed = 'back' | 'edge';
 type ConcealedCards = Readonly<Record<string, Concealed>>;
@@ -28,7 +31,7 @@ function upright(x: number, y: number, angle: number, count: number, tilt = 0): 
     return { x, y, width: 86, depth: 0, angle, tilt, rotation: tableRotation(angle, tilt), joined: count === 2 };
 }
 
-function placeOne(position: RulesPosition, block: RuleBlock, base: MahjongPilePose, minimumDepth: number): MahjongPilePose | null {
+function placeOne(position: RulesPosition, block: RuleBlock, base: MahjongPilePose, minimumDepth: number, onTop = false): MahjongPilePose | null {
     const count = block.definition.cards.length as 1 | 2;
     const pose = containPilePose(base, count, AREA);
     const tile = { id: block.definition.id, count, pose };
@@ -50,7 +53,8 @@ function placeOne(position: RulesPosition, block: RuleBlock, base: MahjongPilePo
         if (window) windows.push({ low: otherPose.depth + window[0], high: otherPose.depth + window[1] });
     }
     for (const { low, high } of windows.sort((a, b) => a.low - b.low)) {
-        if (depth > low - .15 && depth < high + .15) depth = high + .15;
+        if (onTop) depth = Math.max(depth, high + .15);
+        else if (depth > low - .15 && depth < high + .15) depth = high + .15;
     }
     return depth <= 4096 ? { ...pose, depth } : null;
 }
@@ -66,7 +70,7 @@ function setFaceUp(position: RulesPosition, block: RuleBlock, pose: MahjongPileP
     if (!returned) return next;
     const byId = new Map(blocks.map(b => [b.definition.id, b]));
     return {
-        ...next, bufferIds: position.bufferIds.slice(0, -1),
+        ...next, bufferIds: position.bufferIds.filter(bufferId => bufferId !== id),
         groups: position.groups.map(g => {
             if (g.definition.id !== block.definition.groupId) return g;
             // 曾经拆开的组回桌后继续保留破组记录。
@@ -96,6 +100,31 @@ export function removeRightmost(position: RulesPosition): BoardToolChange | null
     return null;
 }
 
+/** 整槽移回桌面表层；种子由调用方提供，不修改幸存牌的牌面和位置。 */
+export function returnBufferToTop(position: RulesPosition, seed: number): BoardToolChange | null {
+    if (!position.bufferIds.length) return null;
+    let state = seed >>> 0;
+    const nextNumber = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
+    const ids = position.bufferIds.slice().reverse();
+    let next = position;
+    for (const id of ids) {
+        const block = next.blocks.find(b => b.definition.id === id && b.location === 'buffer');
+        if (!block) return null;
+        let returned: RulesPosition | null = null;
+        const seats = randomOrder(SEATS, nextNumber);
+        for (const seat of seats) {
+            const pose = placeOne(next, block, upright(seat.x + (nextNumber() - .5) * 56,
+                seat.y + (nextNumber() - .5) * 52, (nextNumber() - .5) * 30, block.definition.cards.length), -Infinity, true);
+            if (!pose) continue;
+            const candidate = setFaceUp(next, block, pose);
+            if (canSelect(candidate, id).legal) { returned = candidate; break; }
+        }
+        if (!returned) return null;
+        next = returned;
+    }
+    return { next, blockIds: ids };
+}
+
 function backTarget(position: RulesPosition, concealed?: ConcealedCards): { block: RuleBlock; pose: MahjongPilePose } | null {
     for (const block of position.blocks) {
         const { id, kind } = block.definition;
@@ -112,6 +141,23 @@ function backTarget(position: RulesPosition, concealed?: ConcealedCards): { bloc
 export function flipFirstBack(position: RulesPosition, concealed?: ConcealedCards): BoardToolChange | null {
     const target = backTarget(position, concealed);
     return target ? { next: setFaceUp(position, target.block, target.pose), blockIds: [target.block.definition.id] } : null;
+}
+
+/** 只处理开始时已经露出且可点击的目标，不连锁翻开新露出的底层牌。 */
+export function flipExposed(position: RulesPosition, concealed?: ConcealedCards): BoardToolChange | null {
+    const targets = position.blocks.filter(block => block.location === 'board'
+        && !!concealedOnBoard(position, block, concealed) && canSelect(position, block.definition.id).legal);
+    if (!targets.length) return null;
+    let next = position;
+    for (const target of targets) {
+        const block = next.blocks.find(b => b.definition.id === target.definition.id)!;
+        const old = block.placement.pile;
+        if (!old) return null;
+        const pose = placeOne(next, block, upright(old.x, old.y, old.angle, block.definition.cards.length), old.depth, true);
+        if (!pose) return null;
+        next = setFaceUp(next, block, pose);
+    }
+    return { next, blockIds: targets.map(b => b.definition.id) };
 }
 
 /** 发牌落稳时才补位。发出的暗牌全被盖住时，留出一张实际可翻的单牌。 */
@@ -152,16 +198,20 @@ function faceKey(definition: BlockDefinition): string {
 function permuteBoardFaces(position: RulesPosition, board: readonly RuleBlock[], next: () => number): Map<BlockID, BlockDefinition> {
     const byId = new Map(board.map(block => [block.definition.id, block]));
     const buckets = new Map<string, RuleBlock[][]>();
+    const definitions = new Map<BlockID, BlockDefinition>();
     for (const group of position.groups) {
         const blocks = group.definition.blockIds.map(id => byId.get(id)).filter((b): b is RuleBlock => !!b)
             .sort((a, b) => a.definition.cards.length - b.definition.cards.length);
         if (!blocks.length) continue;
+        if (blocks.length !== group.definition.blockIds.length) {
+            for (const block of blocks) definitions.set(block.definition.id, block.definition);
+            continue;
+        }
         const shape = blocks.map(b => b.definition.cards.length).join('/');
         const bucket = buckets.get(shape) ?? [];
         bucket.push(blocks);
         buckets.set(shape, bucket);
     }
-    const definitions = new Map<BlockID, BlockDefinition>();
     for (const bucket of buckets.values()) {
         const payload = randomOrder(bucket, next);
         bucket.forEach((unit, i) => unit.forEach((block, j) =>
@@ -200,30 +250,41 @@ function recolorBoard(definitions: Map<BlockID, BlockDefinition>, shift: number,
     return result;
 }
 
-export function redealBoard(position: RulesPosition, seed: number, concealed?: ConcealedCards): BoardToolChange | null {
+function redealCandidate(position: RulesPosition, seed: number, concealed?: ConcealedCards): BoardToolChange | null {
     const board = position.blocks.filter(b => b.location === 'board');
     if (!board.length) return null;
     let state = seed >>> 0;
     const random = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
     let definitions: Map<BlockID, BlockDefinition> | null = null, bestChanged = 0;
+    const boardIds = new Set(board.map(block => block.definition.id));
+    const partial = position.groups.filter(group => group.definition.blockIds.some(id => !boardIds.has(id)))
+        .flatMap(group => group.definition.blockIds).filter(id => boardIds.has(id));
+    const originalFaces = new Map(board.map(block => [block.definition.id, block.definition]));
     for (let attempt = 0; attempt < 8 && bestChanged < board.length; attempt++) {
         const permuted = permuteBoardFaces(position, board, random);
         for (const shift of [0, 1, 2]) for (const reverse of [false, true]) {
-            const proposal = shift || reverse ? recolorBoard(permuted, shift, reverse) : permuted;
+            const proposal = new Map(shift || reverse ? recolorBoard(permuted, shift, reverse) : permuted);
+            // 另一半已在底槽/凑副/历史区的组不能被整组换色打散配方。
+            for (const id of partial) proposal.set(id, originalFaces.get(id)!);
             const changed = board.filter(b => faceKey(b.definition) !== faceKey(proposal.get(b.definition.id)!)).length;
-            if (changed > bestChanged && withinStock(position, proposal)) {
+            if ((!definitions || changed > bestChanged) && withinStock(position, proposal)) {
                 definitions = proposal;
                 bestChanged = changed;
             }
         }
     }
     if (!definitions) return null;
-    const byId = new Map(position.blocks.map(b => [b.definition.id, b]));
-    const free = 7 - position.bufferIds.reduce((n, id) => n + byId.get(id)!.definition.cards.length, 0);
-    const ordered = randomOrder(board, random);
-    // 留出一块放得进当前底槽的牌在最上面。单双块和原有组归属保持。
-    const top = ordered.findIndex(b => b.definition.cards.length <= free && !position.logicalLocks.includes(b.definition.id));
-    if (top >= 0) ordered.push(ordered.splice(top, 1)[0]);
+    // 先证明配方与当前底槽/凑副可清完，再按路线反向建堆；不是先乱堆再赌搜索。
+    const logical = { ...position, blocks: position.blocks.map(block => block.location === 'board' ? {
+        ...block, definition: definitions!.get(block.definition.id)!,
+        placement: { ...block.placement, pile: undefined, coveredBy: [], blockedBy: [] },
+    } : block) };
+    const route = proveClearingRoute(logical, { remaining: 96, visited: 0 });
+    if (!route) return null;
+    const byId = new Map(board.map(block => [block.definition.id, block]));
+    const routed = new Set(route);
+    const ordered = randomOrder(board.filter(block => !routed.has(block.definition.id)), random)
+        .concat(route.slice().reverse().map(id => byId.get(id)!));
     const seats = randomOrder(SEATS, random);
     const raw = ordered.map((block, index) => {
         const seat = seats[index % seats.length], count = block.definition.cards.length as 1 | 2;
@@ -238,5 +299,17 @@ export function redealBoard(position: RulesPosition, seed: number, concealed?: C
         const definition = definitions!.get(block.definition.id), pile = poses.get(block.definition.id);
         return definition && pile ? { ...block, definition, placement: { ...block.placement, pile } } : block;
     }) };
-    return { next, blockIds: board.map(b => b.definition.id) };
+    return { next, blockIds: board.map(b => b.definition.id), clearingRoute: route };
+}
+
+/** 候选仅在后台计算，完整路线通过才交付；搜索失败不输出半成品牌桌。 */
+export function redealBoard(position: RulesPosition, seed: number, concealed?: ConcealedCards): BoardToolChange | null {
+    for (let attempt = 0; attempt < 8; attempt++) {
+        const candidate = redealCandidate(position, (seed + Math.imul(attempt, 0x9e3779b9)) >>> 0, concealed);
+        if (!candidate) continue;
+        const route = candidate.clearingRoute && verifyClearingRoute(candidate.next, candidate.clearingRoute)
+            ? candidate.clearingRoute : proveClearingRoute(candidate.next, { remaining: 32, visited: 0 });
+        if (route) return { ...candidate, clearingRoute: route };
+    }
+    return null;
 }

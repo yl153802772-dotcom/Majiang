@@ -1,12 +1,13 @@
-import { Button, Label, Node, UITransform, Vec3, isValid } from 'cc';
+import { Button, Graphics, Label, Node, UITransform, Vec3, isValid } from 'cc';
 import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
 import { PauseController } from '../../../Framework/Kernel/PauseController';
 import { UIManager, UILayer } from '../../../Framework/Core/UIManager';
 import type { GameSnapshot } from '../../Application/GameSnapshot';
 import type { BlockID } from '../../Domain/BlockTypes';
 import type { BoardTool } from '../../Domain/BoardTools';
+import { ARENA_COMBO_WINDOW_MS } from '../../Domain/ArenaScoring';
 import type { TableProjector } from '../TableProjector';
-import { cardColor, cardText, createLabelNode, createUiNode, hexColor, placeAtDesign } from './HudView';
+import { cardColor, cardText, createLabelNode, createUiNode, drawPanel, hexColor, placeAtDesign } from './HudView';
 import type { SkyWhiteModalData } from './SkyWhiteModal';
 import { SkyWhiteFooterBindings } from './SkyWhiteFooterBindings';
 import { SkyWhiteMeldSlotBindings } from './SkyWhiteMeldSlotBindings';
@@ -17,7 +18,7 @@ import type { MahjongArt } from '../Table3D/MahjongModels';
 import './SkyWhiteModal';
 
 export const SKY_BOARD = { x: 16, y: 156, width: 612, height: 824 } as const;
-export const SKY_BUFFER = { firstX: 157.62, step: 79.575, y: 1167.95, width: 73, height: 82 } as const;
+export const SKY_BUFFER = { firstX: 360 - 271 * 720 / 941, step: 91 * 720 / 941, y: 1167.95, width: 64, height: 82 } as const;
 export const SKY_MELD = { firstX: 179.43, step: 124.718, y: 1063.89, width: 118, height: 78 } as const;
 export function skyBufferTarget(snapshot: GameSnapshot, id: BlockID): { x: number; y: number } {
     const entry = snapshot.buffer.find(block => block.blockId === id);
@@ -39,8 +40,14 @@ function label(root: Node, path: string): Label {
     return result;
 }
 
-/** 中文注释：只绑定Main场景保存的UI字段；不以旧预览为布局依据，不在运行时替代排版。 */
+/** 基础HUD绑定Main场景字段；新增积分与连击节点由本owner创建、更新和释放。 */
 export class SkyWhiteGameView {
+    private walletStars = 0;
+    private arenaMode = false;
+    setStarBalance(stars: number): void {
+        this.walletStars=stars;
+        if (!this.disposed) label(this.hud, 'TopHud/Star_Value').string = String(stars);
+    }
     private readonly scope = new LifecycleScope();
     private readonly root: Node;
     private readonly remaining: Label;
@@ -48,31 +55,47 @@ export class SkyWhiteGameView {
     private readonly level: Label;
     private readonly phase: Label;
     private readonly toast: Label;
+    private readonly comboRoot:Node;
+    private readonly comboLabel:Label;
+    private readonly comboFill:Graphics;
+    private readonly arenaScorePlate:Node;
+    private readonly arenaScoreValue:Label;
     private readonly bufferCount: Label;
     private readonly meldCount: Label;
     private readonly blocks: Array<{ node: Node; labels: Label[]; tiles: MahjongUiTile[] }> = [];
     private readonly melds: Array<{ node: Node; labels: Label[]; tiles: MahjongUiTile[]; index: Label }> = [];
     private readonly faces: HudTileFaces | null;
+    private readonly slotLocks: {node: Node; button: Button}[] = [];
     private disposed = false;
     private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
     constructor(parent: Node, private readonly hud: Node, private readonly projector: TableProjector,
         private readonly pauses: PauseController, private readonly restart: () => void, art?: MahjongArt,
         useTool?: (tool: BoardTool) => void,
-        private readonly pages?: { rules: () => void; pause: () => void }) {
+        private readonly pages?: { rules: () => void; pause: () => void; expandBuffer: () => void; flip: () => void }) {
         this.root = createUiNode(parent, 'GameHudMessages', 720, 1280);
         this.faces = null;
         try {
             if (art) { this.faces=new HudTileFaces(art.faces,!!art.variants); this.scope.add(()=>this.faces!.dispose()); }
             this.remaining = label(hud, 'TopHud/Remaining_Value');
             this.level = label(hud, 'TopHud/Level_Text');
-            // 中文注释：原MVP没有计时/星级规则，保留效果图占位，不伪造运行中的计时或评分。
+            // 倒计时、星星钱包和擂台积分分别绑定各自数据，不共用数值字段。
             this.clock=label(hud, 'TopHud/Clock_Value');this.clock.string = '06:00';
             label(hud, 'TopHud/Star_Value').string = '0';
+            this.arenaScorePlate=createUiNode(child(hud,'TopHud'),'ArenaScorePlate',248,44);
+            this.arenaScorePlate.setPosition(0,-48,0);
+            drawPanel(this.arenaScorePlate.addComponent(Graphics),248,44,'#F5FBFF','#8FCDF1',22);
+            const accent=createUiNode(this.arenaScorePlate,'GoldRim',236,34);
+            const rim=accent.addComponent(Graphics);rim.strokeColor=hexColor('#E6C987');rim.lineWidth=1;rim.roundRect(-118,-17,236,34,17);rim.stroke();
+            createLabelNode(this.arenaScorePlate,'ArenaScoreTitle','本局积分',18,hexColor('#214C80'),100,36).node.setPosition(-54,0,0);
+            this.arenaScoreValue=createLabelNode(this.arenaScorePlate,'ArenaScoreValue','0',26,hexColor('#B7802F'),106,38);
+            this.arenaScoreValue.node.setPosition(54,0,0);this.arenaScoreValue.isBold=true;
+            this.arenaScorePlate.active=false;
+            this.scope.add(()=>{if(isValid(this.arenaScorePlate,true)){this.arenaScorePlate.active=false;this.arenaScorePlate.removeFromParent();this.arenaScorePlate.destroy();}});
             const native = child(hud, 'FooterExactReference/OriginalImageMapping/FooterExactNative');
             const bindings = native.getComponent(SkyWhiteFooterBindings);
             if (!bindings?.meldCount || !bindings.bufferCount || bindings.meldSlots.length !== 4
-                || bindings.bufferBlocks.length !== 7 || (art ? bindings.firstTiles.length !== 7 || bindings.secondTiles.length !== 7 : bindings.firstCards.length !== 7 || bindings.secondCards.length !== 7))
+                || bindings.bufferBlocks.length !== 8 || (art ? bindings.firstTiles.length !== 8 || bindings.secondTiles.length !== 8 : bindings.firstCards.length !== 8 || bindings.secondCards.length !== 8))
                 throw new Error('Footer prefab bindings incomplete');
             this.meldCount = bindings.meldCount;
             this.bufferCount = bindings.bufferCount;
@@ -82,7 +105,7 @@ export class SkyWhiteGameView {
                 if (!button) continue;
                 button.interactable = !!useTool;
                 if (!useTool) continue;
-                const click = (): void => { if (!this.disposed) useTool(name); };
+                const click = (): void => { if (!this.disposed) { if (name === 'flip' && pages) pages.flip(); else useTool(name); } };
                 node.on(Button.EventType.CLICK, click);
                 this.scope.add(() => {
                     if (!isValid(node, true)) return;
@@ -90,8 +113,22 @@ export class SkyWhiteGameView {
                     button.interactable = false;
                 });
             }
-            for (let i = 0; i < 7; i++) this.blocks.push({ node: bindings.bufferBlocks[i],
+            for (let i = 0; i < 8; i++) this.blocks.push({ node: bindings.bufferBlocks[i],
                 labels: art ? [] : [bindings.firstCards[i], bindings.secondCards[i]], tiles:art ? [bindings.firstTiles[i],bindings.secondTiles[i]] : [] });
+            for (let index = 6; index < 8; index++) {
+                const node = createUiNode(native, 'Btn_unlock_slot' + (index + 1), 86, 112);
+                this.scope.add(() => {
+                    if (!isValid(node, true)) return;
+                    node.active = false; node.removeFromParent(); node.destroy();
+                });
+                node.setPosition(47.5 + (index - 3.5) * 91, -40, 0);
+                drawPanel(node.addComponent(Graphics), 86, 112, '#B5D9F1', '#EDF9FF', 15);
+                createLabelNode(node, 'Label', '▶\n解锁', 23, hexColor('#174C83'), 82, 100);
+                const button = node.addComponent(Button);
+                button.transition = Button.Transition.NONE;
+                node.on(Button.EventType.CLICK, () => pages?.expandBuffer());
+                this.slotLocks.push({ node, button });
+            }
             for (const node of bindings.meldSlots) {
                 const slot = node.getComponent(SkyWhiteMeldSlotBindings);
                 if (!slot?.index || (art ? slot.tiles.length !== 4 : slot.cards.length !== 4)) throw new Error('Meld slot prefab bindings incomplete');
@@ -100,6 +137,14 @@ export class SkyWhiteGameView {
             this.phase = this.text('Phase', '', 315, 966, 20, 600, 30);
             this.toast = this.text('Toast', '', 325, 192, 22, 600, 40);
             this.toast.node.active = false;
+            this.comboRoot=createUiNode(this.root,'ArenaCombo',210,92);placeAtDesign(projector,this.comboRoot,126,255);
+            this.comboLabel=createLabelNode(this.comboRoot,'ArenaComboLabel','',38,hexColor('#FFFFFF'),210,62);
+            this.comboLabel.node.setPosition(0,15,0);this.comboLabel.overflow=Label.Overflow.SHRINK;
+            this.comboLabel.enableOutline=true;this.comboLabel.outlineColor=hexColor('#168F9A');this.comboLabel.outlineWidth=3;
+            const back=createUiNode(this.comboRoot,'ArenaComboTrack',182,12);back.setPosition(0,-29,0);
+            drawPanel(back.addComponent(Graphics),182,12,'#568A9D','#D5FAFF',6);
+            const fill=createUiNode(this.comboRoot,'ArenaComboFill',176,8);fill.setPosition(0,-29,0);
+            this.comboFill=fill.addComponent(Graphics);this.comboRoot.active=false;
             this.bindPause();
             const helpNode = child(hud, 'TopHud/HelpHit'), help = helpNode.getComponent(Button);
             if (help) help.interactable = !!pages;
@@ -161,12 +206,32 @@ export class SkyWhiteGameView {
         this.scope.add(() => {if((typeof isValid==='function'?isValid(node,true):node.isValid!==false))node.off(Button.EventType.CLICK, click);if(button.node&&(typeof isValid==='function'?isValid(button,true):button.isValid!==false))button.interactable = false; });
     }
     render(snapshot: GameSnapshot, _lastTouchMs: number | null): void {
-        this.level.string = '第' + (snapshot.levelNumber??snapshot.levelId) + '关';
+        this.arenaMode=snapshot.mode==='arena';
+        this.level.string = this.arenaMode ? '擂台赛' : '第' + (snapshot.levelNumber??snapshot.levelId) + '关';
+        const points=label(this.hud,'TopHud/Star_Value');points.string=String(this.walletStars);points.overflow=Label.Overflow.SHRINK;
+        this.arenaScorePlate.active=this.arenaMode;
+        this.arenaScoreValue.string=String(snapshot.arenaScore?.totalPoints??0);
+        const score=snapshot.arenaScore;
+        this.comboRoot.active=this.arenaMode&&!!score&&score.comboCount>0&&score.comboRemainingMs>0&&!snapshot.terminal;
+        if(this.comboRoot.active&&score){
+            this.comboLabel.string=score.comboCount+' 连击';this.comboFill.clear();
+            const width=176*Math.min(1,Math.max(0,score.comboRemainingMs/ARENA_COMBO_WINDOW_MS));
+            if(width>0){this.comboFill.fillColor=hexColor('#69F0BB');this.comboFill.roundRect(-88,-4,width,8,Math.min(4,width/2));this.comboFill.fill();}
+        }
         const seconds=snapshot.remainingSeconds??360;this.clock.string=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
         this.remaining.string = String(snapshot.board.reduce((n, block) => n + block.definition.cards.length, 0));
         this.phase.string = snapshot.stalled ? '暂无可行动作' : snapshot.phase === 'Tenpai' ? '听牌 · 请选择将牌' : '';
+        if(snapshot.generation?.tutorial&&!snapshot.terminal){
+            this.phase.string=snapshot.phase==='Tenpai'?'四副已齐！选两张8筒作将，完成胡牌'
+                :snapshot.melds.length===0?'教学：单牌＋联牌组成吃或碰，先凑齐四副'
+                :'已凑'+snapshot.melds.length+'/4副 · 吃要相邻放入，碰可隔位';
+        }
         this.meldCount.string = snapshot.melds.length + '/4';
-        this.bufferCount.string = snapshot.occupiedSlots + '/7';
+        this.bufferCount.string = snapshot.occupiedSlots + '/' + snapshot.bufferCapacity;
+        this.slotLocks.forEach((lock, i) => {
+            lock.node.active = snapshot.bufferCapacity <= i + 6;
+            lock.button.interactable = !!this.pages && !snapshot.terminal && snapshot.bufferCapacity === i + 6;
+        });
     }
     renderBuffer(snapshot: GameSnapshot): void {
         this.blocks.forEach((block, i) => {
@@ -174,8 +239,8 @@ export class SkyWhiteGameView {
             if (!entry) { block.tiles.forEach(t=>t.clear()); return; }
             const width = 96 + (entry.slotCount - 1) * 104;
             block.node.getComponent(UITransform)!.setContentSize(width, 110);
-            const squeeze=Math.min(1,7/Math.max(7,snapshot.occupiedSlots));block.node.setScale(squeeze,1,1);
-            block.node.setPosition((47.5+(entry.startSlot+(entry.slotCount-1)/2-(Math.max(7,snapshot.occupiedSlots)-1)/2)*104*squeeze), -40, 0);
+            block.node.setScale(91 / 104,1,1);
+            block.node.setPosition(47.5+(entry.startSlot+(entry.slotCount-1)/2-3.5)*91, -40, 0);
             block.tiles.forEach((view,n)=>{
                 view.setCard(entry.cards[n]??null,this.faces!,86,104);
                 view.node.setPosition(entry.slotCount===1?0:(n-.5)*104,0,0);

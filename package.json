@@ -8,6 +8,7 @@
   "scripts": {
     "check": "node tools/check-framework.mjs",
     "check:game": "node tools/check-game.mjs",
-    "check:wechat": "node tools/check-wechat-packages.mjs"
+    "check:wechat": "node tools/check-wechat-packages.mjs",
+    "build:wechat": "node tools/build-wechat.mjs"
   }
 }

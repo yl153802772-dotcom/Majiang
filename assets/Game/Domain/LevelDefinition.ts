@@ -32,7 +32,7 @@ export interface GroupDefinition {
 export interface LevelDefinition {
     readonly id: string;
     /** 中文注释：生成关的不可变库存与重现参数；888历史固定关不填。 */
-    readonly generation?: {readonly levelNumber:number;readonly seed:number;readonly difficulty:number;readonly tileCount:number;readonly deckCount:1|2|3;readonly profile?:{readonly tier:number;readonly tiles:number;readonly gapRatio:number;readonly backRatio:number;readonly edgeRatio:number;readonly scatter:number;readonly angle:number}};
+    readonly generation?: {readonly tutorial?:boolean;readonly levelNumber:number;readonly seed:number;readonly difficulty:number;readonly tileCount:number;readonly deckCount:1|2|3;readonly profile?:{readonly tier:number;readonly tiles:number;readonly gapRatio:number;readonly backRatio:number;readonly edgeRatio:number;readonly scatter:number;readonly angle:number}};
     readonly contentVersion: string;
     /** 胡牌结算前必须提交经过完整路线验证的残局。 */
     readonly ensureSolvableAfterWin?: boolean;

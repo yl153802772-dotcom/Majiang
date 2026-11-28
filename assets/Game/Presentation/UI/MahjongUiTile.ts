@@ -78,4 +78,6 @@ export class MahjongUiTile extends Component {
         if (this.face && this.face.isValid !== false && this.face.node?.isValid !== false && this.face.node) this.face.spriteFrame=null;
         if (this.node?.isValid) this.node.active=false;
     }
+    /** 中文注释：缓存模型接管外观后使原生牌身失效；下次回退必须重画，不能沿用空Graphics。 */
+    hideBodyForModel():void { this.body?.clear(); this.drawn=''; }
 }

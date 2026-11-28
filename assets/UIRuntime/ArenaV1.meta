@@ -1,0 +1,14 @@
+{
+  "ver": "1.2.0",
+  "importer": "directory",
+  "imported": true,
+  "uuid": "fb728b28-dd99-4e67-92f2-ef03fddf798b",
+  "files": [],
+  "subMetas": {},
+  "userData": {
+    "isBundle": true,
+    "bundleConfigID": "wechat-remote-assets",
+    "bundleName": "game-arena",
+    "priority": 8
+  }
+}

@@ -1,5 +1,5 @@
 /**
- * 七槽 2D 表达：连续格位、单块 1 格、双块连续 2 格，绝不生成第八格。
+ * 八槽 2D 表达：六格起步、两格锁定；单块1格，联块连续2格。
  */
 
 import { isValid, Graphics, Label, Node, UITransform } from 'cc';
@@ -17,10 +17,10 @@ import {
     placeAtDesign,
 } from './HudView';
 
-const SLOT_WIDTH = 88;
+const SLOT_WIDTH = 72;
 const SLOT_GAP = 8;
 const SLOT_HEIGHT = 78;
-const START_X = 28;
+const START_X = 44;
 const SLOT_CENTER_Y = 1068;
 
 function slotCenterX(slot: number): number {
@@ -45,6 +45,8 @@ export class BufferView {
     private readonly projector: TableProjector;
     private readonly countLabel: Label;
     private readonly blocks: BufferBlockNode[] = [];
+    private readonly slots: Graphics[] = [];
+    private shownCapacity = 0;
 
     constructor(parent: Node, projector: TableProjector) {
         this.projector = projector;
@@ -52,7 +54,7 @@ export class BufferView {
         this.countLabel = createLabelNode(
             this.root,
             'BufferCount',
-            '底槽 0/7',
+            '底槽 0/6',
             16,
             hexColor(COLORS.textDim),
             300,
@@ -62,6 +64,7 @@ export class BufferView {
 
         for (let index = 0; index < UI_LAYOUT.bufferSlots; index++) {
             const slot = createGraphicsNode(this.root, 'BufferSlot' + index, SLOT_WIDTH, SLOT_HEIGHT);
+            this.slots.push(slot);
             drawPanel(slot, SLOT_WIDTH, SLOT_HEIGHT, COLORS.slot, COLORS.slotEdge, 10);
             placeAtDesign(projector, slot.node, slotCenterX(index), SLOT_CENTER_Y);
         }
@@ -81,7 +84,12 @@ export class BufferView {
     }
 
     render(snapshot: GameSnapshot): void {
-        this.countLabel.string = `底槽 ${snapshot.occupiedSlots}/7`;
+        this.countLabel.string = `底槽 ${snapshot.occupiedSlots}/${snapshot.bufferCapacity}`;
+        if (this.shownCapacity !== snapshot.bufferCapacity) {
+            this.shownCapacity = snapshot.bufferCapacity;
+            this.slots.forEach((slot, i) => { slot.clear(); drawPanel(slot, SLOT_WIDTH, SLOT_HEIGHT,
+                i < snapshot.bufferCapacity ? COLORS.slot : '#536577', COLORS.slotEdge, 10); });
+        }
         for (let index = 0; index < this.blocks.length; index++) {
             const block = this.blocks[index];
             const entry = snapshot.buffer[index];

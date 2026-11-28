@@ -8,8 +8,8 @@
   "packages": {
     "wechatgame": {
       "orientation": "portrait",
-      "appid": "touristappid",
-      "buildOpenDataContextTemplate": "",
+      "appid": "wx4722d936f16a7e83",
+      "buildOpenDataContextTemplate": true,
       "separateEngine": false,
       "highPerformanceMode": false,
       "wasmSubpackage": true
@@ -20,7 +20,7 @@
   "engineModulesConfigKey": "defaultConfig",
   "buildPath": "project://build",
   "mangleProperties": false,
-  "md5Cache": false,
+  "md5Cache": true,
   "skipCompressTexture": false,
   "sourceMaps": false,
   "overwriteProjectSettings": {

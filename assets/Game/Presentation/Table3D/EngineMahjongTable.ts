@@ -12,11 +12,11 @@ import type {TableProjector} from '../TableProjector';
 
 // 中文注释：物理代理采用10倍单位，降低Bullet固定接触余量相对牌面的误差；渲染/规则仍原单位。
 const UNIT=10,LIMIT=24,STEP=1/60,SUBSTEPS=4,GROUP=1<<12;
-const QUICK_DEAL_TILES=108;
+const QUICK_DEAL_MIN_TILES=108;
 const AREA={left:28,right:622,top:184,bottom:978};
 const RADIUS={1:Math.hypot(.5,19/28,6/28),2:Math.hypot(1.015,19/28,6/28)};
-interface Body {tile:EngineTile;node:Node;rigid:RigidBody;collider:BoxCollider;pose:MahjongPilePose;delay:number;age:number;still:number;frozen:boolean;impactSpeed:number;}
-/** 中文注释：Main用现有引擎刚体。仅调度发牌/休眠/同步，不手写碰撞、不拉回预设落点。 */
+interface Body {tile:EngineTile;node:Node;rigid:RigidBody;collider:BoxCollider;pose:MahjongPilePose;delay:number;age:number;still:number;frozen:boolean;impactSpeed:number;verified?:boolean;}
+/** 原生刚体发牌/休眠；仅已证明洗牌使用受控落位，防止表现推翻规则证明。 */
 export class EngineMahjongTable {
  private static live={tables:0,bodies:0};
  static counts(){return {...this.live};}
@@ -31,17 +31,19 @@ export class EngineMahjongTable {
  private revealed=new Set<BlockID>();
  private readonly dealWoken=new Set<BlockID>();
  private quickDeal=false;
+ private verifiedDeal=false;
  private limitDealWakes=false;
  private clock=0;private accumulator=0;private moving=false;private paused=false;private opening=false;private preserveLayout=false;private disposed=false;
  private steps=0;private peak=0;private timedFreezes=0;
- private readonly pattern=new PerimeterMahjongDeal(count=>Math.min(2.30,Math.max(.44,(count-1)*.024)));
- private readonly quickPattern=new PerimeterMahjongDeal(count=>Math.max(.44,(count-1)*.017));
+ private readonly pattern=new PerimeterMahjongDeal();
+ private lastBirth=-Infinity;
  private readonly normal=new Vec3(0,-Math.sin(TABLE_VIEW_TILT*Math.PI/180),Math.cos(TABLE_VIEW_TILT*Math.PI/180));
  private readonly velocity=new Vec3();private readonly spin=new Vec3();
  private readonly onContact=(event:ICollisionEvent)=>{
   if(this.disposed||!event.selfCollider.node||!event.otherCollider.node)return;
   const moving=this.bodies.get(event.selfCollider.node.name.slice(5)),other=this.bodies.get(event.otherCollider.node.name.slice(5));
   if(moving?.collider!==event.selfCollider||other?.collider!==event.otherCollider)return;
+  if(this.verifiedDeal)return; // 洗牌的已验证承托层不被动画撞击重新洗散。
   // 中文注释：只由真实撞入唤醒停放牌，忽略静置接触噪声；事件回调不修改物理世界。
   if(!moving||moving.frozen||moving.impactSpeed<=.35||!other?.frozen||this.wakeQueue.includes(other.tile.id))return;
   // 中文注释：集中发牌每块只做一次撞击反馈；末批到齐后收住连锁唤醒，活动牌仍由引擎自然落稳。
@@ -65,15 +67,20 @@ export class EngineMahjongTable {
  get running(){return this.moving;}
  get stats(){return{backend:PhysicsSystem.PHYSICS_BULLET?'Cocos Ammo/Bullet':'Cocos RigidBody',bodies:this.bodies.size,active:this.dynamicCount(),pending:this.pending.length+this.wakeQueue.length,simSeconds:this.clock,peak:this.peak,steps:this.steps,opening:this.opening,timedFreezes:this.timedFreezes};}
  isRevealed(id:BlockID){return this.revealed.has(id);}
- start(tiles:readonly EngineTile[],opening=true){
-  if(this.disposed)throw Error('Engine table disposed');this.clear();this.opening=opening;this.preserveLayout=!opening;this.paused=false;
-  this.quickDeal=opening&&tiles.reduce((sum,tile)=>sum+tile.count,0)===QUICK_DEAL_TILES;
+ start(tiles:readonly EngineTile[],opening=true,verified=false){
+  if(this.disposed)throw Error('Engine table disposed');this.clear();this.opening=opening;this.verifiedDeal=verified;this.preserveLayout=!opening||verified;this.paused=false;
+  // 大牌桌沿用108张已使用的接触阻尼、有限唤醒和固定子步收尾，避免180/324张逐轮撞醒拖长开场。
+  this.quickDeal=opening&&tiles.reduce((sum,tile)=>sum+tile.count,0)>=QUICK_DEAL_MIN_TILES;
   this.limitDealWakes=opening&&(this.quickDeal||tiles.length>=180);
   this.root=new Node('EngineMahjongPhysics');this.parent.scene.addChild(this.root);this.buildFloor();
-  const pattern=this.quickDeal?this.quickPattern:this.pattern;
+  const pattern=this.pattern;this.lastBirth=-Infinity;
   const cues=pattern.plan(tiles.map(t=>({id:t.id,x:t.pose.x,y:t.pose.y}))),byId=new Map(tiles.map(t=>[t.id,t]));
   // 中文注释：残局重组已有证明层序，按低到高落牌；不能再按外圈顺序打乱它。
-  this.pending=opening?cues.map(c=>byId.get(c.id)!):this.rebuildBirths(tiles);this.cues=new Map(opening?cues.map(c=>[c.id,c]):[]);
+  if(verified){
+   this.pending=tiles.slice().sort((a,b)=>a.pose.depth-b.pose.depth||a.id.localeCompare(b.id));
+   const delays=cues.map(c=>c.delay).sort((a,b)=>a-b);
+   this.cues=new Map(this.pending.map((tile,index)=>[tile.id,{id:tile.id,delay:delays[index],spin:0,slideX:0,slideY:0}]));
+  }else{this.pending=opening?cues.map(c=>byId.get(c.id)!):this.rebuildBirths(tiles);this.cues=new Map(opening?cues.map(c=>[c.id,c]):[]);}
   for(const tile of tiles)tile.apply(tile.pose,false);this.clock=0;this.moving=tiles.length>0;
  }
  private rebuildBirths(tiles:readonly EngineTile[]):EngineTile[]{
@@ -107,15 +114,15 @@ export class EngineMahjongTable {
   const edgeTilt=cue&&this.quickDeal ? 75 : 90;
   const concealedTilt=tile.concealed==='edge'?edgeTilt:tile.concealed==='back'?180:0;
   const tilt=tile.concealed?concealedTilt+(cue?.spin??0)*.16:-12+(cue?.spin??0)*.20;
-  const pose=cue?{...containPilePose({...goal,width:goal.width+12,x:goal.x+cue.slideX*.42,y:goal.y+cue.slideY*.42,angle,tilt,rotation:tableRotation(angle,tilt)},tile.count,AREA),width:goal.width}:goal;
+  const pose=cue&&!this.verifiedDeal?{...containPilePose({...goal,width:goal.width+12,x:goal.x+cue.slideX*.42,y:goal.y+cue.slideY*.42,angle,tilt,rotation:tableRotation(angle,tilt)},tile.count,AREA),width:goal.width}:goal;
   const w=this.projector.designToWorldScale(pose.width);
   const p=this.projector.designToWorld(pose.x,pose.y,this.floorDepth(pose.y));
   // 中文注释：只在出生时给高度和角速度；落点、倾倒、反弹全部由引擎求解。
   const peers=atRest?[]:Array.from(this.bodies.values()).filter(b=>Math.hypot(b.pose.x-pose.x,b.pose.y-pose.y)<RADIUS[tile.count]*(pose.width+12)+RADIUS[b.tile.count]*(b.pose.width+12));
   // 中文注释：重组把普通牌放平、暗牌保持侧立/倒扣，不继承上轮被挤出的斜撑姿态。
   const q=new Quat(...(this.preserveLayout&&!atRest?tableRotation(pose.angle,concealedTilt):(pose.rotation??tableRotation(pose.angle,pose.tilt))));
-  let z=pose.depth/100,clear=atRest;
-  if(cue){
+  let z=(pose.depth+(this.verifiedDeal&&!atRest?14:0))/100,clear=atRest;
+  if(cue&&!this.verifiedDeal){
    const birth=tileBox({id:tile.id,count:tile.count,pose:{...pose,width:pose.width+12,rotation:[q.x,q.y,q.z,q.w]}});
    const normalRadius=birth.half.reduce((r,h,i)=>r+h*Math.abs(birth.axes[i][1]*this.normal.y+birth.axes[i][2]*this.normal.z),0);
    let top=p.z+normalRadius/(100*this.normal.z);
@@ -137,19 +144,22 @@ export class EngineMahjongTable {
   rigid.setLinearVelocity(new Vec3(cue?Math.max(-.68,Math.min(.68,(goal.x-pose.x)/24))*UNIT:0,(cue?Math.max(-.68,Math.min(.68,(pose.y-goal.y)/24))*UNIT:0)-this.normal.y*.4*UNIT,-this.normal.z*.4*UNIT));
   // 中文注释：规则重组是有序摆牌，不是再次洗牌；只固定朝向，接触时仍允许自由让位。
   // 新局完全自由；同局重组按已证明的层序发牌，不继承斜撑，也不把水平接触锁死。
-  if(this.preserveLayout){rigid.linearFactor=new Vec3(1,1,1);rigid.angularFactor=new Vec3(0,0,0);}
+  if(this.preserveLayout){rigid.linearFactor=new Vec3(this.verifiedDeal?0:1,this.verifiedDeal?0:1,1);rigid.angularFactor=new Vec3(0,0,0);}
   rigid.setAngularVelocity(cue?new Vec3(.48,0,-cue.spin*.057):new Vec3());
-  const body: Body = {tile,node:n,rigid,collider,pose:atRest?pose:{...pose,depth:z*100,rotation:[q.x,q.y,q.z,q.w]},delay:0,age:0,still:0,frozen:false,impactSpeed:.4};
+  const body: Body = {tile,node:n,rigid,collider,pose:atRest?pose:{...pose,depth:z*100,rotation:[q.x,q.y,q.z,q.w]},delay:0,age:0,still:0,frozen:false,impactSpeed:.4,verified:this.verifiedDeal};
   if(atRest)this.freeze(body);
   this.bodies.set(tile.id,body);collider.on('onCollisionEnter',this.onContact,this);this.revealed.add(tile.id);EngineMahjongTable.live.bodies++;return true;
  }
- /** 移出和翻面已有安全落位，只替换目标刚体。 */
- applyToolLayout(tiles: readonly EngineTile[]): void {
+ /** 翻面使用安全落位；整槽移出从表层短落下，仅碰撞到的邻牌响应。 */
+ applyToolLayout(tiles: readonly EngineTile[], drop = false): void {
   this.remove(tiles.map(tile => tile.id), false);
   for (const tile of tiles) {
-   this.spawn(tile, true);
-   tile.apply(tile.pose, true);
+   const returned = drop ? { ...tile, pose: { ...tile.pose, depth: tile.pose.depth + 24 } } : tile;
+   this.spawn(returned, true);
+   returned.apply(returned.pose, true);
+   if (drop && !this.wakeQueue.includes(tile.id)) this.wakeQueue.push(tile.id);
   }
+  if (drop) { this.opening = false; this.moving = true; }
   this.system.syncSceneToPhysics();
  }
  update(dt:number):boolean{
@@ -163,15 +173,16 @@ export class EngineMahjongTable {
    while(this.wakeQueue.length&&this.dynamicCount()<wakeLimit){
     const b=this.bodies.get(this.wakeQueue.shift()!);if(!b?.frozen)continue;
     if(this.quickDeal&&!this.opening){b.rigid.linearDamping=.35;b.rigid.angularDamping=.72;}
+    if(b.verified){b.rigid.linearFactor=new Vec3(1,1,1);b.rigid.angularFactor=new Vec3(1,1,1);b.verified=false;}
     b.rigid.type=ERigidBodyType.DYNAMIC;b.rigid.wakeUp();b.frozen=false;b.age=0;b.still=0;
    }
    let available=true;
-   while(this.pending.length&&this.dynamicCount()<LIMIT&&available){
+   while(this.pending.length&&this.dynamicCount()<LIMIT&&available&&(!this.opening||this.clock-this.lastBirth>=STEP*2-1e-9)){
     available=false;
     // 中文注释：出生点暂被占用时允许附近小批次先发，避免一张牌卡住整条发牌队列。
     for(let i=0;i<Math.min(this.preserveLayout?1:12,this.pending.length);i++){
      const tile=this.pending[i];if((this.cues.get(tile.id)?.delay??0)>this.clock)break;
-     if(this.spawn(tile)){this.pending.splice(i,1);available=true;break;}
+     if(this.spawn(tile)){this.pending.splice(i,1);this.lastBirth=this.clock;available=true;break;}
     }
    }
    this.peak=Math.max(this.peak,this.dynamicCount());
@@ -189,6 +200,9 @@ export class EngineMahjongTable {
    for(const b of this.bodies.values()){
     if(!isValid(b.node,true))continue;
     if(!b.frozen){b.age+=STEP;b.rigid.getLinearVelocity(this.velocity);b.rigid.getAngularVelocity(this.spin);
+     // 已验证洗牌是有确定落点的受控发牌；抵达目标或短落地段结束便收束，
+     // 不让Bullet接触余量把已证明牌堆悬在目标上方并无限等待休眠。
+     if(this.verifiedDeal&&(b.pose.depth<=b.tile.pose.depth+.2||b.age>=.65)){this.freeze(b);continue;}
      b.impactSpeed=Math.max(this.velocity.length()/UNIT,this.spin.length()*.5);
      const calm=this.velocity.length()/UNIT<.18&&this.spin.length()<.35;
      // 中文注释：接触微抖用迟滞衰减，不能每一个噪声帧都清零而导致高牌堆永不休眠。
@@ -200,7 +214,7 @@ export class EngineMahjongTable {
    }
    this.peak=Math.max(this.peak,this.dynamicCount());
   }
-  if(!this.pending.length&&!this.wakeQueue.length&&this.dynamicCount()===0){this.moving=false;this.opening=false;return true;}return false;
+  if(!this.pending.length&&!this.wakeQueue.length&&this.dynamicCount()===0){this.moving=false;this.opening=false;this.verifiedDeal=false;return true;}return false;
  }
  private visualOverlap(a:Body){
   for(const b of this.bodies.values()){
@@ -211,7 +225,15 @@ export class EngineMahjongTable {
    if(boxesIntersect({id:a.tile.id,count:a.tile.count,pose:a.pose},{id:b.tile.id,count:b.tile.count,pose:b.pose}))return true;
   }return false;
  }
- private freeze(b:Body){b.rigid.clearState();b.rigid.type=ERigidBodyType.STATIC;b.impactSpeed=0;b.frozen=true;}
+ private freeze(b:Body){
+  b.rigid.clearState();b.rigid.type=ERigidBodyType.STATIC;b.impactSpeed=0;b.frozen=true;
+  if(this.verifiedDeal){
+   // 只在本次洗牌落地收束时使用预计算支撑位；普通开局、选牌塌落、胡牌不走此分支。
+   const goal=b.tile.pose,p=this.projector.designToWorld(goal.x,goal.y,goal.depth/100);
+   b.node.setWorldPosition(new Vec3(p.x*UNIT,p.y*UNIT,p.z*UNIT));b.node.setWorldRotation(new Quat(...(goal.rotation??tableRotation(goal.angle,goal.tilt))));
+   b.pose={...goal};b.tile.apply(b.pose,true);
+  }
+ }
  private drop(id:BlockID){const b=this.bodies.get(id);if(!b)return;this.disable(b);this.bodies.delete(id);this.revealed.delete(id);EngineMahjongTable.live.bodies--;}
  remove(ids:readonly BlockID[],wakeNeighbours=true){
   const old=ids.map(id=>this.bodies.get(id)).filter((b):b is Body=>!!b);
@@ -228,7 +250,7 @@ export class EngineMahjongTable {
  pause(){this.paused=true;}
  resume(){this.paused=false;this.accumulator=0;}
  clear(){for(const b of this.bodies.values()){this.disable(b,false);EngineMahjongTable.live.bodies--;}this.bodies.clear();this.pending=[];this.wakeQueue=[];this.cues.clear();this.revealed.clear();this.dealWoken.clear();
-  if(this.root&&isValid(this.root,true)){this.root.active=false;for(const c of this.root.getComponentsInChildren(BoxCollider))if(isValid(c,true))c.enabled=false;this.root.destroy();}this.root=null;this.moving=false;this.accumulator=0;this.steps=0;this.peak=0;this.timedFreezes=0;
+  if(this.root&&isValid(this.root,true)){this.root.active=false;for(const c of this.root.getComponentsInChildren(BoxCollider))if(isValid(c,true))c.enabled=false;this.root.destroy();}this.root=null;this.moving=false;this.verifiedDeal=false;this.accumulator=0;this.steps=0;this.peak=0;this.timedFreezes=0;
  }
  dispose(){if(this.disposed)return;this.disposed=true;this.clear();this.system.gravity=this.before.gravity;this.system.autoSimulation=this.before.auto;this.system.fixedTimeStep=this.before.step;this.system.maxSubSteps=this.before.max;if(isValid(this.material,true))this.material.destroy();EngineMahjongTable.live.tables--;}
 }

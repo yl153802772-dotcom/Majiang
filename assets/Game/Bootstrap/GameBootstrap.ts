@@ -11,10 +11,10 @@ import '../Presentation/UI/MainUiShape';
 import { isValid,
     _decorator,
     Camera,
-    DirectionalLight,
     Canvas,
     Color,
     Component,
+    DirectionalLight,
     Enum,
     Graphics,
     Layers,
@@ -44,7 +44,8 @@ import type { Module } from '../../Framework/Kernel/Contracts';
 import { LifecycleScope } from '../../Framework/Kernel/LifecycleScope';
 import { GameSession } from '../Application/GameSession';
 import { generateLevel } from '../Config/GeneratedLevel';
-import {chooseDifficulty} from '../Config/DifficultyProfiles';
+import { generateArenaLevel } from '../Config/ArenaConfig';
+import {chooseDifficulty,LEVEL_POLICY} from '../Config/DifficultyProfiles';
 import type {CompletionMetric,DifficultyProfile} from '../Config/DifficultyProfiles';
 import {StorageStore} from '../../Framework/Kernel/StorageStore';
 import {PlatformManager} from '../../Framework/Core/Platform/PlatformManager';
@@ -112,6 +113,7 @@ export class GameBootstrap extends Component {
     private nextStartupFault: 'init' | 'start' | null = null;
     private diagnosticReportFrames = 0;
     @property({tooltip:'实体麻将数量上限：108、216或324；不等于固定每关数量。'}) maxTiles=324;
+    @property({tooltip:'微信激励视频广告位ID（复活、扩槽、翻面）；替换占位符后生效。'}) reviveAdUnitId = 'adunit-REPLACE_WITH_REAL_ID';
     private sessionCounter = 0;
     private progressStore:StorageStore|null=null;
     private levelNumber=1;
@@ -324,13 +326,7 @@ export class GameBootstrap extends Component {
     }
 
     private createSession(): GameSession {
-        const make=(number:number,seed:number,history:readonly CompletionMetric[])=>{
-            const cap=[108,216,324].includes(this.maxTiles)?this.maxTiles:324;
-            const profile=number===this.levelNumber&&this.currentProfile?{...this.currentProfile,tiles:Math.min(this.currentProfile.tiles,cap)}:chooseDifficulty(number,history,cap);
-            // 中文注释：有界重试；没有路线证据则报错保留当前已通关局，不能交付无证据牌桌。
-            let error:unknown;for(let i=0;i<4;i++)try{return generateLevel(number,(seed+i*7919)|0,profile).level;}catch(e){error=e;}
-            throw error;
-        };
+        const make=(number:number,seed:number,history:readonly CompletionMetric[])=>this.makeNormalLevel(number,seed,history);
         const level=make(this.levelNumber,this.levelSeed,this.history);
         let lastCompletion:CompletionMetric|null=null;
         const session=new GameSession({level,nextSessionId:()=> 'r0-'+(++this.sessionCounter),
@@ -342,26 +338,36 @@ export class GameBootstrap extends Component {
             }});
         session.subscribe(result=>{
             const snapshot=result.snapshot;
+            if (snapshot.mode !== 'normal') {
+                if(snapshot.phase==='Won'||snapshot.arenaOutcome?.outcome==='won')this.functionalPages?.recordArenaWin(snapshot);
+                return;
+            }
             if(snapshot.phase==='Won') {
                 lastCompletion={level:snapshot.levelNumber!,tier:snapshot.generation!.difficulty,seconds:360-(snapshot.remainingSeconds??360),moves:snapshot.moveCount};
-                this.functionalPages?.recordWin(lastCompletion.level);
+                this.functionalPages?.recordWin(lastCompletion.level,lastCompletion.seconds);
             }
             if(snapshot.levelNumber!==this.levelNumber){
                 if(lastCompletion)this.history=this.history.concat(lastCompletion).slice(-3);
                 this.levelNumber=snapshot.levelNumber!;
                 // 从不可变关卡内容版本读取种子，后续重开/刷新保持同局。
                 this.levelSeed=snapshot.generation!.seed;this.currentProfile=snapshot.generation!.profile??null;
-                if(this.progressStore){this.progressStore.set('progress',{level:this.levelNumber,seed:this.levelSeed,history:this.history,profile:this.currentProfile});void this.progressStore.flush().catch(error=>{console.error('[LEVEL] progress save failed',error);this.skyView?.showToast('进度保存失败，本次仍可继续');});}
+                if(this.progressStore){this.progressStore.set('progress',{level:this.levelNumber,seed:this.levelSeed,history:this.history,profile:this.currentProfile,generationVersion:LEVEL_POLICY.version});void this.progressStore.flush().catch(error=>{console.error('[LEVEL] progress save failed',error);this.skyView?.showToast('进度保存失败，本次仍可继续');});}
             }
         });
         return session;
     }
+    private makeNormalLevel(number=this.levelNumber,seed=this.levelSeed,history:readonly CompletionMetric[]=this.history) {
+        const cap=[108,216,324].includes(this.maxTiles)?this.maxTiles:324;
+        const profile=number!==1&&number===this.levelNumber&&this.currentProfile?{...this.currentProfile,tiles:Math.min(this.currentProfile.tiles,cap)}:chooseDifficulty(number,history,cap);
+        let error:unknown;for(let i=0;i<4;i++)try{return generateLevel(number,(seed+i*7919)|0,profile).level;}catch(e){error=e;}
+        throw error;
+    }
     private async loadProgress():Promise<void>{
         const store=new StorageStore(PlatformManager.Instance.adapter,'majing.endless.v1');
         try{
-            await store.init();const value=store.get<{level:number;seed:number;history:CompletionMetric[];profile?:DifficultyProfile}|null>('progress',null);
+            await store.init();const value=store.get<{level:number;seed:number;history:CompletionMetric[];profile?:DifficultyProfile;generationVersion?:string}|null>('progress',null);
             if(value){if(!Number.isSafeInteger(value.level)||value.level<1||!Number.isInteger(value.seed)||!Array.isArray(value.history))throw Error('Invalid saved progress');
-                if(value.profile){const p=value.profile;if(!Number.isInteger(p.tier)||p.tier<0||p.tier>4||!Number.isInteger(p.tiles)||p.tiles<48||p.tiles>324||p.tiles%3!==0||![p.gapRatio,p.backRatio,p.edgeRatio,p.scatter].every(n=>Number.isFinite(n)&&n>=0&&n<=1)||p.backRatio+p.edgeRatio>1||!Number.isFinite(p.angle)||p.angle<0||p.angle>45)throw Error('Invalid saved profile');this.currentProfile={...p};}
+                if(value.profile&&value.generationVersion===LEVEL_POLICY.version&&value.level!==1){const p=value.profile;if(!Number.isInteger(p.tier)||p.tier<0||p.tier>4||!Number.isInteger(p.tiles)||p.tiles<48||p.tiles>324||p.tiles%3!==0||![p.gapRatio,p.backRatio,p.edgeRatio,p.scatter].every(n=>Number.isFinite(n)&&n>=0&&n<=1)||p.backRatio+p.edgeRatio>1||!Number.isFinite(p.angle)||p.angle<0||p.angle>45)throw Error('Invalid saved profile');this.currentProfile={...p};}
                 this.levelNumber=value.level;this.levelSeed=value.seed;this.history=value.history.filter(h=>Number.isSafeInteger(h.level)&&h.level>0&&Number.isInteger(h.tier)&&h.tier>=0&&h.tier<=4&&Number.isFinite(h.seconds)&&h.seconds>0&&h.seconds<=360&&Number.isInteger(h.moves)&&h.moves>0).slice(-3);}
             this.progressStore=store;
         }catch(error){console.error('[LEVEL] progress unavailable; using session progress',error);this.progressStore=null;}
@@ -398,6 +404,7 @@ export class GameBootstrap extends Component {
     }
 
     private createGameRoot(): void {
+        const boardCamera = this.sceneContentRoot && this.sceneBoardCamera;
         this.gameRoot = new GameRoot({
             boardArt: this.boardArt,
             entranceFactory:()=>createMahjongEntrance(this.mahjongEntrance),
@@ -405,10 +412,11 @@ export class GameBootstrap extends Component {
             tableRoot: this.tableRoot!,
             projector: this.projector,
             viewport: this.viewport ?? undefined,
-            cameras: this.cameras,
-            cameraUnits: [1, 0.01, 1],
+            cameras: boardCamera ? [boardCamera] : this.cameras,
+            cameraUnits: boardCamera ? undefined : [1, 0.01, 1],
             pauses: this.pauses ?? undefined,
             onFailure: (snapshot, showFallback) => this.functionalPages?.showFailure(snapshot, showFallback) ?? false,
+            onVictory: snapshot => this.functionalPages?.showArenaVictory(snapshot) ?? false,
             onSelection: () => this.functionalPages?.onSelection(),
             diagnostics: this.diagnosticsEnabled,
             inputRect: this.boardArt?{x:PILE_TABLE.left,y:PILE_TABLE.top,width:PILE_TABLE.right-PILE_TABLE.left,height:PILE_TABLE.bottom-PILE_TABLE.top}:this.sceneHud ? SKY_BOARD : undefined,
@@ -420,6 +428,8 @@ export class GameBootstrap extends Component {
                 const view = this.skyView = new SkyWhiteGameView(parent, this.authoredHud!, projector, this.pauses!, restart, this.boardArt!, useTool, {
                     rules: () => this.functionalPages?.openRules(),
                     pause: () => this.functionalPages?.openPause(),
+                    expandBuffer: () => this.functionalPages?.requestBufferExpansion(),
+                    flip: () => this.functionalPages?.requestFlip(),
                 });
                 return { hud: view,
                     buffer: { render: snapshot => view.renderBuffer(snapshot), dispose: () => {} },
@@ -487,36 +497,55 @@ export class GameBootstrap extends Component {
                     const authoredHud = this.sceneHud, table = this.tableRoot!;
                     const setTableVisible = (visible: boolean): void => { authoredHud.active = table.active = visible; };
                     setTableVisible(false);
+                    const ensureMounted = async (): Promise<void> => {
+                        if(entered)return;
+                        try {
+                            await this.loadAuthoredViews(current,captureOwners);
+                            if(!current())return;
+                            const root=ownedRoot;if(!root)throw Error('Game views unavailable');
+                            root.refreshViewport();root.mount(session!,scope);
+                            if(this.boardArt)void root.loadComboFx(this.boardArt);
+                            entered=true;
+                        } catch(error) {
+                            if(!current())return;
+                            const failedRoot=ownedRoot,failedAssets=ownedAssets;
+                            this.gameRoot=ownedRoot=null;this.boardArt=undefined;this.authoredHud=this.skyView=null;
+                            runCleanups('Round load rollback',[()=>failedRoot?.unmount(),()=>failedAssets?.dispose()]);throw error;
+                        }
+                    };
                     ownedPages = this.functionalPages = new FunctionalPages({
                         canvas: this.uiCanvasNode!, viewport: this.viewport!, pauses: this.pauses!,
                         storage: PlatformManager.Instance.adapter,
                         snapshot: () => session!.getSnapshot(),
+                        normalLevel: () => this.levelNumber,
+                        arenaTest: DEBUG && PlatformManager.Instance.adapter.kind==='web' && typeof window!=='undefined' && new URLSearchParams(window.location.search).get('arenaTest')==='1',
                         restart: () => ownedRoot?.restart() ?? false,
+                        revive: (id, revision) => ownedRoot?.revive(id, revision) ?? false,
+                        expandBuffer: (id, capacity) => ownedRoot?.expandBuffer(id, capacity) ?? false,
+                        canUseTool: tool => ownedRoot?.canUseTool(tool) ?? false,
+                        applyTool: tool => ownedRoot?.applyRewardedTool(tool) ?? false,
+                        reviveAdUnitId: this.reviveAdUnitId,
+                        onBalanceChanged: balance => this.skyView?.setStarBalance(balance.stars),
+                        revivalTest: DEBUG && PlatformManager.Instance.adapter.kind === 'web' && typeof window !== 'undefined'
+                            ? new URLSearchParams(window.location.search).get('reviveTest') ?? undefined : undefined,
                         leaveFailedRound: () => ownedRoot?.leaveFailedRound(),
                         start: async () => {
-                            if (entered) {
-                                if (!ownedRoot?.restart()) throw new Error('Round restart failed');
-                                return;
-                            }
-                            try {
-                                await this.loadAuthoredViews(current, captureOwners);
-                                if (!current()) return;
-                                const root = ownedRoot;
-                                if (!root) throw new Error('Game views unavailable');
-                                root.refreshViewport();
-                                root.mount(session!, scope);
-                                if (this.boardArt) void root.loadComboFx(this.boardArt);
-                                entered = true;
-                            } catch (error) {
-                                if (!current()) return;
-                                const failedRoot = ownedRoot, failedAssets = ownedAssets;
-                                this.gameRoot = ownedRoot = null;
-                                this.boardArt = undefined;
-                                this.authoredHud = this.skyView = null;
-                                runCleanups('Round load rollback', [() => failedRoot?.unmount(), () => failedAssets?.dispose()]);
-                                throw error;
-                            }
+                            const wasEntered=entered;await ensureMounted();if(!current())return;
+                            const snapshot=session!.getSnapshot();
+                            if(snapshot.mode==='arena') {
+                                const result=session!.dispatch({kind:'start-round',sessionId:snapshot.sessionId,mode:'normal',roundId:'normal-'+(this.sessionCounter+1),level:this.makeNormalLevel()});
+                                if(!result.accepted)throw Error('Normal round restore failed');
+                            }else if(wasEntered&&!ownedRoot?.restart())throw Error('Round restart failed');
                         },
+                        startArena: async ticket => {
+                            const generated=generateArenaLevel(ticket.seed,ticket.id);
+                            await ensureMounted();if(!current())throw Error('Game view closed');
+                            const snapshot=session!.getSnapshot();
+                            const result=session!.dispatch({kind:'start-round',sessionId:snapshot.sessionId,level:generated.level,mode:'arena',roundId:ticket.id});
+                            if(!result.accepted)throw Error('Arena round rejected');
+                        },
+                        arenaTrace:()=>session!.getArenaTrace(),
+                        finishArena: reason => ownedRoot?.finishArena(reason)??false,
                         setTableVisible,
                         showToast: message => this.skyView?.showToast(message),
                     });
@@ -602,10 +631,9 @@ export class GameBootstrap extends Component {
                 this.tableRoot = this.sceneBoardRoot;
                 this.cameras.push(this.sceneBackgroundCamera, this.sceneBoardCamera, this.sceneOverlayCamera);
                 this.sceneBoardCamera.node.setPosition(0, 0, Math.max(64,PILE_TABLE.cameraZ));
-                // 中文注释：使用公共灯光setter，避免旧序列化字段/缓存使运行时回退到默认65000。
-                const keyLight=this.node.getChildByName('BoardKeyLight')?.getComponent(DirectionalLight);
-                if(keyLight){keyLight.illuminance=58000;keyLight.node.setRotationFromEuler(-65,-18,0);}
-                const ambient=this.node.scene?.globals.ambient;if(ambient)ambient.skyIllum=22000;
+                // Creator 3.8 构建可能省略场景中的 HDR 光强，启动时按实际管线补齐主光。
+                const keyLight = this.node.getChildByName('BoardKeyLight')?.getComponent(DirectionalLight);
+                if (keyLight) keyLight.illuminance = director.root?.pipeline.pipelineSceneData.isHDR ? 75000 : 1.414;
                 this.projector.setCamera(this.sceneBoardCamera);
                 this.managedUiRoot = createUiNode(this.sceneContentRoot, 'ManagedUI', 720, 1280);
                 const managed = this.managedUiRoot;
@@ -666,12 +694,14 @@ export class GameBootstrap extends Component {
         const size = { width: state.physicalWidth / view.getScaleX(), height: state.physicalHeight / view.getScaleY() };
         for (const canvas of [this.sceneBackgroundCanvas, this.sceneOverlayCanvas])
             canvas?.getComponent(UITransform)?.setContentSize(size.width, size.height);
+        // 首页先于牌桌分包打开，两台全屏 UI 相机在场景准备时就要适配。
+        for (const camera of [this.sceneBackgroundCamera, this.sceneOverlayCamera]) {
+            if (!camera) continue;
+            camera.orthoHeight = size.height / 2;
+            camera.node.setPosition(0, 0, 1000);
+        }
         const cover = Math.max(size.width / 940, size.height / 1672);
         this.sceneBackground?.setScale(cover, cover, 1);
-        if (this.layoutOnly) {
-            if (this.sceneBackgroundCamera) this.viewport.applyCamera(this.sceneBackgroundCamera, 1);
-            if (this.sceneOverlayCamera) this.viewport.applyCamera(this.sceneOverlayCamera, 1);
-        }
     }
 
     private createCanvas(parent: Node, name: string, camera: Camera, layer: number): Node {

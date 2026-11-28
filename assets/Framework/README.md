@@ -1,5 +1,7 @@
 # 通用 Cocos 框架 V1
 
+新增通用周结算核心`Core/WeeklyCompetition.ts`：北京时间周一换周、按成功事务服务器业务时间整局归周、凭据幂等、周／历史积分原子更新。事务和服务器时钟均由端口注入，不依赖Game或设备时间。服务接入及未上线边界见[ARENA-WEEKLY-09](../../docs/reports/ARENA-WEEKLY-09.md)。
+
 目标：Cocos Creator 3.8.x，当前实际工程版本 3.8.8，支持 2D/3D 项目的通用基础设施。
 当前版本是工程基线，微信真机通过前不能标记为生产验收完成。
 旧游戏 API 不再兼容；原脚本的 .meta UUID 保留。
@@ -73,3 +75,24 @@ scope.dispose(); // 注销监听并释放句柄；重复释放安全。
 - [独立示例](../FrameworkExamples/README.md)不依赖Game/UI资源；`node tools/framework-release.mjs audit`检查复用边界，`export build/<新目录> [--examples]`导出，`build build/<产物目录> [--wechat]`静态检查release包。静态工具始终保留productionReady:false，不代签真机或发布验收。
 
 以上为通用能力，当前Game的投影/暂停/UI不会因存在新模块而自动迁移。当前实现、验证与未验证项见[FW-02～04报告](../../docs/reports/FW-02-04.md)。
+
+## 微信游戏圈接入
+
+当前麻将首页通过 `FunctionalPages._onClickGameClub()` 调用微信 `createPageManager()`，先 `load({ openlink })`，成功后 `show()`。`GAME_CLUB_OPENLINK` 集中保存负责人提供的跳转参数。按钮沿用 Cocos 点击事件，页面实例由首页作用域释放。需在微信环境验证该 openlink 与当前 AppID 的实际跳转结果。
+
+开发者工具返回 `errCode=-3` 且提示不支持该功能时，用顶部「预览」生成二维码，通过手机微信扫码或体验版验证。首页会显示具体失败提示，其他错误会标明加载或显示阶段及微信错误码。
+
+## 微信好友榜接入
+
+`Core/Platform/FriendLeaderboard.ts` 是主域桥接：通关时调用 `recordWin(level, seconds)`，好友榜页调用 `show(contentNode)`，切换标签或关闭页调用 `hide()`。微信开放数据域使用 `SubContextView` 呈现共享画布，刷新帧率限制为 8；Web 环境返回不支持。接口只传自己的关卡和用时，不把好友资料传回主域。
+
+子域脚本位于 `build-templates/wechatgame/openDataContext/index.js`，Cocos 微信构建会复制到 `build/<项目>/openDataContext`。`tools/wechat-build.json` 必须保留 `buildOpenDataContextTemplate: true`；`game.json` 应含 `openDataContext`。子域读 `wx.getFriendCloudStorage`、读写自己的 `wx.getUserCloudStorage`/`wx.setUserCloudStorage`，只保存较优成绩：关卡高优先，同关用时短优先。好友榜独立于世界榜云函数，榜单仅含已有云成绩的微信好友；真实好友关系和手机权限仍需真机核验。
+
+2026-11-20 模拟器读取好友云存储返回 `errno 1026`：`please go to mp to announce your privacy usage`。须由小游戏管理员在微信公众平台完成好友数据用途的隐私声明，再用真机和两个互为好友的账号验证；声明前页面显示待配置提示，不将模拟器错误误报成好友榜成功。
+
+世界榜客户端也已迁到 `Core/Platform/WorldLeaderboard.ts`。游戏只从真实 Won 事件提交关卡/用时，并在排行榜页调用框架查询。头像昵称为可选资料：玩家点击「自愿展示头像昵称」后先看到自定义说明，再明确同意才调用微信 `getUserProfile` 并提交到云函数；选择「暂不展示」或微信拒绝时，游戏和匿名成绩照常工作。世界榜使用现有 `world_scores` 集合保存可选展示资料，未通关的资料记录不进入榜单。好友关系数据仍只在微信开放数据域读取，不进入世界榜集合。
+
+
+## 2026-11-27 擂台云积分与周榜接入
+
+核心继续使用Core/WeeklyCompetition、Core/ArenaCloudQueue和Core/Platform/ArenaLeaderboard；框架不引用Game。纯规则源由云构建脚本编译重放，周期、事务与重试协议在核心定义，UI只消费服务器结果。微信文件双缓冲保留待结算记录，收到对应凭据才清除；启动／主页停留重试。当前云端六集合及权限、索引已就绪，真实PG事务合成身份集成7项通过；真机身份和完整防作弊未验。[本批证据和后台手册](../../docs/reports/ARENA-CLOUD-12.md)。

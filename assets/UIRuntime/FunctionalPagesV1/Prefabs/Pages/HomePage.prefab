@@ -1300,8 +1300,8 @@
     },
     "_contentSize": {
       "__type__": "cc.Size",
-      "width": 520,
-      "height": 110
+      "width": 380,
+      "height": 86
     },
     "_anchorPoint": {
       "__type__": "cc.Vec2",
@@ -1332,15 +1332,15 @@
       "b": 103,
       "a": 255
     },
-    "_string": "赛博雀神",
+    "_string": "云端雀-快消乐",
     "_horizontalAlign": 1,
     "_verticalAlign": 1,
-    "_actualFontSize": 74,
-    "_fontSize": 74,
+    "_actualFontSize": 56,
+    "_fontSize": 56,
     "_fontFamily": "Arial",
-    "_lineHeight": 96.2,
+    "_lineHeight": 72.8,
     "_overflow": 2,
-    "_enableWrapText": true,
+    "_enableWrapText": false,
     "_font": null,
     "_isSystemFontUsed": true,
     "_spacingX": 0,
@@ -4402,7 +4402,7 @@
       "b": 103,
       "a": 255
     },
-    "_string": "更多游戏",
+    "_string": "游戏圈",
     "_horizontalAlign": 1,
     "_verticalAlign": 1,
     "_actualFontSize": 25,

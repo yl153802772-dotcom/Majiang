@@ -9,6 +9,7 @@ import type { GameSnapshot } from './GameSnapshot';
 import { GameSession } from './GameSession';
 import type { LevelDefinition } from '../Domain/LevelDefinition';
 import type { Fan } from '../Domain/GameState';
+import type { ArenaScore,ArenaOutcome } from '../Domain/ArenaScoring';
 
 export interface ReplayInput {
     readonly levelId: string;
@@ -40,6 +41,11 @@ export interface ReplayGroupEntry {
 }
 
 export interface ReplaySummary {
+    readonly arenaScore:ArenaScore|null;
+    readonly arenaOutcome:ArenaOutcome|null;
+    readonly elapsedSeconds:number;
+    readonly mode: 'normal' | 'arena';
+    readonly roundId: string;
     readonly levelId:string;
     readonly contentVersion:string;
     readonly levelNumber?:number;
@@ -53,6 +59,7 @@ export interface ReplaySummary {
     readonly selectableBlockIds: readonly string[];
     readonly buffer: readonly ReplayBufferEntry[];
     readonly occupiedSlots: number;
+    readonly bufferCapacity: number;
     readonly melds: readonly ReplayMeldEntry[];
     readonly groups: readonly ReplayGroupEntry[];
     readonly terminal: string | null;
@@ -94,6 +101,9 @@ function cardText(card: { readonly suit: string; readonly rank: number }): strin
 
 function summarize(snapshot: GameSnapshot): ReplaySummary {
     return {
+        arenaScore:snapshot.arenaScore,arenaOutcome:snapshot.arenaOutcome,
+        elapsedSeconds:snapshot.elapsedSeconds,
+        mode:snapshot.mode,roundId:snapshot.roundId,
         levelId:snapshot.levelId,contentVersion:snapshot.contentVersion,levelNumber:snapshot.levelNumber,
         sessionId: snapshot.sessionId,
         revision: snapshot.revision,
@@ -110,6 +120,7 @@ function summarize(snapshot: GameSnapshot): ReplaySummary {
             cards: block.cards.map(cardText),
         })),
         occupiedSlots: snapshot.occupiedSlots,
+        bufferCapacity: snapshot.bufferCapacity,
         melds: snapshot.melds.map(meld => ({
             meldId: meld.meldId,
             kind: meld.kind,

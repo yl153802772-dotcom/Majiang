@@ -1,0 +1,14 @@
+{
+  "envId": "curly-swordfish-d0fg5hnq69a77751",
+  "functionRoot": "cloudfunctions",
+  "functions": [
+    {
+      "name": "arenaWeekly",
+      "runtime": "Nodejs16.13",
+      "handler": "index.main",
+      "timeout": 60,
+      "memorySize": 256,
+      "installDependency": true
+    }
+  ]
+}

@@ -7,6 +7,7 @@ import type { FaceRepair } from '../Domain/EndgamePlanner';
 import type { BlockID } from '../Domain/BlockTypes';
 import type { Placement } from '../Domain/LevelDefinition';
 import type { BoardTool } from '../Domain/BoardTools';
+import type { ArenaScore, ArenaFinishReason } from '../Domain/ArenaScoring';
 import type {
     GamePhase,
     MeldRecord,
@@ -15,13 +16,18 @@ import type {
 } from '../Domain/GameState';
 
 export interface GameEventPayloads {
-    readonly 'tool-used': { readonly tool: BoardTool; readonly blockIds: readonly BlockID[] };
+    readonly 'arena-finished':{readonly outcome:'won';readonly reason:ArenaFinishReason;readonly score:ArenaScore};
+    readonly 'buffer-expanded': { readonly from: number; readonly to: number };
+    readonly 'session-revived': { readonly reason: 'full-buffer-stable'|'time-expired'; readonly returnedBlockIds: readonly BlockID[] };
+    readonly 'tool-used': { readonly tool: BoardTool; readonly blockIds: readonly BlockID[]; readonly clearingRoute?: readonly BlockID[] };
     readonly 'deal-back-placed': { readonly blockIds: readonly BlockID[] };
     readonly 'block-selected': {
         readonly blockId: BlockID;
         readonly from: Placement;
         readonly finalRegion: 'buffer' | 'meld' | 'removed';
         readonly virtualInsert: boolean;
+        /** 磁铁可插到配牌旁；缺省仍为尾部。只描述本次已提交的入槽顺序。 */
+        readonly bufferIndex?: number;
     };
     readonly 'combination-resolved': {
         readonly meld: MeldRecord;

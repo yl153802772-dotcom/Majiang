@@ -27,6 +27,32 @@
             }
           }
         }
+      },
+      "wechat-remote-assets": {
+        "displayName": "擂台按需远程资源",
+        "configs": {
+          "miniGame": {
+            "configMode": "fallback",
+            "fallbackOptions": {
+              "isRemote": true,
+              "compressionType": "merge_dep"
+            }
+          },
+          "web": {
+            "configMode": "fallback",
+            "fallbackOptions": {
+              "isRemote": true,
+              "compressionType": "merge_dep"
+            }
+          },
+          "native": {
+            "configMode": "fallback",
+            "fallbackOptions": {
+              "isRemote": false,
+              "compressionType": "merge_dep"
+            }
+          }
+        }
       }
     }
   }

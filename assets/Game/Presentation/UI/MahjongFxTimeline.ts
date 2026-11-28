@@ -14,18 +14,23 @@ export interface ComboFxRequest {
     readonly targets?: readonly FxPoint[];
     readonly huMelds?: readonly { readonly cards:readonly Card[];readonly source:FxPoint }[];
 }
-export const COMBO_FX_SECONDS: Readonly<Record<ComboFxKind, number>> = { chi: 1.22, peng: 1.16, kong: 1.24, hu: 1.82 };
 export const COMBO_FX_CAPACITY = 1;
 export const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
 const smooth = (n: number): number => { const t=clamp01(n);return t*t*(3-2*t); };
 const out = (n: number): number => 1 - Math.pow(1 - clamp01(n), 3);
-/** 中文注释：分组引导→靠拢碰撞→字标/装饰→稳定600ms→收槽；静帧只定构图，时间按本次要求设计。 */
+/** 中文注释：吃碰胡先出牌，0.1秒后出字；后续引导碰撞、稳定600ms与收槽顺序保持不变。 */
 export const FX_CHOREOGRAPHY={
-    chi:{guide:.025,move:.14,contact:.24,word:.25,settle:.48,release:.14},
-    peng:{guide:.02,move:.06,contact:.18,word:.19,settle:.42,release:.14},
-    kong:{guide:.02,move:.10,contact:.26,word:.27,settle:.50,release:.14},
-    hu:{guide:0,move:0,contact:.62,word:.65,settle:.98,release:.24},
+    chi:{word:.10,cards:0,guide:.25,move:.34,contact:.48,settle:.72,release:.14},
+    peng:{word:.10,cards:0,guide:.25,move:.28,contact:.40,settle:.64,release:.14},
+    kong:{word:.02,cards:.20,guide:.25,move:.32,contact:.48,settle:.72,release:.14},
+    hu:{word:.10,cards:0,guide:0,move:.22,contact:.84,settle:1.20,release:.24},
 } as const;
+export const COMBO_FX_SECONDS: Readonly<Record<ComboFxKind, number>> = {
+    chi:FX_CHOREOGRAPHY.chi.settle+.60+FX_CHOREOGRAPHY.chi.release,
+    peng:FX_CHOREOGRAPHY.peng.settle+.60+FX_CHOREOGRAPHY.peng.release,
+    kong:FX_CHOREOGRAPHY.kong.settle+.60+FX_CHOREOGRAPHY.kong.release,
+    hu:FX_CHOREOGRAPHY.hu.settle+.60+FX_CHOREOGRAPHY.hu.release,
+};
 export function sampleComboFx(kind:ComboFxKind,time:number){
     const l=FX_CHOREOGRAPHY[kind],age=Math.max(0,time),holdEnd=l.settle+.60;
     const t=age-Math.max(0,Math.min(.60,age-l.settle));
@@ -35,17 +40,17 @@ export function sampleComboFx(kind:ComboFxKind,time:number){
     const guide=kind==='hu'?0:out((age-l.guide)/.04)*(1-clamp01((age-l.contact+.06)/.04));
     return{done:time>=COMBO_FX_SECONDS[kind],visualTime:t,alpha,displayAlpha:Math.min(alpha,1-clamp01((age-holdEnd)/.08)),
         scale:g<.07?.88+.24*out(g/.07):1.12-.12*out((g-.07)/.11),lift:kind==='chi'?2*hit:4*hit,
-        merge:kind==='hu'?smooth(age/.22):smooth((age-l.move)/(l.contact-l.move)),depart:out((age-holdEnd)/l.release),
+        merge:kind==='hu'?smooth((age-l.cards)/.22):smooth((age-l.move)/(l.contact-l.move)),depart:out((age-holdEnd)/l.release),
         hitScaleX:1+(kind==='chi'?.035:.09)*hit,hitScaleY:1-(kind==='chi'?.025:.07)*hit,jolt:kind==='chi'?0:Math.sin(t*160)*1.5*hit,
-        cardAlpha:1-clamp01((age-holdEnd)/.14),ringScale:.76+.30*out((age-l.contact)/.18),
+        cardAlpha:out((age-l.cards)/.09)*(1-clamp01((age-holdEnd)/l.release)),ringScale:.76+.30*out((age-l.contact)/.18),
         ringAlpha:Math.min(1,(kind==='kong'?out((age-l.guide)/.12)*.20*fade:guide*.24)+alpha),sparkScale:.4+.85*hit,sparkAlpha:reveal*hit,
         arrowAlpha:guide,tailAlpha:time>=COMBO_FX_SECONDS[kind]?0:kind==='hu'?out((age-holdEnd)/.06)*(1-clamp01((age-holdEnd-.10)/.14)):0};
 }
-/** 中文注释：祥云从动画将牌中心升向胡字底部，先托云再显字。 */
+/** 中文注释：胡牌先显将牌，0.1秒后胡字与背光入场，祥云随后从将牌升起。 */
 export function sampleHuCloud(time:number){
-    const rise=smooth((time-.35)/.27),fade=1-clamp01((time-FX_CHOREOGRAPHY.hu.settle-.60)/.08);
+    const l=FX_CHOREOGRAPHY.hu,rise=smooth((time-l.cards-.35)/.27),fade=1-clamp01((time-l.settle-.60)/.08);
     return{rise,x:Math.sin(rise*Math.PI)*18,y:-132+175*rise,scale:.48+.52*rise,
-        alpha:out((time-.35)/.07)*fade,raysAlpha:out((time-.60)/.12)*fade*(.38+.08*Math.sin(time*7))};
+        alpha:out((time-l.cards-.35)/.07)*fade,raysAlpha:out((time-l.word)/.12)*fade*(.38+.08*Math.sin(time*7))};
 }
 /** 中文注释：边角星芒错拍闪动，不共用一帧闪烁；停留阶段保持有界呼吸。 */
 export function sampleFxStar(kind:ComboFxKind,time:number,index:number){

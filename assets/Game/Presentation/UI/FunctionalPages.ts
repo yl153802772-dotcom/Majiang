@@ -1,20 +1,42 @@
-import { BlockInputEvents, Label, Layers, Node, Prefab, Sprite, SpriteFrame, UITransform, instantiate, isValid, sys, view } from 'cc';
+import { BlockInputEvents, Color, Graphics, Label, Layers, Node, Prefab, Sprite, SpriteFrame, UITransform, instantiate, isValid, sys, view } from 'cc';
+import { DEBUG } from 'cc/env';
 import { FunctionalPage } from '../../../FunctionalUI/FunctionalPage';
 import type { FunctionalUIAction } from '../../../FunctionalUI/FunctionalPage';
 import { bindChallengeMascot } from '../../../ChallengeMascotMotion/ChallengeMascotMotion';
 import type { ChallengeMascotPlayback } from '../../../ChallengeMascotMotion/ChallengeMascotMotion';
 import { AudioSystem } from '../../../Framework/Core/AudioSystem';
+import { AdManager } from '../../../Framework/Core/AdManager';
 import { ResManager } from '../../../Framework/Core/ResManager';
 import type { ViewportService } from '../../../Framework/Core/ViewportService';
 import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
 import type { PauseController } from '../../../Framework/Kernel/PauseController';
 import { StorageStore } from '../../../Framework/Kernel/StorageStore';
+import { FriendLeaderboard } from '../../../Framework/Core/Platform/FriendLeaderboard';
+import { ArenaOverlay } from '../../../ArenaUI/ArenaOverlay';
+import type { ArenaMatchResult } from '../../../ArenaUI/ArenaPage';
 import type { StorageAdapter } from '../../../Framework/Kernel/StorageStore';
 import type { GameSnapshot } from '../../Application/GameSnapshot';
-import { createLabelNode, createUiNode, hexColor } from './HudView';
+import { RevivalFlow } from '../../Application/RevivalFlow';
+import type { RevivalBalance, RevivalResult } from '../../Application/RevivalFlow';
+import { RewardedActionFlow } from '../../Application/RewardedActionFlow';
+import type { RewardedActionResult } from '../../Application/RewardedActionFlow';
+import type { BoardTool } from '../../Domain/BoardTools';
+import { PlayerAccount,ARENA_RETRY_COST } from '../../Application/PlayerAccount';
+import type { ArenaTicket,ArenaEntryPayment } from '../../Application/PlayerAccount';
+import {arenaRewardTool} from '../../Domain/ArenaRewards';
+import type { ArenaFinishReason } from '../../Domain/ArenaScoring';
+import { ARENA_TIMEOUT_REVIVE_SECONDS } from '../../Domain/ArenaScoring';
+import type {ArenaRewardSettlement} from '../../Domain/ArenaRewards';
+import { createGraphicsNode, createLabelNode, createUiNode, drawPanel, hexColor } from './HudView';
+import { bindWorldAvatar, loadWorldBoard, requestWorldProfile, submitWorldWin } from '../../../Framework/Core/Platform/WorldLeaderboard';
+import type { WorldEntry } from '../../../Framework/Core/Platform/WorldLeaderboard';
+import {createArenaCloud} from '../../../Framework/Core/Platform/ArenaLeaderboard';
+import type {ArenaCloudQueue,CloudArenaBoard} from '../../../Framework/Core/ArenaCloudQueue';
 
 const bundle = 'game-home';
 const startLabel = 'Content/Btn_start/Label';
+// 中文注释：更换游戏圈入口时，只替换此处的微信后台 openlink。
+const GAME_CLUB_OPENLINK = 'FM09ILkjlQxM0OIigsWiuGIdFe7FV0HoNKXS8V9PYRGFS15zlBpO5Ykobk-eR-cNL48fba7QdPi9V9-8jCx5Q7SdaQeA3o6nzWOPJxp7t9SPfPaueDZNRTbm18aZNfzjaDDiMJ1FXzc_wMCLELuCfq0-gi_zkcwpPkhaS2d4fcTbyI9lmxx1-R-lVQkn-mzYwdqFafK6xwwfp2Tex2h9xDNoQdQ0pQY7TXdPSd7wukWREOH4raOyLsNWC_5q8YFclpm3EBXAXZa2gjGnmD6PkKtcF0zkCEUGv4GeNtbuxrqlEAvqT14QLKpbC73nY0R2MpUcE3fFaR1_gbhvznFqoiLSU16tpr6YV8x_KWxujEBnI5imT2c4AXBcwQZMXheWQQONKZJAYouj-NJMA3T5VA';
 const prefabs = { home: 'HomePage', pause: 'PausePage', settings: 'SettingsPage', ranking: 'RankingPage', rules: 'RulesPage', failure: 'FailurePage' } as const;
 type Modal = Exclude<keyof typeof prefabs, 'home'>;
 type Preference = 'sound' | 'vibration';
@@ -26,12 +48,17 @@ interface OpenModal {
     parent?: OpenModal;
     transitioning?: boolean;
     failureSessionId?: string;
+    failureRevision?: number;
     mascot?: ChallengeMascotPlayback;
+    arenaInfo?: 'rules' | 'energy';
+    energySignature?: string;
+    arenaRetry?:boolean;
 }
 
 interface FailurePresentation {
     snapshot: GameSnapshot;
     showFallback: () => void;
+    retry?:boolean;
 }
 
 interface PageHost {
@@ -40,17 +67,54 @@ interface PageHost {
     pauses: PauseController;
     storage: StorageAdapter;
     snapshot: () => GameSnapshot;
+    arenaTrace: () => readonly unknown[];
     start: () => Promise<void>;
+    startArena: (ticket: ArenaTicket) => Promise<void>;
+    finishArena: (reason:ArenaFinishReason) => boolean;
+    normalLevel: () => number;
+    arenaTest?: boolean;
     restart: () => boolean;
+    revive: (sessionId: string, failureRevision: number) => boolean;
+    expandBuffer: (sessionId: string, expectedCapacity: number) => boolean;
+    canUseTool: (tool: BoardTool) => boolean;
+    applyTool: (tool: BoardTool) => boolean;
+    reviveAdUnitId: string;
+    revivalTest?: string;
+    onBalanceChanged: (balance: RevivalBalance) => void;
     leaveFailedRound: () => void;
     setTableVisible: (visible: boolean) => void;
     showToast: (message: string) => void;
 }
 
+interface GameClubPage {
+    load(options: { openlink: string }): Promise<unknown>;
+    show(): Promise<unknown>;
+    destroy(): void;
+}
+
+interface GameClubApi {
+    createPageManager?: () => GameClubPage;
+    showModal?: (options: { title: string; content: string; showCancel: boolean }) => void;
+}
+
+declare const wx: GameClubApi | undefined;
+
 function haptic(): (() => void) | undefined {
     if (sys.platform === sys.Platform.WECHAT_GAME) {
-        const api = (globalThis as { wx?: { vibrateShort?: (options: { type: 'light'; fail: () => void }) => void } }).wx;
-        if (api?.vibrateShort) return () => api.vibrateShort!({ type: 'light', fail: () => {} });
+        const api = (globalThis as { wx?: {
+            getDeviceInfo?: () => { platform?: string };
+            getSystemInfoSync?: () => { platform?: string };
+            vibrateShort?: (options: { type: 'light'; fail: () => void }) => void;
+        } }).wx;
+        if (!api?.vibrateShort) return;
+        try {
+            const platform = api.getDeviceInfo?.()?.platform ?? api.getSystemInfoSync?.()?.platform;
+            // 开发者工具用模拟器画面反馈震动，牌局在此环境只播放自身动效。
+            if (platform === 'devtools') return;
+        } catch {
+            return;
+        }
+        return () => api.vibrateShort!({ type: 'light', fail: () => {} });
     } else if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         return () => { navigator.vibrate(15); };
     }
@@ -62,19 +126,67 @@ export class FunctionalPages {
     private readonly scope = new LifecycleScope();
     private readonly store: StorageStore;
     private readonly pulse = haptic();
+    private gameClubPage?: GameClubPage;
+    private gameClubPending = false;
     private readonly preferences = { sound: true, vibration: true };
     private readonly layer: Node;
     private readonly safe: Node;
     private readonly backdrop: Node;
     private home?: FunctionalPage;
+    private arena?: ArenaOverlay;
+    private arenaCleanup?: () => void;
+    private arenaResult: ArenaMatchResult | null = null;
     private entering = false;
     private homePause?: () => void;
     private modal?: OpenModal;
     private storageReady = false;
     private completed = 0;
+    private rankingTab:'world'|'friends'='world';
+    private profileButton?: Node;
+    private profilePrompt?: Node;
+    private worldRows?: Node;
+    private worldRowsScope?: LifecycleScope;
+    private readonly revival: RevivalFlow;
+    private readonly account: PlayerAccount;
+    private readonly rewardedActions: RewardedActionFlow;
+    private readonly revivalTest?: string;
+    private energyAge = 0;
+    private adStartedAt: number | null = null;
+    private arenaEntering = false;
+    private readonly cloudArena:ArenaCloudQueue|null;
+    private cloudBoard:CloudArenaBoard|null=null;
+    private readonly capturedCloudRounds=new Set<string>();
+    private cloudRetryAge=0;
+    private cloudRetryPending=false;
 
     constructor(private readonly host: PageHost) {
+        this.cloudArena=createArenaCloud(host.storage);
         this.store = new StorageStore(host.storage, 'majing.functional.v1');
+        this.revivalTest = DEBUG && sys.platform !== sys.Platform.WECHAT_GAME
+            && ['resources', 'ad-completed', 'ad-canceled', 'ad-failed'].includes(host.revivalTest ?? '')
+            ? host.revivalTest : undefined;
+        const accountKey = host.arenaTest ? 'majing.wallet.test-arena.v2' : 'majing.wallet.v1';
+        this.account = new PlayerAccount({
+            load: async () => {
+                if (this.revivalTest && !host.arenaTest) return {version:1,balance:this.revivalTest==='resources'?{stars:2,energy:2}:{stars:0,energy:0}};
+                const text = await host.storage.read(accountKey);
+                if (text === null) return null;
+                return JSON.parse(text) as unknown;
+            },
+            save: async state => {
+                if (!this.revivalTest || host.arenaTest) await host.storage.write(accountKey, JSON.stringify(state));
+            },
+        });
+        this.scope.add(() => this.account.dispose());
+        this.revival = new RevivalFlow({
+            load: async () => this.account.balance,
+            balance: () => this.account.balance,
+            save: (balance, expected) => this.account.setBalance(balance, expected, Date.now()),
+            showAd: () => this.showRewardAd('revival'),
+        });
+        this.scope.add(() => this.revival.dispose());
+        this.rewardedActions = new RewardedActionFlow(placement => this.showRewardAd(placement));
+        this.scope.add(() => this.rewardedActions.dispose());
         this.layer = createUiNode(host.canvas, 'FunctionalPages', 720, 1280);
         this.scope.add(() => this.destroy(this.layer));
         this.layer.active = false;
@@ -102,6 +214,7 @@ export class FunctionalPages {
             this.mount('home', this.scope),
             ResManager.Instance.acquire('Textures/sky_home/spriteFrame', SpriteFrame, { bundle, scope: this.scope, timeoutMs: 15000 }),
             load(),
+            this.account.init(Date.now()).then(()=>this.revival.init()).catch(error => console.error('[Revival] wallet unavailable', error)),
         ]);
         this.scope.assertActive();
         this.home = home;
@@ -112,22 +225,25 @@ export class FunctionalPages {
         for (const name of ['EnergyPlate', 'EnergyIcon', 'EnergyCount', 'Btn_energy_add']) {
             home.node.getChildByPath('Content/' + name)!.active = false;
         }
-        for (const action of ['daily', 'arena', 'skin', 'invite', 'more']) {
+        for (const action of ['daily', 'skin', 'invite']) {
             home.setButtonEnabled('Content/Btn_' + action, false);
         }
+        home.setText('Content/Btn_more/Label', '游戏圈');
         home.setText('Content/Btn_daily/Subtitle', '暂未开放');
-        home.setText('Content/Btn_arena/Subtitle', '暂未开放');
+        home.setText('Content/Btn_arena/Subtitle', '擂台赛');
         AudioSystem.Instance.setSound(this.preferences.sound);
         this.showHome();
+        if(this.cloudArena)void this.cloudArena.flush().then(()=>this.refreshArenaCloud()).catch(error=>console.warn('[ArenaCloud] pending records retained',error));
     }
 
     private showHome(): void {
         if (!this.home || !this.scope.isActive) return;
+        this.disposeArena();
         this.homePause ??= this.host.pauses.hold('home');
         this.closeModal();
         this.host.setTableVisible(false);
         const snapshot = this.host.snapshot();
-        this.home.setText('Content/Level', '第' + (snapshot.levelNumber ?? snapshot.levelId) + '关');
+        this.home.setText('Content/Level', '第' + this.host.normalLevel() + '关');
         this.home.setText(startLabel, '开始游戏');
         this.backdrop.active = this.home.node.active = this.layer.active = true;
     }
@@ -146,13 +262,169 @@ export class FunctionalPages {
     }
 
     update(dt: number): void {
+        this.cloudRetryAge+=dt;
+        if(this.cloudArena&&this.homePause&&!this.cloudRetryPending&&this.cloudRetryAge>=15){
+            this.cloudRetryAge=0;this.cloudRetryPending=true;
+            void this.cloudArena.flush().then(()=>this.refreshArenaCloud()).catch(error=>console.warn('[ArenaCloud] retry retained',error)).finally(()=>{this.cloudRetryPending=false;});
+        }
+        const reasons = this.host.pauses.snapshot.reasons;
+        this.arena?.update(dt, reasons.includes('background') || reasons.some(reason=>reason.startsWith('reward-ad:')));
+        this.energyAge += dt;
+        if (this.energyAge >= 1) {
+            this.energyAge = 0;
+            if (this.account.snapshot && !this.account.busy && this.adStartedAt === null) {
+                void this.account.recover(Date.now()).then(changed=>{if(changed)this.updateWalletDisplay();})
+                    .catch(error=>console.warn('[Arena] energy recovery save failed',error));
+            }
+        }
         const modal = this.modal;
+        if(modal?.arenaInfo==='energy'&&modal.page)this.updateArenaEnergyPage(modal);
         if (modal?.failureSessionId && this.host.snapshot().sessionId !== modal.failureSessionId) {
             this.closeModal();
             return;
         }
-        // The failure modal's own pause freezes the table. Only backgrounding freezes its illustration.
-        if (modal?.mascot && !this.host.pauses.snapshot.reasons.includes('background')) modal.mascot.tick(dt);
+        // 失败页可播放角色动画；广告和切后台时连同角色动画一起暂停。
+        if (modal?.mascot && !reasons.includes('background') && !reasons.some(reason => reason.startsWith('reward-ad:'))) modal.mascot.tick(dt);
+    }
+
+    private updateWalletDisplay(balance = this.revival.balance): void {
+        if (!this.scope.isActive || !balance) return;
+        this.host.onBalanceChanged(balance);
+    }
+
+    private get hasRevivalAd(): boolean {
+        const id = this.host.reviveAdUnitId.trim();
+        return !!id && id !== 'adunit-REPLACE_WITH_REAL_ID';
+    }
+
+    private async showRewardAd(placement: string): Promise<{ status: 'completed' | 'canceled' | 'failed' | 'unsupported' | 'requested' }> {
+        const startedAt = Date.now(); this.adStartedAt = startedAt;
+        const release = this.host.pauses.hold('reward-ad:' + placement);
+        const disposeRelease = this.scope.add(release);
+        this.layer.active = true;
+        try {
+            if (this.revivalTest?.startsWith('ad-')) {
+                // 明确模拟2秒等待，以验证时钟、物理、触摸都在广告期间暂停。
+                await new Promise<void>(resolve => setTimeout(resolve, 2000));
+                return { status: this.revivalTest.slice(3) as 'completed' | 'canceled' | 'failed' };
+            }
+            if (!this.hasRevivalAd) return { status: 'unsupported' };
+            return await AdManager.Instance.showRewardAd(this.host.reviveAdUnitId.trim());
+        } finally {
+            try { await this.account.pauseRecovery(Math.max(0,Date.now()-startedAt)); }
+            catch(error){console.warn('[Arena] ad recovery clock save failed',error);}
+            this.adStartedAt = null;
+            disposeRelease();
+            if (this.scope.isActive) this.layer.active = !!(this.homePause || this.modal);
+        }
+    }
+
+    requestBufferExpansion(): void {
+        const snapshot = this.host.snapshot();
+        if (!this.scope.isActive || this.homePause || this.modal || snapshot.terminal || snapshot.bufferCapacity >= 8) return;
+        const { sessionId, bufferCapacity } = snapshot;
+        void this.runRewarded('expand-buffer', () => this.host.snapshot().sessionId === sessionId
+            && this.host.snapshot().bufferCapacity === bufferCapacity, () => this.host.expandBuffer(sessionId, bufferCapacity));
+    }
+
+    requestFlip(): void {
+        const snapshot = this.host.snapshot();
+        if (!this.scope.isActive || this.homePause || this.modal || snapshot.terminal || !this.host.canUseTool('flip')) return;
+        if (!snapshot.board.some(block => block.selectable && !!block.concealed)) {
+            this.host.showToast('当前没有可翻正的倒扣牌或侧立牌');
+            return;
+        }
+        const sessionId = snapshot.sessionId;
+        void this.runRewarded('flip', () => this.host.snapshot().sessionId === sessionId, () => this.host.applyTool('flip'));
+    }
+
+    private async runRewarded(placement: string, valid: () => boolean, commit: () => boolean): Promise<void> {
+        const result = await this.rewardedActions.attempt(placement, {
+            isCurrent: () => this.scope.isActive && !this.homePause && !this.modal && !this.host.snapshot().terminal && valid(),
+            commit,
+        });
+        if (!this.scope.isActive || result === 'applied') return;
+        const messages: Record<Exclude<RewardedActionResult, 'applied'>, string> = {
+            busy: '正在处理上一次视频奖励', stale: '牌局已变化，本次未执行', rejected: '当前状态无法使用，请重试',
+            canceled: '视频未完整观看，未解锁或使用道具', failed: '视频暂不可用，未发放奖励',
+            unsupported: this.hasRevivalAd ? '当前环境不支持视频，请在微信真机测试' : '激励视频广告位尚未配置',
+        };
+        this.host.showToast(messages[result]);
+    }
+
+    private configureRevival(page: FunctionalPage, snapshot: GameSnapshot, message?: string,retry=false): void {
+        const balance = this.revival.balance;
+        const supported = (retry||snapshot.terminal?.reason === 'full-buffer-stable'||snapshot.mode==='arena'&&snapshot.terminal?.reason==='time-expired') && !!balance;
+        page.setButtonEnabled('Content/Btn_revive_video', supported);
+        page.setText('Content/Btn_revive_video/Label', this.revival.usesResources ? retry?'消耗资源再战':snapshot.mode==='arena'?'消耗资源复活':'1星星＋1体力复活'
+            : this.revivalTest?.startsWith('ad-') ? retry?'模拟视频再战':snapshot.mode==='arena'?'模拟视频复活':'测试：模拟视频复活' : retry?'▶ 观看视频免费再战':'▶ 观看视频免费复活');
+        const hint = !balance ? '余额暂不可用，请重试或重新进入'
+            : snapshot.terminal?.reason === 'time-expired' &&snapshot.mode!=='arena'? '本次仅开放满槽复活，请重新挑战'
+            : `星星 ${balance.stars} · 体力 ${balance.energy}/5\n${this.revival.usesResources ? '确认后扣除1星星和1体力' : '完整观看视频，不扣星星和体力'}`;
+        const timing=!retry&&snapshot.mode==='arena'&&snapshot.terminal?.reason==='time-expired'?` · 复活补${ARENA_TIMEOUT_REVIVE_SECONDS}秒`:'';
+        if(snapshot.mode==='arena'){
+            this.updateRevivalCost(page);
+            page.setText('Content/AdHint',message??(!balance?'余额暂不可用，请稍后重试':(this.revival.usesResources?retry?'扣除以上费用，开始新牌局':'扣除以上费用，继续本局':retry?'完整观看视频，免除以上费用再战':'完整观看视频，免除以上费用继续')+timing));
+        }else page.setText('Content/AdHint', message ?? (this.revivalTest ? '【测试钱包】' + hint+timing : hint+timing));
+    }
+
+    private updateRevivalCost(page:FunctionalPage):void {
+        const content=page.node.getChildByName('Content')!;
+        let row=content.getChildByName('RevivalBalance');
+        if(!row){
+            row=createUiNode(content,'RevivalBalance',400,54);row.setPosition(0,42,0);
+            const star=this.host.canvas.getComponentsInChildren(Sprite).find(s=>s.node.name==='Star_Icon')?.spriteFrame;
+            const heart=this.home?.node.getChildByPath('Content/EnergyIcon')?.getComponent(Sprite)?.spriteFrame;
+            for(const [name,x,frame] of [['Stars',-100,star],['Energy',100,heart]] as const){
+                const plate=createUiNode(row,name,180,54);plate.setPosition(x,0,0);
+                drawPanel(plate.addComponent(Graphics),180,54,'#EDF7FF','#B5D8ED',24);
+                const icon=createUiNode(plate,'Icon',36,36);icon.setPosition(-53,0,0);
+                const sprite=icon.addComponent(Sprite);sprite.sizeMode=Sprite.SizeMode.CUSTOM;sprite.spriteFrame=frame??null;
+                if(frame){const size=frame.originalSize,scale=Math.min(36/size.width,36/size.height);icon.getComponent(UITransform)!.setContentSize(size.width*scale,size.height*scale);}
+                createLabelNode(plate,'Revival'+name+'Value','--',26,hexColor('#214C80'),104,42).node.setPosition(21,0,0);
+            }
+        }
+        page.setText('Content/RevivalBalance/Stars/RevivalStarsValue','-'+ARENA_RETRY_COST.stars);
+        page.setText('Content/RevivalBalance/Energy/RevivalEnergyValue','-'+ARENA_RETRY_COST.energy);
+    }
+
+    private async reviveRound(modal: OpenModal): Promise<void> {
+        const id = modal.failureSessionId, revision = modal.failureRevision, page = modal.page;
+        if (!id || revision === undefined || !page || modal.transitioning) return;
+        const isCurrent = (): boolean => {
+            const snapshot = this.host.snapshot();
+            return this.scope.isActive && modal.scope.isActive && this.modal === modal && snapshot.sessionId === id
+                && snapshot.revision === revision && (snapshot.terminal?.reason === 'full-buffer-stable'||snapshot.mode==='arena'&&snapshot.terminal?.reason==='time-expired');
+        };
+        if (!isCurrent()) return;
+        modal.transitioning = true;
+        this.setModalButtons(page, false);
+        page.setText('Content/AdHint', this.revival.usesResources ? '正在确认复活…' : '正在加载视频…');
+        let result: RevivalResult = 'failed';
+        try {
+            result = await this.revival.attempt({ isCurrent, commit: () => this.host.revive(id, revision) });
+            if (!this.scope.isActive || !modal.scope.isActive || this.modal !== modal) return;
+            if (result === 'revived-resources' || result === 'revived-ad') {
+                this.updateWalletDisplay();
+                this.closeModal();
+                this.host.showToast(result === 'revived-resources' ? '已扣除1星星和1体力，继续本局' : '视频完成，已免费复活');
+                return;
+            }
+        } catch (error) { console.error('[Revival] revive failed', error); }
+        finally {
+            if (this.scope.isActive && modal.scope.isActive && this.modal === modal) {
+                modal.transitioning = false;
+                this.setModalButtons(page, true);
+                const messages: Partial<Record<RevivalResult, string>> = {
+                    canceled: '视频未完整观看，未复活、未扣费', failed: '视频暂不可用，未复活、未扣费',
+                    unsupported: this.hasRevivalAd ? '当前环境不支持视频，请在微信真机测试' : '激励视频广告位尚未配置，未扣费',
+                    'save-failed': '余额保存失败，未复活，请重试', 'refund-failed': '余额退款保存失败，请重新进入核对',
+                    rejected: '当前牌局无法复活，费用已退回', stale: '牌局状态已变化，未执行复活',
+                    unavailable: '余额暂不可用，请重新进入',
+                };
+                this.configureRevival(page, this.host.snapshot(), messages[result] ?? '请稍后重试',modal.arenaRetry);
+            }
+        }
     }
 
     onSelection(): void {
@@ -160,10 +432,10 @@ export class FunctionalPages {
         try { this.pulse?.(); } catch { /* Optional platform feedback must never interrupt a selection. */ }
     }
 
-    recordWin(level: number): void {
-        if (level <= this.completed) return;
-        this.completed = level;
-        this.save('completed', level);
+    recordWin(level: number,seconds: number): void {
+        if (level > this.completed) { this.completed = level; this.save('completed', level); }
+        void submitWorldWin(level,seconds).catch(error=>console.warn('[WorldLeaderboard] score pending',error));
+        FriendLeaderboard.Instance.recordWin(level, seconds);
     }
 
     private resize(): void {
@@ -182,6 +454,57 @@ export class FunctionalPages {
         }
     }
 
+    private async _onClickGameClub(): Promise<void> {
+        const api = typeof wx !== 'undefined' ? wx : (globalThis as { wx?: GameClubApi }).wx;
+        const report = (message: string): void => {
+            if (!this.scope.isActive || !this.homePause || !this.home?.node.activeInHierarchy
+                || this.modal || this.entering) return;
+            this.home?.setText('Content/Btn_more/Label', '游戏圈暂不可用');
+            try { api?.showModal?.({ title: '游戏圈提示', content: message, showCancel: false }); }
+            catch (error) { console.warn('[FunctionalPages] 游戏圈提示显示失败', error); }
+        };
+        if (!api?.createPageManager) {
+            console.warn('[FunctionalPages] 当前环境不支持游戏圈跳转');
+            report('当前微信环境不支持游戏圈页面，请使用手机微信最新版本扫码预览或打开体验版测试。');
+            return;
+        }
+        if (this.gameClubPending) return;
+        this.gameClubPending = true;
+        this.home?.setText('Content/Btn_more/Label', '游戏圈');
+        let stage = '加载';
+        try {
+            let page = this.gameClubPage;
+            if (!page) {
+                page = this.gameClubPage = api.createPageManager();
+                const ownedPage = page;
+                this.scope.add(() => {
+                    try { ownedPage.destroy(); }
+                    catch (error) { console.warn('[FunctionalPages] 游戏圈页面释放失败', error); }
+                });
+            }
+            await page.load({ openlink: GAME_CLUB_OPENLINK });
+            // 加载期间离开首页或退出场景后，不能再弹出迟到的页面。
+            if (!this.scope.isActive || !this.homePause || !this.home?.node.activeInHierarchy
+                || this.modal || this.entering) return;
+            stage = '显示';
+            await page.show();
+            console.log('[FunctionalPages] 游戏圈页面已显示');
+        } catch (error) {
+            if (!this.scope.isActive) return;
+            const detail = error as { errCode?: number; errMsg?: string; message?: string } | null;
+            const message = detail?.errMsg ?? detail?.message ?? String(error);
+            if (detail?.errCode === -3 && /developer tools|开发者工具/i.test(message)) {
+                console.warn('[FunctionalPages] 开发者工具暂不支持游戏圈页面', error);
+                report('微信开发者工具暂不支持打开游戏圈。请使用顶部「预览」生成二维码，用手机微信扫码测试，或打开体验版验证。');
+            } else {
+                console.error('[FunctionalPages] 游戏圈' + stage + '失败', error);
+                report('游戏圈' + stage + '失败（' + (detail?.errCode ?? '未知错误') + '）\n' + message);
+            }
+        } finally {
+            this.gameClubPending = false;
+        }
+    }
+
     private async mount(id: keyof typeof prefabs, scope: LifecycleScope): Promise<FunctionalPage> {
         const handle = await ResManager.Instance.acquire('Prefabs/Pages/' + prefabs[id], Prefab,
             { bundle, scope, timeoutMs: 15000 });
@@ -197,13 +520,13 @@ export class FunctionalPages {
         return page;
     }
 
-    private async open(id: Modal, failure?: FailurePresentation): Promise<void> {
+    private async open(id: Modal, failure?: FailurePresentation, arenaInfo?: 'rules' | 'energy'): Promise<void> {
         if (!this.scope.isActive) return;
         const previous = this.modal;
         const parent = failure ? undefined : previous;
         if (parent && !(id === 'settings' && parent.id === 'pause' && parent.page && !parent.transitioning)) return;
         const scope = (parent?.scope ?? this.scope).child();
-        const modal: OpenModal = { id, scope, parent, failureSessionId: failure?.snapshot.sessionId };
+        const modal: OpenModal = { id, scope, parent, failureSessionId: failure?.snapshot.sessionId, failureRevision: failure?.snapshot.revision, arenaInfo,arenaRetry:failure?.retry };
         this.modal = modal;
         try {
             // 中文注释：设置嵌套在暂停页，沿用暂停租约；加载、失败回退和关设置都不会推进牌局。
@@ -224,34 +547,74 @@ export class FunctionalPages {
                 page.setButtonEnabled('Content/Rows/Toggle_spirit', false);
                 if (!this.pulse) page.setButtonEnabled('Content/Rows/Toggle_vibration', false);
                 page.setText('Content/Hint', this.pulse ? '精灵暂未开放' : '当前设备不支持震动 · 精灵暂未开放');
+            } else if (id === 'pause' && this.host.snapshot().mode==='arena') {
+                page.setText('Content/Btn_restart/Label','再开一局（-1体力）');
+                page.setText('Content/Btn_home/Label','返回擂台首页');
             } else if (id === 'ranking') {
+                this.rankingTab='world';
+                scope.add(() => FriendLeaderboard.Instance.hide());
                 page.node.getChildByPath('Content/RankingScroll')!.active = false;
-                page.node.getChildByPath('Content/Header')!.active = false;
+                page.node.getChildByPath('Content/Header')!.active = true;
                 page.node.getChildByPath('Content/OwnAvatar')!.active = false;
-                page.setText('Content/OwnTitle', '本机进度');
-                page.setText('Content/OwnRank', '已通关');
-                page.setText('Content/OwnScore', Math.max(this.completed, (this.host.snapshot().levelNumber ?? 1) - 1) + '关');
-                const empty = createLabelNode(page.node.getChildByName('Content')!, 'RankingStatus', '世界榜暂未开放', 31, hexColor('#1D416A'), 560, 72);
+                page.setText('Content/OwnTitle', '我的世界排名');
+                page.setText('Content/OwnRank', '查询中');
+                page.setText('Content/OwnScore', '—');
+                const empty = createLabelNode(page.node.getChildByName('Content')!, 'RankingStatus', '正在加载世界榜…', 27, hexColor('#1D416A'), 560, 500);
                 empty.node.setPosition(0, 0, 0);
+                this.profileButton=createUiNode(page.node.getChildByName('Content')!, 'Btn_profile', 280, 62);
+                this.profileButton.setPosition(0,-340,0);
+                drawPanel(this.profileButton.addComponent(Graphics),280,62,'#DBEEFF','#66A7E9',25);
+                createLabelNode(this.profileButton,'Label','自愿展示头像昵称',24,hexColor('#214C80'),270,54);
+                this.profileButton.on(Node.EventType.TOUCH_END,()=>this.showProfileConsent(modal));
+                scope.add(()=>{this.clearWorldRows();this.profileButton=undefined;this.profilePrompt=undefined;});
+            } else if (id === 'rules' && (arenaInfo || this.host.snapshot().mode==='arena')) {
+                modal.arenaInfo=arenaInfo??'rules';
+                this.configureArenaInfo(page,modal.arenaInfo);
             } else if (id === 'rules') {
                 page.setText('Content/Chi/Description', '同花色连续三张');
                 page.setText('Content/Notes', '◆ 只有吃要求底槽相邻，支持嵌张\n◆ 单块占1格，联块占2格且不能拆\n◆ 凑满四副后听牌，同牌一对可胡');
             } else if (failure) {
-                page.setText('Content/Encouragement', failure.snapshot.terminal?.reason === 'time-expired'
+                if(failure.snapshot.mode==='arena'){
+                    page.setText('Content/Title',failure.retry?'再战一局？':'继续挑战？');
+                    page.setText('Content/Btn_home/Label',failure.retry?'暂不开始':'不用了');
+                    page.node.getChildByPath('Content/Btn_restart')!.active=false;
+                    page.setText('Content/Encouragement',failure.retry?'使用资源或视频，开始新的牌局':failure.snapshot.terminal?.reason==='time-expired'?'时间已到，是否继续本局？':'底槽已满，是否继续本局？');
+                    const content=page.node.getChildByName('Content')!;
+                    // 只先询问继续，不提前展示带失败角色和重开入口的完整结算面板。
+                    content.getChildByName('Hero')!.active=false;
+                    content.getChildByName('Panel')!.setPosition(0,0,0);
+                    content.getChildByName('Panel')!.getComponent(UITransform)!.setContentSize(620,420);
+                    content.getChildByName('TitlePlaque')!.setPosition(0,208,0);
+                    content.getChildByName('Title')!.setPosition(0,211,0);
+                    content.getChildByName('Encouragement')!.setPosition(0,110,0);
+                    content.getChildByPath('Decoration/BlossomTop')!.setPosition(-265,200,0);
+                    content.getChildByPath('Decoration/CloudBottom')!.setPosition(-250,-184,0);
+                    content.getChildByPath('Decoration/BlossomBottom')!.setPosition(264,-194,0);
+                    for(const [name,x]of [['Btn_home',-130],['Btn_revive_video',130]] as const){
+                        const button=content.getChildByName(name)!;button.setPosition(x,-112,0);button.getComponent(UITransform)!.setContentSize(240,102);
+                        const label=button.getChildByName('Label')!;label.getComponent(UITransform)!.setContentSize(226,92);label.getComponent(Label)!.fontSize=28;label.getComponent(Label)!.enableWrapText=false;label.getComponent(Label)!.overflow=Label.Overflow.SHRINK;
+                    }
+                    content.getChildByName('AdHint')!.setPosition(0,-25,0);
+                }
+                if(failure.snapshot.mode!=='arena')page.setText('Content/Encouragement', failure.snapshot.terminal?.reason === 'time-expired'
                     ? '时间到，休息一下再试' : '底槽已满，休息一下再试');
                 page.node.getChildByPath('Content/Btn_close')!.active = false;
-                page.setButtonEnabled('Content/Btn_revive_video', false);
-                page.setText('Content/AdHint', '视频复活暂未开放');
-                page.setButtonEnabled('Content/Btn_daily', false);
-                page.setText('Content/DailyHint', '每日挑战暂未开放');
+                this.configureRevival(page, failure.snapshot,undefined,failure.retry);
+                const hint = page.node.getChildByPath('Content/AdHint')!;
+                hint.getComponent(UITransform)!.setContentSize(520,58);
+                hint.getComponent(Label)!.fontSize = 21;
+                hint.getComponent(Label)!.lineHeight = 27;
+                for(const name of ['Btn_daily','DailyHint'])page.node.getChildByPath('Content/'+name)!.active=false;
             }
             modal.page = page;
+            if(modal.arenaInfo==='energy')this.updateArenaEnergyPage(modal);
             if (parent?.page) parent.page.node.active = false;
             page.node.active = true;
             this.resize();
+            if(id==='ranking')void this.refreshWorldBoard(modal);
             if (failure) {
                 const hero = page.node.getChildByPath('Content/Hero')?.getComponent(Sprite);
-                if (hero) {
+                if (hero?.node.active) {
                     void bindChallengeMascot(hero, 'Lost', scope, 260).then(player => {
                         if (scope.isActive) modal.mascot = player;
                     }).catch(error => {
@@ -276,6 +639,7 @@ export class FunctionalPages {
         home.setText(startLabel, '牌局加载中…');
         try {
             await this.host.start();
+            this.updateWalletDisplay();
             if (!this.scope.isActive) return;
             this.host.setTableVisible(true);
             this.backdrop.active = home.node.active = this.layer.active = false;
@@ -302,12 +666,23 @@ export class FunctionalPages {
                 void this.enterRound();
             } else if (action === 'settings' || action === 'ranking') {
                 void this.open(action);
+            } else if (action === 'arena') {
+                this.openArena();
+            } else if (action === 'more') {
+                void this._onClickGameClub();
             }
             return;
         }
         const modal = this.modal;
         if (!modal?.page || modal.id !== page || modal.transitioning) return;
+        if(modal.arenaInfo==='energy'&&action==='done'){void this.refillArenaEnergyPage(modal);return;}
         if (page === 'failure') {
+            if(modal.arenaRetry){
+                if(action==='home'){this.closeModal();return;}
+                if(action==='revive_video')void this.retryArenaFromModal(modal);
+                return;
+            }
+            if (action === 'revive_video') { void this.reviveRound(modal); return; }
             if (action === 'restart' || action === 'home') this.leaveRound(modal, action);
             return;
         }
@@ -325,19 +700,354 @@ export class FunctionalPages {
             this.save(action, value);
         }
         if (page === 'ranking' && (action === 'tab_friends' || action === 'tab_world')) {
-            this.safe.getChildByPath('RankingPage/Content/RankingStatus')!.getComponent(Label)!.string =
-                action === 'tab_friends' ? '好友榜暂未开放' : '世界榜暂未开放';
+            this.rankingTab=action==='tab_friends'?'friends':'world';
+            if(this.rankingTab==='friends') {
+                this.clearWorldRows();
+                if(this.profileButton)this.profileButton.active=false;
+                const content=modal.page.node.getChildByName('Content')!;
+                const status=content.getChildByName('RankingStatus')!.getComponent(Label)!;
+                const available=FriendLeaderboard.Instance.show(content);
+                status.string=available?'':'好友榜仅在微信小游戏中可用';
+                modal.page.setText('Content/OwnTitle','我的好友排名');
+                modal.page.setText('Content/OwnRank',available?'见上方榜单':'—');
+                modal.page.setText('Content/OwnScore',available?'按最高关卡与同关用时排序':'—');
+            } else {
+                FriendLeaderboard.Instance.hide();
+                if(this.profileButton)this.profileButton.active=true;
+                modal.page.setText('Content/OwnTitle','我的世界排名');
+                void this.refreshWorldBoard(modal);
+            }
         }
     };
 
+    private openArena(page: 'lobby' | 'victory' = 'lobby'): void {
+        if (this.arena || !this.homePause || !this.home || !this.scope.isActive) return;
+        this.home.node.active = false;
+        this.backdrop.active = false;
+        const arena = new ArenaOverlay(this.safe, () => {
+            if (this.arena === arena) { this.disposeArena(); this.showHome(); }
+        }, message => this.host.showToast(message), {
+            data: () => ({score:this.cloudArena?(this.cloudBoard?.lifetimePoints??null):(this.account.snapshot?.arenaPoints??null),energy:this.account.balance?.energy ?? 0,energyMax:5,wins:this.account.snapshot?.arenaWins ?? 0,
+                requiredWins:10,currentTitle:'初级擂手',nextTitle:'云端小高手',cost:1,
+                recoverySeconds:this.account.secondsToEnergy(this.adStartedAt ?? Date.now())}),
+            start: async () => {await this.enterArena();},retry:async()=>{await this.requestArenaRetry();}, energy: async () => { await this.addArenaEnergy(); },
+            help: () => { void this.open('rules',undefined,'rules'); },
+            result: () => this.arenaResult,
+            weekly:()=>this.cloudBoard,
+            refreshWeekly:()=>{void this.refreshArenaCloud();},
+            rewardIcon: tool => this.host.canvas.getComponentsInChildren(Sprite).find(sprite=>sprite.node.name==='Icon'&&sprite.node.parent?.name===tool)?.spriteFrame??null,
+        });
+        this.arena = arena;
+        this.arenaCleanup=this.scope.add(() => arena.dispose());
+        void arena.show(page);
+        void this.refreshArenaCloud();
+    }
+    private disposeArena(): void {
+        const cleanup=this.arenaCleanup;this.arenaCleanup=undefined;this.arena=undefined;cleanup?.();
+    }
+
+    private configureArenaInfo(page:FunctionalPage,kind:'rules'|'energy'):void {
+        const content=page.node.getChildByName('Content')!;
+        for(const name of ['Chi','Peng','Gang','Invalid','NotePlate'])content.getChildByName(name)!.active=false;
+        const notes=content.getChildByName('Notes')!;
+        notes.setPosition(0,20,0);notes.getComponent(UITransform)!.setContentSize(560,820);
+        const label=notes.getComponent(Label)!;label.fontSize=26;label.lineHeight=39;label.enableWrapText=true;
+        label.overflow=Label.Overflow.SHRINK;label.verticalAlign=Label.VerticalAlign.TOP;
+        if(kind==='rules'){
+            page.setText('Content/Title','擂台赛规则');
+            page.setText('Content/Notes',[
+                '【首摆】无人挑战，结束后结算胜利。',
+                '【对局】180张，10分钟；开局1体力，',
+                '开始后退出不退还，主动退出不计分。',
+                '【体力】15分钟恢复1点，最多5点；',
+                '首页＋完整视频补1点，总量上限5点。',
+                '【凑副】吃需单块＋顺子双块相邻放入；',
+                '碰为单块＋同牌双块，杠为两同牌双块；',
+                '四副后配将牌胡，双块不能拆。',
+                '【底槽】6格起步，视频逐次扩至8格。',
+                '【积分】碰6、吃7、杠7；连击窗口8秒。',
+                '10／20／30档，每次额外加1／3／5分。',
+                '【复活】满槽和超时先询问复活；',
+                '1星星＋1体力，缺一种可视频免两项费。',
+                '不用了则结算；超时复活另补时间。',
+                '【道具】移出退回整槽；洗牌保留底槽／凑副；',
+                '翻面视频翻正当前可点击的倒扣／侧牌。',
+                '广告、暂停期间计时停止；胡牌分值和称号待定。',
+            ].join('\n'));
+        }else{
+            label.verticalAlign=Label.VerticalAlign.CENTER;label.horizontalAlign=Label.HorizontalAlign.CENTER;
+            const feedback=createLabelNode(content,'ArenaEnergyFeedback','',23,hexColor('#214C80'),560,70);
+            feedback.node.setPosition(0,-405,0);feedback.enableWrapText=true;feedback.overflow=Label.Overflow.SHRINK;
+        }
+    }
+
+    private updateArenaEnergyPage(modal:OpenModal):void {
+        const page=modal.page;if(!page)return;
+        const energy=this.account.balance?.energy;
+        const seconds=this.account.secondsToEnergy(this.adStartedAt??Date.now());
+        const signature=JSON.stringify([energy,seconds,!!modal.transitioning]);
+        if(modal.energySignature===signature)return;modal.energySignature=signature;
+        const time=seconds===null?'已达上限':`${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;
+        page.setText('Content/Title',energy===0?'体力不足':'补充体力');
+        page.setText('Content/Notes',`当前体力 ${energy??'--'}/5\n\n每15分钟自动恢复1点\n恢复倒计时 ${time}\n\n完整观看视频补充1点体力\n总量最多5点，未完整观看不增加\n\n开局消耗1点，开始后退出不退还`);
+        page.setText('Content/Btn_done/Label',modal.transitioning?'正在观看…':energy===5?'体力已满':'▶ 视频补1点');
+        page.setButtonEnabled('Content/Btn_done',energy!==undefined&&energy<5&&!modal.transitioning);
+        page.setButtonEnabled('Content/Btn_close',!modal.transitioning);
+    }
+
+    private async refillArenaEnergyPage(modal:OpenModal):Promise<void> {
+        if(modal.transitioning||this.account.balance?.energy===5)return;
+        modal.transitioning=true;this.updateArenaEnergyPage(modal);
+        try{
+            const message=await this.addArenaEnergy();
+            if(this.modal===modal&&modal.scope.isActive)modal.page!.setText('Content/ArenaEnergyFeedback',message);
+        }catch(error){
+            console.error('[Arena] energy page failed',error);
+            if(this.modal===modal&&modal.scope.isActive)modal.page!.setText('Content/ArenaEnergyFeedback','保存或视频加载失败，请重试');
+        }finally{
+            modal.transitioning=false;
+            if(this.modal===modal&&modal.scope.isActive)this.updateArenaEnergyPage(modal);
+        }
+    }
+
+    private async addArenaEnergy(): Promise<string> {
+        const notice=(message:string):string=>{this.arena?.showNotice(message);return message;};
+        if (!this.account.balance)return notice('体力数据读取失败，请重新进入');
+        if (this.account.balance.energy >= 5)return notice('体力已满');
+        const arena=this.arena;
+        const result=await this.rewardedActions.attempt('arena-energy',{
+            isCurrent:()=>this.scope.isActive && !!arena && this.arena===arena,
+            commit:()=>true,
+        });
+        if(!this.scope.isActive||this.arena!==arena)return '页面已关闭，未补充体力';
+        if(result!=='applied')return notice(result==='canceled'?'视频未完整观看，未补充体力':this.hasRevivalAd?'视频暂不可用':'激励视频广告位尚未配置');
+        if(await this.account.addAdEnergy(Date.now())) {this.updateWalletDisplay();return notice('已增加1点体力');}
+        return notice('体力已满');
+    }
+
+    private async requestArenaRetry():Promise<void> {
+        if(!this.scope.isActive||this.modal||!this.arenaResult||!this.homePause)return;
+        await this.open('failure',{snapshot:this.host.snapshot(),showFallback:()=>{},retry:true});
+    }
+
+    private async retryArenaFromModal(modal:OpenModal):Promise<void> {
+        if(modal.transitioning||!modal.page||!modal.arenaRetry||this.modal!==modal)return;
+        modal.transitioning=true;this.setModalButtons(modal.page,false);
+        const current=()=>this.scope.isActive&&modal.scope.isActive&&this.modal===modal;
+        let message='本次未开始，未扣费';
+        try{
+            let payment:ArenaEntryPayment='retry-resources';
+            if(!this.revival.balance){message='余额暂不可用，请稍后重试';return;}
+            if(!this.revival.usesResources){
+                modal.page.setText('Content/AdHint','正在加载再战视频…');
+                const ad=await this.showRewardAd('arena-retry');
+                if(!current())return;
+                if(ad.status!=='completed'){message=ad.status==='canceled'?'视频未完整观看，未开新局、未扣费':ad.status==='unsupported'?'广告位尚未配置，未开新局、未扣费':'视频暂不可用，未开新局、未扣费';return;}
+                payment='retry-ad';
+            }
+            if(!current())return;
+            if(await this.enterArena(payment))return;
+            message='本次未能开始，费用未扣除或已退回，请重试';
+        }catch(error){console.error('[Arena] retry failed',error);message='再战处理失败，请重试并核对余额';}
+        finally{
+            if(current()){
+                modal.transitioning=false;this.setModalButtons(modal.page!,true);
+                this.configureRevival(modal.page!,this.host.snapshot(),message,true);
+            }
+        }
+    }
+
+    private async enterArena(payment:ArenaEntryPayment='entry'): Promise<boolean> {
+        if(this.arenaEntering||!this.scope.isActive)return false;
+        if(!this.account.snapshot){this.arena?.showNotice('体力数据读取失败，请重新进入');return false;}
+        this.arenaEntering=true;
+        let ticket: ArenaTicket | null = null;
+        try {
+            const previous=this.host.snapshot();
+            if(previous.mode==='arena' && this.account.snapshot?.activeArena?.status==='playing') await this.account.finishArena(previous.roundId,previous.phase==='Won'||previous.arenaOutcome?.outcome==='won',previous.arenaScore?.totalPoints??0);
+            ticket=await this.account.reserveArena(Math.floor(Math.random()*0x7fffffff),Date.now(),payment);
+            if(!ticket){
+                if(payment!=='entry'){this.host.showToast('资源或牌局状态已变化，未开新局、未扣费');return false;}
+                if(this.arena){await this.arena.show('lobby');this.arena.showNotice('体力不足，请点击＋观看视频补充');}
+                await this.open('rules',undefined,'energy');
+                this.host.showToast('体力不足，可返回擂台首页补充');return false;
+            }
+            this.homePause ??= this.host.pauses.hold('arena-loading');
+            const remote=this.cloudArena?await this.cloudArena.begin(ticket.id):null;
+            await this.host.startArena(remote?{...ticket,seed:remote.seed}:ticket);
+            if(!this.scope.isActive)return false;
+            if(!await this.account.confirmArena(ticket.id))throw Error('开局保存失败，请重试');
+            this.arenaResult=null;
+            this.closeModal();this.disposeArena();
+            this.home!.node.active=this.backdrop.active=this.layer.active=false;
+            this.host.setTableVisible(true);this.updateWalletDisplay();
+            const release=this.homePause;this.homePause=undefined;release?.();
+            return true;
+        } catch(error){
+            let message='本次开局未完成，未扣入场体力';
+            if(ticket) {
+                try { message=await this.account.cancelLoading(ticket.id,Date.now())?'牌局加载失败，本次费用已退回':'牌局状态已更新，请返回擂台首页重试'; }
+                catch(failure){message='开局失败，退款保存未完成，请重新进入核对体力';console.error('[Arena] entry refund failed',failure);}
+            }
+            if(this.scope.isActive){this.arena?.showNotice(message);this.host.showToast(message);}
+            console.error('[Arena] start failed',error);
+            return false;
+        } finally {this.arenaEntering=false;}
+    }
+
+    showArenaVictory(snapshot: GameSnapshot): boolean {
+        if(snapshot.mode!=='arena'||snapshot.arenaOutcome?.outcome!=='won'||!this.scope.isActive)return false;
+        this.arenaResult={roundId:snapshot.roundId,elapsedSeconds:snapshot.elapsedSeconds,moveCount:snapshot.moveCount,
+            basePoints:snapshot.arenaScore?.basePoints??0,comboPoints:snapshot.arenaScore?.comboPoints??0,totalPoints:snapshot.arenaScore?.totalPoints??0,
+            rewardTool:arenaRewardTool(snapshot.generation?.seed??0)};
+        this.homePause ??= this.host.pauses.hold('arena-result');
+        this.closeModal();
+        this.host.setTableVisible(false);this.home!.node.active=false;this.layer.active=true;
+        void this.account.finishArena(snapshot.roundId,true,snapshot.arenaScore?.totalPoints??0).catch(error=>console.error('[Arena] win settlement failed',error)).finally(()=>{
+            if(!this.scope.isActive)return;
+            this.disposeArena();
+            this.openArena('victory');
+        });
+        return true;
+    }
+
+    recordArenaWin(snapshot: GameSnapshot): void {
+        if(snapshot.mode!=='arena'||snapshot.phase!=='Won'&&snapshot.arenaOutcome?.outcome!=='won')return;
+        this.recordCloudArena(snapshot);
+        void this.account.finishArena(snapshot.roundId,true,snapshot.arenaScore?.totalPoints??0).catch(error=>console.error('[Arena] win save failed',error));
+    }
+
+    private recordCloudArena(snapshot:GameSnapshot):void {
+        if(!this.cloudArena||this.capturedCloudRounds.has(snapshot.roundId))return;
+        this.capturedCloudRounds.add(snapshot.roundId);
+        // dispatch提交事件先于其审计尾项；微任务中再取完整记录，包含最后一次finish／select。
+        void Promise.resolve().then(async()=>{
+            await this.cloudArena!.capture(snapshot.roundId,this.host.arenaTrace());
+            await this.cloudArena!.flush();await this.refreshArenaCloud();
+        }).catch(error=>{this.capturedCloudRounds.delete(snapshot.roundId);console.warn('[ArenaCloud] score pending',error);if(this.scope.isActive)this.host.showToast('积分保存或同步失败，请保持页面稍后重试');});
+    }
+    private async refreshArenaCloud():Promise<void>{
+        if(!this.cloudArena)return;
+        try{const board=await this.cloudArena.board();if(this.scope.isActive)this.cloudBoard=board;}
+        catch(error){if(this.scope.isActive)this.cloudBoard=null;console.warn('[ArenaCloud] leaderboard unavailable',error);if(this.scope.isActive&&this.arena)this.arena.showNotice('周榜暂未加载，请稍后重试');}
+    }
+
+    /** 守擂结果适配入口；当前首摆结算与发起页点击均不调用它。 */
+    async recordArenaDefenseReward(settlement:ArenaRewardSettlement):Promise<boolean> {
+        const reward=await this.account.grantArenaDefenseReward(settlement);
+        if(!reward)return false;
+        if(this.scope.isActive)this.arena?.showNotice('守擂成功，获得'+{magnet:'磁铁',remove:'移出',shuffle:'洗牌',flip:'翻面'}[reward.tool]+'×1');
+        return true;
+    }
+
+    private async returnArenaLobby(): Promise<void> {
+        const snapshot=this.host.snapshot();
+        if(snapshot.mode==='arena')await this.account.finishArena(snapshot.roundId,snapshot.phase==='Won'||snapshot.arenaOutcome?.outcome==='won',snapshot.arenaScore?.totalPoints??0);
+        this.homePause ??= this.host.pauses.hold('arena-lobby');
+        this.host.leaveFailedRound();this.closeModal();
+        this.disposeArena();this.openArena();
+    }
+
+    private async refreshWorldBoard(modal:OpenModal):Promise<void>{
+        const page=modal.page,status=page?.node.getChildByPath('Content/RankingStatus')?.getComponent(Label);
+        if(!page||!status)return;
+        status.string='正在加载世界榜…';
+        this.clearWorldRows();
+        try{
+            const board=await loadWorldBoard();
+            if(!modal.scope.isActive||this.modal!==modal||this.rankingTab!=='world')return;
+            status.string=board.entries.length?'':'暂无玩家成绩';
+            if(board.entries.length)this.renderWorldRows(page.node.getChildByName('Content')!,board.entries,modal.scope);
+            page.setText('Content/OwnRank',board.self?`第${board.self.rank}名`:'未上榜');
+            page.setText('Content/OwnScore',board.self?`${board.self.level}关 · ${board.self.seconds}秒`:'完成关卡后上榜');
+        }catch(error){
+            if(!modal.scope.isActive||this.modal!==modal||this.rankingTab!=='world')return;
+            status.string=error instanceof Error?error.message:'榜单暂不可用';
+            page.setText('Content/OwnRank','未连接');
+        }
+    }
+
+    private renderWorldRows(content:Node,entries:readonly WorldEntry[],scope:LifecycleScope):void {
+        const rowsScope=this.worldRowsScope=scope.child();
+        const rows=this.worldRows=createUiNode(content,'WorldRankingRows',600,560);
+        entries.slice(0,8).forEach((entry,index)=>{
+            const y=222-index*64;
+            createLabelNode(rows,'Rank'+index,String(entry.rank),23,hexColor('#285B94'),50,48).node.setPosition(-264,y,0);
+            const avatar=createUiNode(rows,'Avatar'+index,42,42);
+            avatar.setPosition(-218,y,0);
+            drawPanel(avatar.addComponent(Graphics),42,42,'#B7DFFF','#72A9DC',21);
+            createLabelNode(rows,'Name'+index,entry.name,22,hexColor('#244C78'),200,48).node.setPosition(-80,y,0);
+            createLabelNode(rows,'Score'+index,`${entry.level}关 · ${entry.seconds}秒`,21,hexColor('#2E659B'),176,48).node.setPosition(185,y,0);
+            if(entry.avatarUrl){
+                const sprite=avatar.addComponent(Sprite);
+                sprite.sizeMode=Sprite.SizeMode.CUSTOM;
+                bindWorldAvatar(sprite,entry.avatarUrl,rowsScope);
+            }
+        });
+    }
+
+    private clearWorldRows():void {
+        this.worldRowsScope?.dispose();
+        this.worldRowsScope=undefined;
+        if(this.worldRows)this.destroy(this.worldRows);
+        this.worldRows=undefined;
+    }
+
+    private showProfileConsent(modal:OpenModal):void {
+        if(this.profilePrompt||this.modal!==modal||!modal.scope.isActive||this.rankingTab!=='world')return;
+        const overlay=this.profilePrompt=createUiNode(this.safe,'ProfileConsent',720,1280);
+        overlay.addComponent(BlockInputEvents);
+        const shade=createGraphicsNode(overlay,'Shade',720,1280);
+        shade.fillColor=new Color(14,35,65,170);
+        shade.rect(-360,-640,720,1280);shade.fill();
+        const card=createGraphicsNode(overlay,'Card',580,330);
+        drawPanel(card,580,330,'#F7FBFF','#76B2EA',32);
+        createLabelNode(overlay,'Title','展示头像与昵称',32,hexColor('#1B467A'),520,52).node.setPosition(0,100,0);
+        const description=createLabelNode(overlay,'Description','仅用于世界排行榜展示；拒绝后仍可匿名上榜和正常游戏。',23,hexColor('#365C83'),530,95);
+        description.enableWrapText=true;
+        description.node.setPosition(0,20,0);
+        const close=():void=>{if(this.profilePrompt===overlay)this.profilePrompt=undefined;this.destroy(overlay);};
+        const button=(name:string,label:string,x:number,onTap:()=>void):void=>{
+            const node=createUiNode(overlay,name,220,64);node.setPosition(x,-95,0);
+            drawPanel(node.addComponent(Graphics),220,64,name==='Allow'?'#74B9F5':'#DBE9F7','#5B9CDD',23);
+            createLabelNode(node,'Label',label,25,hexColor('#194579'),210,55);
+            node.on(Node.EventType.TOUCH_END,onTap);
+        };
+        button('Decline','暂不展示',-125,()=>{close();this.host.showToast('已保持匿名，游戏照常进行');});
+        button('Allow','同意展示',125,()=>{
+            // 中文注释：微信授权 API 在玩家触摸回调内同步发起；弹窗关闭不撤销正在进行的平台请求。
+            const request=requestWorldProfile();
+            close();
+            void request.then(result=>{
+                if(!modal.scope.isActive||this.modal!==modal)return;
+                if(result.status==='accepted'){this.host.showToast('资料已更新');void this.refreshWorldBoard(modal);}
+                else if(result.status==='denied')this.host.showToast('已保持匿名，游戏照常进行');
+                else this.host.showToast('资料暂不可用，仍可匿名上榜');
+            });
+        });
+        modal.scope.add(close);
+    }
+
     private setModalButtons(page: FunctionalPage, enabled: boolean): void {
-        const actions = page.pageId === 'failure' ? ['restart', 'home'] : ['close', 'resume', 'restart', 'settings', 'home'];
+        const actions = page.pageId === 'failure' ? ['restart', 'home', 'revive_video'] : ['close', 'resume', 'restart', 'settings', 'home'];
         for (const action of actions) {
             page.setButtonEnabled('Content/Btn_' + action, enabled);
         }
     }
 
     private leaveRound(modal: OpenModal, action: 'restart' | 'home'): void {
+        if(this.host.snapshot().mode==='arena') {
+            if(modal.id==='failure'){
+                modal.transitioning=true;this.setModalButtons(modal.page!,false);
+                const reason=this.host.snapshot().terminal?.reason==='time-expired'?'time-expired':'declined-revive';
+                if(!this.host.finishArena(reason)){modal.transitioning=false;this.setModalButtons(modal.page!,true);this.host.showToast('结算失败，请重试');}
+                return;
+            }
+            modal.transitioning=true;this.setModalButtons(modal.page!,false);
+            void this.returnArenaLobby().then(()=>action==='restart'?this.enterArena():undefined).catch(error=>console.error('[Arena] navigation failed',error))
+                .finally(()=>{if(this.modal===modal&&modal.scope.isActive){modal.transitioning=false;this.setModalButtons(modal.page!,true);}});
+            return;
+        }
         const page = modal.page!;
         modal.transitioning = true;
         try {

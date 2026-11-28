@@ -9,7 +9,7 @@ import type { LevelDefinition } from '../Domain/LevelDefinition';
 
 const LEVEL_DATA_888: LevelDefinition = {
     id: '888',
-    contentVersion: '888-v13',
+    contentVersion: '888-v15',
     concealedBlocks: CONCEALED_888,
     // 负责人批准结构修复：胡牌事务内验证完整清除路线。
     ensureSolvableAfterWin: true,

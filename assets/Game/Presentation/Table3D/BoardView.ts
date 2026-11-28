@@ -35,6 +35,7 @@ import { BlockView } from './BlockView';
 import { MahjongModels } from './MahjongModels';
 import type { MahjongArt } from './MahjongModels';
 import { MahjongBlockView } from './MahjongBlockView';
+import { chooseMahjongHint, mahjongHintOpacity } from './MahjongHint';
 import { createMahjongEntrance, MahjongEntranceStyle } from './MahjongEntrance';
 import type { MahjongEntranceEffect, MahjongEntranceFactory } from './MahjongEntrance';
 import { getMahjongPilePose, hitMahjongPile } from './MahjongPileLayout';
@@ -201,6 +202,9 @@ export class BoardView {
     private readonly highlightRoot: Node | null;
     private readonly highlight: Graphics | null;
     private lastSnapshot: GameSnapshot | null = null;
+    private hintIds: readonly BlockID[] = [];
+    private hintAge = 0;
+    private hintSession: string | null = null;
     private rigid:EngineMahjongTable|null=null;
     private inputSnapshot:GameSnapshot|null=null;
     private opened=false;
@@ -213,7 +217,7 @@ export class BoardView {
     get canSelect():boolean{return this.resources.artwork?.art.variants?this.opened:!this.isOpening;}
     private geometry:MahjongGeometry|null=null;
     private settled=false;
-    private toolLayout: { readonly ids: ReadonlySet<BlockID>; readonly redeal: boolean } | null = null;
+    private toolLayout: { readonly ids: ReadonlySet<BlockID>; readonly redeal: boolean; readonly drop: boolean } | null = null;
     private flightCamera:Camera|null=null;
     private flight:{node:Node;age:number;tilt:number;angle:number;rotation?:readonly [number,number,number,number];from:{x:number;y:number;z:number};to:{x:number;y:number;z:number}}|null=null;
     private readonly neighbours=new MahjongNeighbourMotion();
@@ -264,6 +268,10 @@ export class BoardView {
         const previous=this.lastSnapshot;
         this.lastSnapshot = snapshot;
         const boardEntries = snapshot.board;
+        if (this.hintSession !== snapshot.sessionId) { this.hintSession = snapshot.sessionId; this.hintIds = []; this.hintAge = 0; }
+        this.hintIds = chooseMahjongHint(this.inputSnapshot?.sessionId === snapshot.sessionId ? this.inputSnapshot : snapshot, this.hintIds);
+        if (!this.hintIds.length) this.hintAge = 0;
+        this.resources.artwork?.setHintOpacity(mahjongHintOpacity(this.hintAge));
         if(this.resources.artwork&&newSession){
             for(const v of this.views.values())v.dispose();this.views.clear();this.rigid?.clear();
             for(const entry of boardEntries){const model=new MahjongBlockView(this.tableParent,this.resources.artwork,true);model.bind(entry.definition.id,entry.definition);this.views.set(entry.definition.id,model);}
@@ -272,7 +280,7 @@ export class BoardView {
 
         for (const [blockId, view] of this.views) {
             const entry = entryById.get(blockId);
-            if (entry) {view.node.setScale(1,1,1);view.render(entry, this.projector);}
+            if (entry) {view.node.setScale(1,1,1);view.render(entry, this.projector, this.hintIds.includes(blockId));}
             else view.reset();
         }
         if (this.resources.artwork) {
@@ -281,16 +289,16 @@ export class BoardView {
                 const toTile=(entry:BoardBlockSnapshot)=>{const id=entry.definition.id;return{id,concealed:entry.concealed,count:entry.definition.cards.length as 1|2,pose:entry.placement.pile??getMahjongPilePose(id),apply:(pose:MahjongPilePose,visible=true)=>{const v=this.views.get(id) as MahjongBlockView;v.setPose(pose,this.projector);v.node.active=visible;}};};
                 if(newSession){this.opened=false;this.cancelFlight();this.settled=false;const opening=this.dealSessionId!==snapshot.sessionId;this.dealSessionId=snapshot.sessionId;this.rigid.start(boardEntries.map(toTile),opening);}
                 else if (this.toolLayout) {
-                    const { ids, redeal } = this.toolLayout;
+                    const { ids, redeal, drop } = this.toolLayout;
                     this.toolLayout = null;
                     const tiles = boardEntries.filter(entry => ids.has(entry.definition.id)).map(toTile);
                     if (redeal) {
                         this.opened = false;
                         this.settled = false;
                         this.cancelFlight();
-                        this.rigid.start(tiles);
+                        this.rigid.start(tiles, true, true);
                     } else {
-                        this.rigid.applyToolLayout(tiles);
+                        this.rigid.applyToolLayout(tiles, drop);
                     }
                 } else if(previous){const ids=new Set(boardEntries.map(e=>e.definition.id)),removed=previous.board.filter(e=>!ids.has(e.definition.id)).map(e=>e.definition.id);if(removed.length)this.rigid.remove(removed);}
                 if(this.rigid.running){
@@ -344,15 +352,11 @@ export class BoardView {
 
         this.highlight!.clear();
         for (const entry of boardEntries) {
-            if (!entry.selectable) continue;
+            if (!entry.selectable || !this.hintIds.includes(entry.definition.id)) continue;
             const width = entry.definition.cards.length === 2 ? BLOCK_VISUALS.doubleWidth : BLOCK_VISUALS.singleWidth;
             const art = this.projector.logicalToArt(entry.placement.x, entry.placement.y);
             const center = this.projector.designToLocal(art.x, art.y);
-            this.highlight!.strokeColor = colorFromHex(
-                entry.highlight === 'winning-pair' ? COLORS.winningPairOutline
-                    : entry.highlight === 'tenpai-match' ? COLORS.tenpaiMatchOutline
-                        : COLORS.selectableOutline,
-            );
+            this.highlight!.strokeColor = new Color(98, 212, 255, 71);
             this.highlight!.lineWidth = 2.5;
             this.highlight!.rect(center.x - width / 2, center.y - BLOCK_VISUALS.height / 2, width, BLOCK_VISUALS.height);
             this.highlight!.stroke();
@@ -361,8 +365,8 @@ export class BoardView {
 
     // 胡牌收尾可以继续画缩退动画，移除碰撞体时保持幸存牌的现有位置。
     retireHuTargets(ids: readonly BlockID[]): void { this.rigid?.remove(ids, false); }
-    applyToolLayout(ids: readonly BlockID[], redeal: boolean): void {
-        if (this.resources.artwork?.art.variants) this.toolLayout = { ids: new Set(ids), redeal };
+    applyToolLayout(ids: readonly BlockID[], redeal: boolean, drop = false): void {
+        if (this.resources.artwork?.art.variants) this.toolLayout = { ids: new Set(ids), redeal, drop };
     }
     refreshLayout(): void {
         if (this.lastSnapshot) this.render(this.lastSnapshot);
@@ -370,6 +374,16 @@ export class BoardView {
 
     get isOpening():boolean {return !!this.flight||!!this.rigid?.running||(this.entrance?.running??false)||this.neighbours.running;}
     get motionStats(){return this.entrance?.stats??null;}
+    updateHint(dt: number): void {
+        if (!this.hintIds.length) return;
+        this.hintAge += Math.max(0, Math.min(dt, .1));
+        const opacity = mahjongHintOpacity(this.hintAge);
+        this.resources.artwork?.setHintOpacity(opacity);
+        if (this.highlightRoot) {
+            const alpha = this.highlightRoot.getComponent(UIOpacity) ?? this.highlightRoot.addComponent(UIOpacity);
+            alpha.opacity = Math.round(opacity / .28 * 255);
+        }
+    }
     update(dt:number):void {this.entrance?.update(dt);this.neighbours.update(dt);if(this.rigid?.update(dt)){this.settled=true;this.opened=true;}
         if(this.flight){this.syncFlightCamera();const f=this.flight;f.age+=Math.min(dt,.05);const t=Math.min(1,f.age/.16),q=1-Math.pow(1-t,3);if(f.rotation){const sign=f.rotation[3]<0?-1:1,v=f.rotation.map((n,i)=>n*sign*(1-q)+(i===3?q:0)),d=Math.hypot(...v);f.node.setRotation(new Quat(v[0]/d,v[1]/d,v[2]/d,v[3]/d));}else f.node.setRotationFromEuler(f.tilt*(1-q),0,f.angle*(1-q));f.node.setPosition(f.from.x+(f.to.x-f.from.x)*q,f.from.y+(f.to.y-f.from.y)*q,f.from.z+(f.to.z-f.from.z)*q+Math.sin(t*Math.PI)*.22);if(t===1)this.cancelFlight();}}
     hitTest(x:number,y:number):BlockID|null {
@@ -399,6 +413,8 @@ export class BoardView {
         this.opened = this.settled = false;
         this.toolLayout = null;
         this.lastSnapshot = this.inputSnapshot = this.geometry = null;
+        this.hintIds = []; this.hintAge = 0; this.hintSession = null;
+        this.resources.artwork?.setHintOpacity(0);
         if (this.resources.artwork) {
             for (const tile of this.views.values()) tile.dispose();
             this.views.clear();

@@ -124,6 +124,8 @@ export interface RuleGroup {
 }
 
 export interface RulesPosition {
+    /** 未携带容量的历史纯规则样本沿用七格；新会话显式从六格开始。 */
+    readonly bufferCapacity?: 6 | 7 | 8;
     readonly timedOut?:boolean;
     readonly revealedBoardIds?: readonly BlockID[];
     readonly inventory?: {readonly blockIds:readonly string[];readonly groupIds:readonly string[];readonly totalTiles:number;readonly maxCopies:number};
@@ -524,8 +526,10 @@ export function assertPositionInvariants(position: RulesPosition): void {
         previousEnterOrder = block.enterOrder;
         occupiedSlots += block.definition.cards.length;
     }
-    if (position.bufferIds.length > 7) invariantFailure('buffer must not contain more than seven blocks');
-    if (occupiedSlots > 7) invariantFailure(`stable buffer occupies ${occupiedSlots} slots, exceeding seven`);
+    const capacity = bufferCapacityOf(position);
+    if (![6, 7, 8].includes(capacity)) invariantFailure('buffer capacity must be six, seven or eight');
+    if (position.bufferIds.length > capacity) invariantFailure('buffer has more blocks than unlocked slots');
+    if (occupiedSlots > capacity) invariantFailure(`stable buffer occupies ${occupiedSlots} slots, exceeding ${capacity}`);
     for (const block of position.blocks) {
         if (block.location === 'buffer' && !bufferedIds.has(block.definition.id)) {
             invariantFailure(`block ${block.definition.id} is in buffer but missing from bufferIds`);
@@ -617,3 +621,5 @@ export function assertPositionInvariants(position: RulesPosition): void {
         invariantFailure(`terminal outcome ${terminal.outcome} is reached while phase is ${position.phase}`);
     }
 }
+
+export function bufferCapacityOf(position: RulesPosition): 6 | 7 | 8 { return position.bufferCapacity ?? 7; }
