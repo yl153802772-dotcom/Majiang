@@ -69,7 +69,7 @@ for(const profile of DIFFICULTY_PROFILES){let maxMs=0,sumNear=0,sumSame=0;
 for(const count of [10,30,48,72,144,216]){
  const cues=new PerimeterMahjongDeal().plan(Array.from({length:count},(_,i)=>({id:'B'+i,x:80+i%4*140,y:200+Math.floor(i/4)*90})));
  assert.equal(new Set(cues.map(c=>c.id)).size,count);assert.equal(cues[0].delay,0);
- for(let i=1;i<cues.length;i++)assert.ok(cues[i].delay-cues[i-1].delay>=.0449);
- if(count===10)assert.ok(cues.at(-1).delay>=1.34);
+ for(let i=1;i<cues.length;i++)assert.ok(cues[i].delay-cues[i-1].delay>=.0359);
+ if(count===10)assert.ok(cues.at(-1).delay>=1.0&&cues.at(-1).delay<=1.2);
 }
 console.log(JSON.stringify({version:LEVEL_POLICY.version,tutorial:{tiles:14,groupOrders:120,hu:1,noHidden:true},profiles:report,dealSchedule:'passed'},null,2));

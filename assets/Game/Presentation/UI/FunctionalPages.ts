@@ -4,7 +4,8 @@ import { FunctionalPage } from '../../../FunctionalUI/FunctionalPage';
 import type { FunctionalUIAction } from '../../../FunctionalUI/FunctionalPage';
 import { bindChallengeMascot } from '../../../ChallengeMascotMotion/ChallengeMascotMotion';
 import type { ChallengeMascotPlayback } from '../../../ChallengeMascotMotion/ChallengeMascotMotion';
-import { AudioSystem } from '../../../Framework/Core/AudioSystem';
+import { GameAudio } from '../Audio/GameAudio';
+import { GameAudioCue } from '../Audio/GameAudioCue';
 import { AdManager } from '../../../Framework/Core/AdManager';
 import { ResManager } from '../../../Framework/Core/ResManager';
 import type { ViewportService } from '../../../Framework/Core/ViewportService';
@@ -16,12 +17,14 @@ import { ArenaOverlay } from '../../../ArenaUI/ArenaOverlay';
 import type { ArenaMatchResult } from '../../../ArenaUI/ArenaPage';
 import type { StorageAdapter } from '../../../Framework/Kernel/StorageStore';
 import type { GameSnapshot } from '../../Application/GameSnapshot';
+import { ENERGY_POLICY } from '../../Domain/EnergyPolicy';
 import { RevivalFlow } from '../../Application/RevivalFlow';
 import type { RevivalBalance, RevivalResult } from '../../Application/RevivalFlow';
 import { RewardedActionFlow } from '../../Application/RewardedActionFlow';
 import type { RewardedActionResult } from '../../Application/RewardedActionFlow';
 import type { BoardTool } from '../../Domain/BoardTools';
-import { PlayerAccount,ARENA_RETRY_COST } from '../../Application/PlayerAccount';
+import { PlayerAccount,ARENA_RETRY_COST,MAX_STARS } from '../../Application/PlayerAccount';
+import type { StarRewardResult } from '../../Application/PlayerAccount';
 import type { ArenaTicket,ArenaEntryPayment } from '../../Application/PlayerAccount';
 import {arenaRewardTool} from '../../Domain/ArenaRewards';
 import type { ArenaFinishReason } from '../../Domain/ArenaScoring';
@@ -31,7 +34,7 @@ import { createGraphicsNode, createLabelNode, createUiNode, drawPanel, hexColor 
 import { bindWorldAvatar, loadWorldBoard, requestWorldProfile, submitWorldWin } from '../../../Framework/Core/Platform/WorldLeaderboard';
 import type { WorldEntry } from '../../../Framework/Core/Platform/WorldLeaderboard';
 import {createArenaCloud} from '../../../Framework/Core/Platform/ArenaLeaderboard';
-import type {ArenaCloudQueue,CloudArenaBoard} from '../../../Framework/Core/ArenaCloudQueue';
+import type {ArenaCloudQueue,CloudArenaBoard,CloudArenaAttempt} from '../../../Framework/Core/ArenaCloudQueue';
 
 const bundle = 'game-home';
 const startLabel = 'Content/Btn_start/Label';
@@ -53,12 +56,16 @@ interface OpenModal {
     arenaInfo?: 'rules' | 'energy';
     energySignature?: string;
     arenaRetry?:boolean;
+    arenaEntryFromLobby?:boolean;
+    arenaEntryTargetId?:string;
 }
 
 interface FailurePresentation {
     snapshot: GameSnapshot;
     showFallback: () => void;
     retry?:boolean;
+    entryFromLobby?:boolean;
+    targetAttemptId?:string;
 }
 
 interface PageHost {
@@ -81,6 +88,7 @@ interface PageHost {
     reviveAdUnitId: string;
     revivalTest?: string;
     onBalanceChanged: (balance: RevivalBalance) => void;
+    onNormalStarReward: (sessionId: string, text: string) => void;
     leaveFailedRound: () => void;
     setTableVisible: (visible: boolean) => void;
     showToast: (message: string) => void;
@@ -136,6 +144,8 @@ export class FunctionalPages {
     private arena?: ArenaOverlay;
     private arenaCleanup?: () => void;
     private arenaResult: ArenaMatchResult | null = null;
+    private activeChallenge:CloudArenaAttempt['challenge']|null=null;
+    private challengeSettling=false;
     private entering = false;
     private homePause?: () => void;
     private modal?: OpenModal;
@@ -198,6 +208,35 @@ export class FunctionalPages {
     }
 
     async start(): Promise<void> {
+        // 首页素材尚未就绪时，先用场景内绘制的蓝白面板反馈真实完成项。
+        this.layer.active = true;
+        const loading = createUiNode(this.safe, 'HomeLoading', 560, 150);
+        // 安全区由 ViewportService 缩放与居中；加载面板保持在安全区中心。
+        loading.setPosition(0, 0, 0);
+        drawPanel(loading.addComponent(Graphics), 560, 150, '#F4FAFF', '#6AADEB', 28);
+        const title = createLabelNode(loading, 'Title', '正在加载首页 0/4', 27, hexColor('#1D416A'), 500, 42);
+        title.node.setPosition(0, 32, 0);
+        const track = createUiNode(loading, 'Track', 460, 22);
+        track.setPosition(0, -32, 0);
+        drawPanel(track.addComponent(Graphics), 460, 22, '#D9EAFB', '#A8CDEE', 11);
+        const fill = createUiNode(loading, 'Fill', 1, 16);
+        fill.setPosition(-227, -32, 0);
+        const fillGraphics = fill.addComponent(Graphics);
+        let completed = 0;
+        const advance = (): void => {
+            if (!this.scope.isActive || !isValid(loading, true)) return;
+            completed++;
+            title.string = `正在加载首页 ${completed}/4`;
+            const fillWidth=454*Math.min(completed,4)/4;
+            fill.getComponent(UITransform)!.setContentSize(fillWidth,16);
+            fill.setPosition(-227+fillWidth/2,-32,0);
+            drawPanel(fillGraphics,fillWidth,16,'#46B9FF','#1686DA',8);
+        };
+        const step = async <T>(task: Promise<T>): Promise<T> => {
+            const value = await task;
+            advance();
+            return value;
+        };
         const load = async (): Promise<void> => {
             try { await this.store.init(); }
             catch (error) { if (this.scope.isActive) console.warn('[FunctionalPages] preferences unavailable', error); return; }
@@ -210,12 +249,18 @@ export class FunctionalPages {
             const completed = this.store.get('completed', 0);
             if (Number.isSafeInteger(completed) && completed >= 0) this.completed = completed;
         };
-        const [home, backdrop] = await Promise.all([
-            this.mount('home', this.scope),
-            ResManager.Instance.acquire('Textures/sky_home/spriteFrame', SpriteFrame, { bundle, scope: this.scope, timeoutMs: 15000 }),
-            load(),
-            this.account.init(Date.now()).then(()=>this.revival.init()).catch(error => console.error('[Revival] wallet unavailable', error)),
-        ]);
+        const loadPreferences=step(load());
+        let home: FunctionalPage, backdrop: Awaited<ReturnType<typeof ResManager.Instance.acquire<SpriteFrame>>>;
+        try {
+            [home, backdrop] = await Promise.all([
+                step(this.mount('home', this.scope)),
+                step(ResManager.Instance.acquire('Textures/sky_home/spriteFrame', SpriteFrame, { bundle, scope: this.scope, timeoutMs: 15000 })),
+                loadPreferences,
+                step(loadPreferences.then(()=>this.account.init(Date.now(),Math.max(this.completed,this.host.normalLevel()-1))).then(()=>this.revival.init()).catch(error => console.error('[Revival] wallet unavailable', error))),
+            ]);
+        } finally {
+            if (isValid(loading, true)) loading.destroy();
+        }
         this.scope.assertActive();
         this.home = home;
         const sprite = this.backdrop.addComponent(Sprite);
@@ -231,13 +276,15 @@ export class FunctionalPages {
         home.setText('Content/Btn_more/Label', '游戏圈');
         home.setText('Content/Btn_daily/Subtitle', '暂未开放');
         home.setText('Content/Btn_arena/Subtitle', '擂台赛');
-        AudioSystem.Instance.setSound(this.preferences.sound);
+        GameAudio.Instance.setEnabled(this.preferences.sound);
         this.showHome();
-        if(this.cloudArena)void this.cloudArena.flush().then(()=>this.refreshArenaCloud()).catch(error=>console.warn('[ArenaCloud] pending records retained',error));
+        if(this.cloudArena)void this.cloudArena.flush().catch(error=>console.warn('[ArenaCloud] pending records retained',error))
+            .then(()=>this.syncChallengeReceipts()).then(()=>this.refreshArenaCloud()).catch(error=>console.warn('[ArenaCloud] challenge reconciliation retained',error));
     }
 
     private showHome(): void {
         if (!this.home || !this.scope.isActive) return;
+        GameAudio.Instance.setScene(GameAudioCue.HomeBgm);
         this.disposeArena();
         this.homePause ??= this.host.pauses.hold('home');
         this.closeModal();
@@ -263,9 +310,11 @@ export class FunctionalPages {
 
     update(dt: number): void {
         this.cloudRetryAge+=dt;
-        if(this.cloudArena&&this.homePause&&!this.cloudRetryPending&&this.cloudRetryAge>=15){
+        if(this.cloudArena&&this.homePause&&!this.challengeSettling&&!this.cloudRetryPending&&this.cloudRetryAge>=15){
             this.cloudRetryAge=0;this.cloudRetryPending=true;
-            void this.cloudArena.flush().then(()=>this.refreshArenaCloud()).catch(error=>console.warn('[ArenaCloud] retry retained',error)).finally(()=>{this.cloudRetryPending=false;});
+            void this.cloudArena.flush().catch(error=>console.warn('[ArenaCloud] retry retained',error))
+                .then(()=>this.syncChallengeReceipts()).then(()=>this.refreshArenaCloud()).catch(error=>console.warn('[ArenaCloud] challenge reconciliation retained',error))
+                .finally(()=>{this.cloudRetryPending=false;});
         }
         const reasons = this.host.pauses.snapshot.reasons;
         this.arena?.update(dt, reasons.includes('background') || reasons.some(reason=>reason.startsWith('reward-ad:')));
@@ -352,19 +401,19 @@ export class FunctionalPages {
         this.host.showToast(messages[result]);
     }
 
-    private configureRevival(page: FunctionalPage, snapshot: GameSnapshot, message?: string,retry=false): void {
+    private configureRevival(page: FunctionalPage, snapshot: GameSnapshot, message?: string,retry=false,entryFromLobby=false): void {
         const balance = this.revival.balance;
         const supported = (retry||snapshot.terminal?.reason === 'full-buffer-stable'||snapshot.mode==='arena'&&snapshot.terminal?.reason==='time-expired') && !!balance;
         page.setButtonEnabled('Content/Btn_revive_video', supported);
-        page.setText('Content/Btn_revive_video/Label', this.revival.usesResources ? retry?'消耗资源再战':snapshot.mode==='arena'?'消耗资源复活':'1星星＋1体力复活'
-            : this.revivalTest?.startsWith('ad-') ? retry?'模拟视频再战':snapshot.mode==='arena'?'模拟视频复活':'测试：模拟视频复活' : retry?'▶ 观看视频免费再战':'▶ 观看视频免费复活');
+        page.setText('Content/Btn_revive_video/Label', this.revival.usesResources ? entryFromLobby?'消耗资源开局':retry?'消耗资源再战':snapshot.mode==='arena'?'消耗资源复活':'1星星＋1体力复活'
+            : this.revivalTest?.startsWith('ad-') ? entryFromLobby?'模拟视频开局':retry?'模拟视频再战':snapshot.mode==='arena'?'模拟视频复活':'测试：模拟视频复活' : entryFromLobby?'▶ 观看视频免费开局':retry?'▶ 观看视频免费再战':'▶ 观看视频免费复活');
         const hint = !balance ? '余额暂不可用，请重试或重新进入'
             : snapshot.terminal?.reason === 'time-expired' &&snapshot.mode!=='arena'? '本次仅开放满槽复活，请重新挑战'
-            : `星星 ${balance.stars} · 体力 ${balance.energy}/5\n${this.revival.usesResources ? '确认后扣除1星星和1体力' : '完整观看视频，不扣星星和体力'}`;
+            : `星星 ${balance.stars} · 体力 ${balance.energy}/${ENERGY_POLICY.max}\n${this.revival.usesResources ? '确认后扣除1星星和1体力' : '完整观看视频，不扣星星和体力'}`;
         const timing=!retry&&snapshot.mode==='arena'&&snapshot.terminal?.reason==='time-expired'?` · 复活补${ARENA_TIMEOUT_REVIVE_SECONDS}秒`:'';
-        if(snapshot.mode==='arena'){
+        if(snapshot.mode==='arena'||retry){
             this.updateRevivalCost(page);
-            page.setText('Content/AdHint',message??(!balance?'余额暂不可用，请稍后重试':(this.revival.usesResources?retry?'扣除以上费用，开始新牌局':'扣除以上费用，继续本局':retry?'完整观看视频，免除以上费用再战':'完整观看视频，免除以上费用继续')+timing));
+            page.setText('Content/AdHint',message??(!balance?'余额暂不可用，请稍后重试':(this.revival.usesResources?retry?'扣除以上费用，开始新牌局':'扣除以上费用，继续本局':retry?'完整观看视频，免除以上费用开新局':'完整观看视频，免除以上费用继续')+timing));
         }else page.setText('Content/AdHint', message ?? (this.revivalTest ? '【测试钱包】' + hint+timing : hint+timing));
     }
 
@@ -432,8 +481,25 @@ export class FunctionalPages {
         try { this.pulse?.(); } catch { /* Optional platform feedback must never interrupt a selection. */ }
     }
 
-    recordWin(level: number,seconds: number): void {
+    private async grantNormalStar(reward:Promise<StarRewardResult>,sessionId?:string):Promise<void>{
+        try{
+            const result=await reward;
+            if(!this.scope.isActive||result==='duplicate')return;
+            this.updateWalletDisplay();
+            const text=result==='awarded'?`获得1星星 · ${this.account.balance?.stars}/${MAX_STARS}`:`星星已满 · ${MAX_STARS}/${MAX_STARS}`;
+            if(sessionId)this.host.onNormalStarReward(sessionId,text);
+            else this.host.showToast(text);
+        }catch(error){console.error('[Stars] reward save failed',error);if(this.scope.isActive)this.host.showToast('星星奖励保存失败，请稍后重试');}
+    }
+
+    recordNormalMeld():void{
+        if(!this.scope.isActive||this.host.snapshot().mode!=='normal')return;
+        void this.grantNormalStar(this.account.grantNormalDailyMeld(Date.now()));
+    }
+
+    recordWin(level: number,seconds: number,sessionId:string): void {
         if (level > this.completed) { this.completed = level; this.save('completed', level); }
+        if(this.scope.isActive)void this.grantNormalStar(this.account.grantNormalClear(level),sessionId);
         void submitWorldWin(level,seconds).catch(error=>console.warn('[WorldLeaderboard] score pending',error));
         FriendLeaderboard.Instance.recordWin(level, seconds);
     }
@@ -445,12 +511,21 @@ export class FunctionalPages {
         this.host.viewport.applyContent(this.safe);
         const scale = Math.max(width / 900, height / 1600);
         this.backdrop.setScale(scale, scale, 1);
-        const children = this.safe.children;
-        const blocker = children[children.length - 1]?.getChildByName('ModalBlocker');
-        if (blocker) {
-            const safeScale = this.safe.scale.x;
+        const safeScale = this.safe.scale.x;
+        for (const child of this.safe.children) {
+            const blocker = child.getChildByName('ModalBlocker');
+            if (!blocker) continue;
             blocker.getComponent(UITransform)!.setContentSize(width / safeScale, height / safeScale);
             blocker.setPosition(-this.safe.position.x / safeScale, -this.safe.position.y / safeScale, 0);
+        }
+        const shade = this.profilePrompt?.getChildByName('Shade')?.getComponent(Graphics);
+        if (shade) {
+            const shadeWidth = width / safeScale, shadeHeight = height / safeScale;
+            shade.node.getComponent(UITransform)!.setContentSize(shadeWidth, shadeHeight);
+            shade.node.setPosition(-this.safe.position.x / safeScale, -this.safe.position.y / safeScale, 0);
+            shade.clear();
+            shade.rect(-shadeWidth / 2, -shadeHeight / 2, shadeWidth, shadeHeight);
+            shade.fill();
         }
     }
 
@@ -526,7 +601,7 @@ export class FunctionalPages {
         const parent = failure ? undefined : previous;
         if (parent && !(id === 'settings' && parent.id === 'pause' && parent.page && !parent.transitioning)) return;
         const scope = (parent?.scope ?? this.scope).child();
-        const modal: OpenModal = { id, scope, parent, failureSessionId: failure?.snapshot.sessionId, failureRevision: failure?.snapshot.revision, arenaInfo,arenaRetry:failure?.retry };
+        const modal: OpenModal = { id, scope, parent, failureSessionId: failure?.snapshot.sessionId, failureRevision: failure?.snapshot.revision, arenaInfo,arenaRetry:failure?.retry,arenaEntryFromLobby:failure?.entryFromLobby,arenaEntryTargetId:failure?.targetAttemptId };
         this.modal = modal;
         try {
             // 中文注释：设置嵌套在暂停页，沿用暂停租约；加载、失败回退和关设置都不会推进牌局。
@@ -548,7 +623,7 @@ export class FunctionalPages {
                 if (!this.pulse) page.setButtonEnabled('Content/Rows/Toggle_vibration', false);
                 page.setText('Content/Hint', this.pulse ? '精灵暂未开放' : '当前设备不支持震动 · 精灵暂未开放');
             } else if (id === 'pause' && this.host.snapshot().mode==='arena') {
-                page.setText('Content/Btn_restart/Label','再开一局（-1体力）');
+                page.setText('Content/Btn_restart/Label','再开一局（确认费用）');
                 page.setText('Content/Btn_home/Label','返回擂台首页');
             } else if (id === 'ranking') {
                 this.rankingTab='world';
@@ -574,8 +649,8 @@ export class FunctionalPages {
                 page.setText('Content/Chi/Description', '同花色连续三张');
                 page.setText('Content/Notes', '◆ 只有吃要求底槽相邻，支持嵌张\n◆ 单块占1格，联块占2格且不能拆\n◆ 凑满四副后听牌，同牌一对可胡');
             } else if (failure) {
-                if(failure.snapshot.mode==='arena'){
-                    page.setText('Content/Title',failure.retry?'再战一局？':'继续挑战？');
+                if(failure.snapshot.mode==='arena'||failure.retry){
+                    page.setText('Content/Title',failure.entryFromLobby?'开始擂台？':failure.retry?'再战一局？':'继续挑战？');
                     page.setText('Content/Btn_home/Label',failure.retry?'暂不开始':'不用了');
                     page.node.getChildByPath('Content/Btn_restart')!.active=false;
                     page.setText('Content/Encouragement',failure.retry?'使用资源或视频，开始新的牌局':failure.snapshot.terminal?.reason==='time-expired'?'时间已到，是否继续本局？':'底槽已满，是否继续本局？');
@@ -596,10 +671,10 @@ export class FunctionalPages {
                     }
                     content.getChildByName('AdHint')!.setPosition(0,-25,0);
                 }
-                if(failure.snapshot.mode!=='arena')page.setText('Content/Encouragement', failure.snapshot.terminal?.reason === 'time-expired'
+                if(failure.snapshot.mode!=='arena'&&!failure.retry)page.setText('Content/Encouragement', failure.snapshot.terminal?.reason === 'time-expired'
                     ? '时间到，休息一下再试' : '底槽已满，休息一下再试');
                 page.node.getChildByPath('Content/Btn_close')!.active = false;
-                this.configureRevival(page, failure.snapshot,undefined,failure.retry);
+                this.configureRevival(page, failure.snapshot,undefined,failure.retry,failure.entryFromLobby);
                 const hint = page.node.getChildByPath('Content/AdHint')!;
                 hint.getComponent(UITransform)!.setContentSize(520,58);
                 hint.getComponent(Label)!.fontSize = 21;
@@ -642,6 +717,7 @@ export class FunctionalPages {
             this.updateWalletDisplay();
             if (!this.scope.isActive) return;
             this.host.setTableVisible(true);
+            GameAudio.Instance.setScene(GameAudioCue.GameBgm);
             this.backdrop.active = home.node.active = this.layer.active = false;
             const release = this.homePause;
             this.homePause = undefined;
@@ -660,6 +736,7 @@ export class FunctionalPages {
     private readonly action = (event: FunctionalUIAction): void => {
         const { page, action, value } = event;
         if (!this.scope.isActive) return;
+        if (action !== 'sound') GameAudio.Instance.play(GameAudioCue.UiClick, 'ui');
         if (page === 'home') {
             if (!this.homePause || this.modal || this.entering) return;
             if (action === 'start') {
@@ -696,7 +773,7 @@ export class FunctionalPages {
         if (page === 'settings' && (action === 'sound' || action === 'vibration') && typeof value === 'boolean') {
             if (action === 'vibration' && !this.pulse) return;
             this.preferences[action as Preference] = value;
-            if (action === 'sound') AudioSystem.Instance.setSound(value);
+            if (action === 'sound') GameAudio.Instance.setEnabled(value);
             this.save(action, value);
         }
         if (page === 'ranking' && (action === 'tab_friends' || action === 'tab_world')) {
@@ -722,19 +799,21 @@ export class FunctionalPages {
 
     private openArena(page: 'lobby' | 'victory' = 'lobby'): void {
         if (this.arena || !this.homePause || !this.home || !this.scope.isActive) return;
+        GameAudio.Instance.setScene(GameAudioCue.HomeBgm);
         this.home.node.active = false;
         this.backdrop.active = false;
-        const arena = new ArenaOverlay(this.safe, () => {
+        const arena = new ArenaOverlay(this.safe, this.layer, this.host.viewport, () => {
             if (this.arena === arena) { this.disposeArena(); this.showHome(); }
         }, message => this.host.showToast(message), {
-            data: () => ({score:this.cloudArena?(this.cloudBoard?.lifetimePoints??null):(this.account.snapshot?.arenaPoints??null),energy:this.account.balance?.energy ?? 0,energyMax:5,wins:this.account.snapshot?.arenaWins ?? 0,
-                requiredWins:10,currentTitle:'初级擂手',nextTitle:'云端小高手',cost:1,
+            data: () => ({score:this.cloudArena?(this.cloudBoard?.lifetimePoints??null):(this.account.snapshot?.arenaPoints??null),energy:this.account.balance?.energy ?? 0,energyMax:ENERGY_POLICY.max,wins:this.account.snapshot?.arenaWins ?? 0,
+                requiredWins:10,currentTitle:'初级擂手',nextTitle:'云端小高手',cost:1,starCost:this.account.snapshot?.arenaIntroPlayed?ARENA_RETRY_COST.stars:0,
                 recoverySeconds:this.account.secondsToEnergy(this.adStartedAt ?? Date.now())}),
-            start: async () => {await this.enterArena();},retry:async()=>{await this.requestArenaRetry();}, energy: async () => { await this.addArenaEnergy(); },
+            start: async () => {await this.requestArenaEntry();},challenge:async target=>{await this.requestArenaEntry(target);},retry:async()=>{await this.requestArenaRetry();}, energy: async () => { await this.addArenaEnergy(); },
             help: () => { void this.open('rules',undefined,'rules'); },
             result: () => this.arenaResult,
             weekly:()=>this.cloudBoard,
             refreshWeekly:()=>{void this.refreshArenaCloud();},
+            publish:()=>this.publishArena(),
             rewardIcon: tool => this.host.canvas.getComponentsInChildren(Sprite).find(sprite=>sprite.node.name==='Icon'&&sprite.node.parent?.name===tool)?.spriteFrame??null,
         });
         this.arena = arena;
@@ -757,10 +836,11 @@ export class FunctionalPages {
             page.setText('Content/Title','擂台赛规则');
             page.setText('Content/Notes',[
                 '【首摆】无人挑战，结束后结算胜利。',
-                '【对局】180张，10分钟；开局1体力，',
+                '【对局】180张，10分钟；首次开局1体力，',
+                '此后每局1星星＋1体力；缺任一项可完整看视频免两项。',
                 '开始后退出不退还，主动退出不计分。',
-                '【体力】15分钟恢复1点，最多5点；',
-                '首页＋完整视频补1点，总量上限5点。',
+                '【体力】6分钟恢复1点，最多6点；',
+                '首页＋完整视频补1点，总量上限6点。',
                 '【凑副】吃需单块＋顺子双块相邻放入；',
                 '碰为单块＋同牌双块，杠为两同牌双块；',
                 '四副后配将牌胡，双块不能拆。',
@@ -789,14 +869,14 @@ export class FunctionalPages {
         if(modal.energySignature===signature)return;modal.energySignature=signature;
         const time=seconds===null?'已达上限':`${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;
         page.setText('Content/Title',energy===0?'体力不足':'补充体力');
-        page.setText('Content/Notes',`当前体力 ${energy??'--'}/5\n\n每15分钟自动恢复1点\n恢复倒计时 ${time}\n\n完整观看视频补充1点体力\n总量最多5点，未完整观看不增加\n\n开局消耗1点，开始后退出不退还`);
-        page.setText('Content/Btn_done/Label',modal.transitioning?'正在观看…':energy===5?'体力已满':'▶ 视频补1点');
-        page.setButtonEnabled('Content/Btn_done',energy!==undefined&&energy<5&&!modal.transitioning);
+        page.setText('Content/Notes',`当前体力 ${energy??'--'}/${ENERGY_POLICY.max}\n\n每6分钟自动恢复1点\n恢复倒计时 ${time}\n\n完整观看视频补充1点体力\n总量最多${ENERGY_POLICY.max}点，未完整观看不增加\n\n首次开局消耗1点；此后开局还需1星星\n开始后退出不退还`);
+        page.setText('Content/Btn_done/Label',modal.transitioning?'正在观看…':energy===ENERGY_POLICY.max?'体力已满':'▶ 视频补1点');
+        page.setButtonEnabled('Content/Btn_done',energy!==undefined&&energy<ENERGY_POLICY.max&&!modal.transitioning);
         page.setButtonEnabled('Content/Btn_close',!modal.transitioning);
     }
 
     private async refillArenaEnergyPage(modal:OpenModal):Promise<void> {
-        if(modal.transitioning||this.account.balance?.energy===5)return;
+        if(modal.transitioning||this.account.balance?.energy===ENERGY_POLICY.max)return;
         modal.transitioning=true;this.updateArenaEnergyPage(modal);
         try{
             const message=await this.addArenaEnergy();
@@ -813,7 +893,7 @@ export class FunctionalPages {
     private async addArenaEnergy(): Promise<string> {
         const notice=(message:string):string=>{this.arena?.showNotice(message);return message;};
         if (!this.account.balance)return notice('体力数据读取失败，请重新进入');
-        if (this.account.balance.energy >= 5)return notice('体力已满');
+        if (this.account.balance.energy >= ENERGY_POLICY.max)return notice('体力已满');
         const arena=this.arena;
         const result=await this.rewardedActions.attempt('arena-energy',{
             isCurrent:()=>this.scope.isActive && !!arena && this.arena===arena,
@@ -827,7 +907,21 @@ export class FunctionalPages {
 
     private async requestArenaRetry():Promise<void> {
         if(!this.scope.isActive||this.modal||!this.arenaResult||!this.homePause)return;
-        await this.open('failure',{snapshot:this.host.snapshot(),showFallback:()=>{},retry:true});
+        if(this.arenaResult.challenge?.outcome==='pending'){
+            if(this.challengeSettling||!this.activeChallenge)return;
+            this.arena?.showNotice('正在重新验证本局成绩…');
+            await this.showArenaChallengeResult(this.host.snapshot(),this.activeChallenge);
+            return;
+        }
+        await this.open('failure',{snapshot:this.host.snapshot(),showFallback:()=>{},retry:true,targetAttemptId:this.arenaResult.challenge?.targetAttemptId});
+    }
+
+    private async requestArenaEntry(targetAttemptId?:string):Promise<void> {
+        if(!this.scope.isActive||this.modal||this.arenaEntering||!this.arena||!this.homePause)return;
+        const account=this.account.snapshot;
+        if(!account){this.arena.showNotice('体力与星星数据读取失败，请重新进入');return;}
+        if(!account.arenaIntroPlayed){await this.enterArena('entry',targetAttemptId);return;}
+        await this.open('failure',{snapshot:this.host.snapshot(),showFallback:()=>{},retry:true,entryFromLobby:true,targetAttemptId});
     }
 
     private async retryArenaFromModal(modal:OpenModal):Promise<void> {
@@ -846,25 +940,26 @@ export class FunctionalPages {
                 payment='retry-ad';
             }
             if(!current())return;
-            if(await this.enterArena(payment))return;
+            if(await this.enterArena(payment,modal.arenaEntryTargetId))return;
             message='本次未能开始，费用未扣除或已退回，请重试';
         }catch(error){console.error('[Arena] retry failed',error);message='再战处理失败，请重试并核对余额';}
         finally{
             if(current()){
                 modal.transitioning=false;this.setModalButtons(modal.page!,true);
-                this.configureRevival(modal.page!,this.host.snapshot(),message,true);
+                this.configureRevival(modal.page!,this.host.snapshot(),message,true,modal.arenaEntryFromLobby);
             }
         }
     }
 
-    private async enterArena(payment:ArenaEntryPayment='entry'): Promise<boolean> {
+    private async enterArena(payment:ArenaEntryPayment,targetAttemptId?:string): Promise<boolean> {
         if(this.arenaEntering||!this.scope.isActive)return false;
         if(!this.account.snapshot){this.arena?.showNotice('体力数据读取失败，请重新进入');return false;}
         this.arenaEntering=true;
         let ticket: ArenaTicket | null = null;
         try {
             const previous=this.host.snapshot();
-            if(previous.mode==='arena' && this.account.snapshot?.activeArena?.status==='playing') await this.account.finishArena(previous.roundId,previous.phase==='Won'||previous.arenaOutcome?.outcome==='won',previous.arenaScore?.totalPoints??0);
+            if(previous.mode==='arena' && this.account.snapshot?.activeArena?.status==='playing') await this.account.finishArena(previous.roundId,!this.activeChallenge&&(previous.phase==='Won'||previous.arenaOutcome?.outcome==='won'),this.activeChallenge?0:previous.arenaScore?.totalPoints??0);
+            this.activeChallenge=null;
             ticket=await this.account.reserveArena(Math.floor(Math.random()*0x7fffffff),Date.now(),payment);
             if(!ticket){
                 if(payment!=='entry'){this.host.showToast('资源或牌局状态已变化，未开新局、未扣费');return false;}
@@ -873,14 +968,18 @@ export class FunctionalPages {
                 this.host.showToast('体力不足，可返回擂台首页补充');return false;
             }
             this.homePause ??= this.host.pauses.hold('arena-loading');
-            const remote=this.cloudArena?await this.cloudArena.begin(ticket.id):null;
+            if(targetAttemptId&&!this.cloudArena)throw Error('云端挑战暂不可用');
+            const remote=this.cloudArena?await this.cloudArena.begin(ticket.id,targetAttemptId):null;
+            if(targetAttemptId&&remote?.challenge?.targetAttemptId!==targetAttemptId)throw Error('挑战目标无效');
             await this.host.startArena(remote?{...ticket,seed:remote.seed}:ticket);
             if(!this.scope.isActive)return false;
             if(!await this.account.confirmArena(ticket.id))throw Error('开局保存失败，请重试');
+            this.activeChallenge=remote?.challenge??null;
             this.arenaResult=null;
             this.closeModal();this.disposeArena();
             this.home!.node.active=this.backdrop.active=this.layer.active=false;
             this.host.setTableVisible(true);this.updateWalletDisplay();
+            GameAudio.Instance.setScene(GameAudioCue.ArenaBgm);
             const release=this.homePause;this.homePause=undefined;release?.();
             return true;
         } catch(error){
@@ -903,6 +1002,8 @@ export class FunctionalPages {
         this.homePause ??= this.host.pauses.hold('arena-result');
         this.closeModal();
         this.host.setTableVisible(false);this.home!.node.active=false;this.layer.active=true;
+        if(this.activeChallenge){void this.showArenaChallengeResult(snapshot,this.activeChallenge);return true;}
+        GameAudio.Instance.play(GameAudioCue.ResultWin);
         void this.account.finishArena(snapshot.roundId,true,snapshot.arenaScore?.totalPoints??0).catch(error=>console.error('[Arena] win settlement failed',error)).finally(()=>{
             if(!this.scope.isActive)return;
             this.disposeArena();
@@ -911,8 +1012,35 @@ export class FunctionalPages {
         return true;
     }
 
+    private async showArenaChallengeResult(snapshot:GameSnapshot,target:NonNullable<CloudArenaAttempt['challenge']>):Promise<void>{
+        if(this.challengeSettling)return;
+        this.challengeSettling=true;
+        try{
+            if(!this.cloudArena)throw Error('云端挑战暂不可用');
+            await this.cloudArena.capture(snapshot.roundId,this.host.arenaTrace());
+            await this.cloudArena.flush();
+            const receipt=await this.cloudArena.receipt(snapshot.roundId);
+            if(!receipt?.challenge||receipt.challenge.targetAttemptId!==target.targetAttemptId||receipt.challenge.targetScore!==target.targetScore
+                ||receipt.points!==snapshot.arenaScore?.totalPoints)throw Error('挑战结算回执不一致');
+            const outcome=receipt.challenge.outcome;
+            this.arenaResult={...this.arenaResult!,challenge:{targetAttemptId:target.targetAttemptId,targetScore:target.targetScore,outcome}};
+            await this.applyChallengeReceipt(snapshot.roundId,receipt.points,outcome);
+            await this.cloudArena.acknowledgeChallenge(snapshot.roundId);
+            await this.refreshArenaCloud();
+            GameAudio.Instance.play(outcome==='won'?GameAudioCue.ResultWin:GameAudioCue.ResultLose);
+            this.activeChallenge=null;
+        }catch(error){
+            console.error('[Arena] challenge verification pending',error);
+            this.arenaResult={...this.arenaResult!,challenge:{targetAttemptId:target.targetAttemptId,targetScore:target.targetScore,outcome:'pending'}};
+            this.host.showToast('云端成绩待验证，请联网后返回擂台查看积分');
+        }finally{this.challengeSettling=false;}
+        if(!this.scope.isActive)return;
+        this.disposeArena();this.openArena('victory');
+    }
+
     recordArenaWin(snapshot: GameSnapshot): void {
         if(snapshot.mode!=='arena'||snapshot.phase!=='Won'&&snapshot.arenaOutcome?.outcome!=='won')return;
+        if(this.activeChallenge)return;
         this.recordCloudArena(snapshot);
         void this.account.finishArena(snapshot.roundId,true,snapshot.arenaScore?.totalPoints??0).catch(error=>console.error('[Arena] win save failed',error));
     }
@@ -926,10 +1054,34 @@ export class FunctionalPages {
             await this.cloudArena!.flush();await this.refreshArenaCloud();
         }).catch(error=>{this.capturedCloudRounds.delete(snapshot.roundId);console.warn('[ArenaCloud] score pending',error);if(this.scope.isActive)this.host.showToast('积分保存或同步失败，请保持页面稍后重试');});
     }
+    private async syncChallengeReceipts():Promise<void>{
+        if(!this.cloudArena)return;
+        for(const {roundId,receipt} of await this.cloudArena.challengeReceipts()){
+            if(!receipt.challenge)continue;
+            await this.applyChallengeReceipt(roundId,receipt.points,receipt.challenge.outcome);
+            await this.cloudArena.acknowledgeChallenge(roundId);
+        }
+    }
+    private async applyChallengeReceipt(roundId:string,points:number,outcome:'won'|'lost'):Promise<void>{
+        const applied=await this.account.applyVerifiedChallenge(roundId,points,outcome);
+        const saved=this.account.snapshot?.arenaChallengeSettlements[roundId];
+        if(!applied&&(saved?.points!==points||saved.outcome!==outcome))throw Error('挑战成绩未能保存');
+    }
     private async refreshArenaCloud():Promise<void>{
         if(!this.cloudArena)return;
         try{const board=await this.cloudArena.board();if(this.scope.isActive)this.cloudBoard=board;}
         catch(error){if(this.scope.isActive)this.cloudBoard=null;console.warn('[ArenaCloud] leaderboard unavailable',error);if(this.scope.isActive&&this.arena)this.arena.showNotice('周榜暂未加载，请稍后重试');}
+    }
+
+    private async publishArena():Promise<'published'|'unavailable'>{
+        const match=this.arenaResult,cloud=this.cloudArena;
+        if(!match||!cloud)return 'unavailable';
+        // 同一局的保存可能仍在后台执行；队列串行等待后再发布，服务端只认可已结算凭据。
+        await cloud.capture(match.roundId,this.host.arenaTrace());
+        await cloud.flush();
+        const result=await cloud.publish(match.roundId);
+        if(result.status==='published')await this.refreshArenaCloud();
+        return result.status;
     }
 
     /** 守擂结果适配入口；当前首摆结算与发起页点击均不调用它。 */
@@ -942,7 +1094,8 @@ export class FunctionalPages {
 
     private async returnArenaLobby(): Promise<void> {
         const snapshot=this.host.snapshot();
-        if(snapshot.mode==='arena')await this.account.finishArena(snapshot.roundId,snapshot.phase==='Won'||snapshot.arenaOutcome?.outcome==='won',snapshot.arenaScore?.totalPoints??0);
+        if(snapshot.mode==='arena')await this.account.finishArena(snapshot.roundId,!this.activeChallenge&&(snapshot.phase==='Won'||snapshot.arenaOutcome?.outcome==='won'),this.activeChallenge?0:snapshot.arenaScore?.totalPoints??0);
+        this.activeChallenge=null;
         this.homePause ??= this.host.pauses.hold('arena-lobby');
         this.host.leaveFailedRound();this.closeModal();
         this.disposeArena();this.openArena();
@@ -1000,6 +1153,8 @@ export class FunctionalPages {
         const shade=createGraphicsNode(overlay,'Shade',720,1280);
         shade.fillColor=new Color(14,35,65,170);
         shade.rect(-360,-640,720,1280);shade.fill();
+        shade.node.addComponent(BlockInputEvents);
+        this.resize();
         const card=createGraphicsNode(overlay,'Card',580,330);
         drawPanel(card,580,330,'#F7FBFF','#76B2EA',32);
         createLabelNode(overlay,'Title','展示头像与昵称',32,hexColor('#1B467A'),520,52).node.setPosition(0,100,0);
@@ -1044,7 +1199,7 @@ export class FunctionalPages {
                 return;
             }
             modal.transitioning=true;this.setModalButtons(modal.page!,false);
-            void this.returnArenaLobby().then(()=>action==='restart'?this.enterArena():undefined).catch(error=>console.error('[Arena] navigation failed',error))
+            void this.returnArenaLobby().then(()=>action==='restart'?this.requestArenaEntry():undefined).catch(error=>console.error('[Arena] navigation failed',error))
                 .finally(()=>{if(this.modal===modal&&modal.scope.isActive){modal.transitioning=false;this.setModalButtons(modal.page!,true);}});
             return;
         }
@@ -1103,6 +1258,6 @@ export class FunctionalPages {
         // Keep the modal marked open until its pause release, so a resume callback cannot reopen it.
         const release = this.homePause;
         this.homePause = undefined;
-        try { this.scope.dispose(); } finally { release?.(); }
+        try { this.scope.dispose(); } finally { GameAudio.Instance.reset(); release?.(); }
     }
 }

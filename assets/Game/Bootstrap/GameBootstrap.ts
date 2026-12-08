@@ -342,9 +342,10 @@ export class GameBootstrap extends Component {
                 if(snapshot.phase==='Won'||snapshot.arenaOutcome?.outcome==='won')this.functionalPages?.recordArenaWin(snapshot);
                 return;
             }
+            if(result.events.some(event=>event.kind==='combination-resolved'&&event.payload.counted))this.functionalPages?.recordNormalMeld();
             if(snapshot.phase==='Won') {
                 lastCompletion={level:snapshot.levelNumber!,tier:snapshot.generation!.difficulty,seconds:360-(snapshot.remainingSeconds??360),moves:snapshot.moveCount};
-                this.functionalPages?.recordWin(lastCompletion.level,lastCompletion.seconds);
+                this.functionalPages?.recordWin(lastCompletion.level,lastCompletion.seconds,snapshot.sessionId);
             }
             if(snapshot.levelNumber!==this.levelNumber){
                 if(lastCompletion)this.history=this.history.concat(lastCompletion).slice(-3);
@@ -378,6 +379,7 @@ export class GameBootstrap extends Component {
         this.buildScene();
         this.pauses = new PauseController();
         this.runtime = new RuntimeLifecycle({ pauses: this.pauses, audio: this.sceneHud ? AudioSystem.Instance : undefined,
+            shouldSuspendAudio: reasons => reasons.some(reason => reason === 'background' || reason.startsWith('reward-ad:')),
             onError: error => console.error('[SKY-GAME] lifecycle', error) });
         this.viewport = new ViewportService({ width: 720, height: 1280 }, () => {
             const metrics = PlatformRuntime.Instance.readWindow();
@@ -526,6 +528,7 @@ export class GameBootstrap extends Component {
                         applyTool: tool => ownedRoot?.applyRewardedTool(tool) ?? false,
                         reviveAdUnitId: this.reviveAdUnitId,
                         onBalanceChanged: balance => this.skyView?.setStarBalance(balance.stars),
+                        onNormalStarReward: (sessionId,text)=>ownedRoot?.setNormalStarReward(sessionId,text),
                         revivalTest: DEBUG && PlatformManager.Instance.adapter.kind === 'web' && typeof window !== 'undefined'
                             ? new URLSearchParams(window.location.search).get('reviveTest') ?? undefined : undefined,
                         leaveFailedRound: () => ownedRoot?.leaveFailedRound(),

@@ -28,6 +28,13 @@ await test('响应丢失后跨周重试仍返回旧凭据；历史周分保留',
  f.add('b');await f.service.settle('p','b');assert.deepEqual(f.data.weeks,{'p:2026-11-23':30,'p:2026-11-30':20});assert.equal(f.data.totals.p,150);
 });
 await test('20个并发重复请求只入账一次',async()=>{const f=fixture();const results=await Promise.all(Array.from({length:20},()=>f.service.settle('p','a')));assert.ok(results.every(r=>r.periodId==='2026-11-30'));assert.equal(f.data.totals.p,130);assert.equal(Object.keys(f.data.receipts).length,1);});
+await test('挑战同分守擂成功，失败分仍累计，超过目标才挑战成功',async()=>{
+ const f=fixture();f.data.attempts.a.challenge={targetAttemptId:'target',targetPlayerId:'defender',targetScore:30};
+ const tie=await f.service.settle('p','a');assert.equal(tie.challenge.outcome,'lost');assert.equal(f.data.weeks['p:2026-11-30'],30);
+ assert.deepEqual((await f.service.settle('p','a')).challenge,tie.challenge);
+ f.add('b',31);f.data.attempts.b.challenge={targetAttemptId:'target',targetPlayerId:'defender',targetScore:30};
+ assert.equal((await f.service.settle('p','b')).challenge.outcome,'won');assert.equal(f.data.weeks['p:2026-11-30'],61);
+});
 await test('写入失败全量回滚，跨周重试使用成功事务的新周',async()=>{
  const f=fixture(sunday),before=structuredClone(f.data);f.fail=true;await assert.rejects(()=>f.service.settle('p','a'));assert.deepEqual(f.data,before);f.fail=false;f.time=monday;assert.equal((await f.service.settle('p','a')).periodId,'2026-11-30');
 });

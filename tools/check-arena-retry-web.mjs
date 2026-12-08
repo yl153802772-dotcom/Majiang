@@ -59,7 +59,7 @@ async function forceFull(){
  await release();await wait(exists('Btn_revive_video'));const s=await snap();assert.equal(s.terminal.reason,'full-buffer-stable');return s;
 }
 const text=(values,name)=>values.find(v=>v.name===name)?.text;
-async function wallet(stars,energy){const state=await account();state.balance={stars,energy};state.energyRecoveryAt=energy<5?(await get('Date.now()'))+900000:null;state.activeArena=null;await get(`localStorage.setItem('majing.wallet.test-arena.v2',${JSON.stringify(JSON.stringify(state))})`);}
+async function wallet(stars,energy){const state=await account();state.balance={stars,energy};state.energyRecoveryAt=energy<6?(await get('Date.now()'))+360000:null;state.activeArena=null;await get(`localStorage.setItem('majing.wallet.test-arena.v2',${JSON.stringify(JSON.stringify(state))})`);}
 async function enter(){await button('Hit_start_button');await wait('__R0__.getSnapshot().mode==="arena"');await playable();}
 async function timeoutWin(){await command('advance-time',{elapsedMs:600000});await wait(exists('Btn_revive_video'));await button('Btn_home');await wait(exists('Hit_retry_button'));}
 async function expectCosts(){const t=await labels();assert.equal(text(t,'RevivalStarsValue'),'-1');assert.equal(text(t,'RevivalEnergyValue'),'-1');}

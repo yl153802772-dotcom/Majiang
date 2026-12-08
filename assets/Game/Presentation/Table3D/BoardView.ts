@@ -374,6 +374,7 @@ export class BoardView {
 
     get isOpening():boolean {return !!this.flight||!!this.rigid?.running||(this.entrance?.running??false)||this.neighbours.running;}
     get motionStats(){return this.entrance?.stats??null;}
+    get collisionCount():number { return this.rigid?.stats.impacts ?? 0; }
     updateHint(dt: number): void {
         if (!this.hintIds.length) return;
         this.hintAge += Math.max(0, Math.min(dt, .1));

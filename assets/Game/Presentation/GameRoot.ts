@@ -31,6 +31,9 @@ import type { ArenaFinishReason } from '../Domain/ArenaScoring';
 import { mountMahjongComboFx } from './UI/MahjongFxMount';
 import type { ComboFxAnchors } from './UI/MahjongFxEventBridge';
 import { TouchPerformanceRecorder } from './TouchPerformanceRecorder';
+import { GameAudio } from './Audio/GameAudio';
+import { GameAudioCue } from './Audio/GameAudioCue';
+import { GameAudioPromptPolicy } from './Audio/GameAudioPromptPolicy';
 
 export interface SceneScopeLike {
     add(cleanup: () => void): () => void;
@@ -114,6 +117,8 @@ export class GameRoot {
     private currentSessionId = '';
     private presentedFailure?: string;
     private presentedVictory?: string;
+    private timeWarningSession?: string;
+    private readonly audioPrompts = new GameAudioPromptPolicy();
     private resultTimer: ReturnType<typeof setTimeout> | null = null;
     private lastTouchMs: number | null = null;
     private paused = false;
@@ -121,6 +126,7 @@ export class GameRoot {
     private disposed = false;
     private effectTargets:GameRootOptions['effectTargets'];
     private flyingId:BlockID|null=null;
+    private lastCollisionCount=0;
     private comboFx: Awaited<ReturnType<typeof mountMahjongComboFx>> | null = null;
     private readonly comboMeldTarget: GameRootOptions['comboMeldTarget'];
     private comboLoading = false;
@@ -179,7 +185,7 @@ export class GameRoot {
             this.lifetime.add(() => this.meldView.dispose());
             this.effects = new EffectPresenter(this.contentRoot, this.projector, options.effectTargets, !options.boardArt);
             this.lifetime.add(() => this.effects.dispose());
-            this.resultView = new ResultView(this.contentRoot, this.projector, () => this.restart(),()=>this.nextLevel());
+            this.resultView = new ResultView(this.contentRoot, this.projector, () => this.restart(),()=>this.nextLevel(), this.viewportService);
             this.lifetime.add(() => this.resultView.dispose());
             // Touch surface sits above the passive HUD/board labels but below effects/result;
             // otherwise a full-screen HUD node can win UI hit dispatch without a listener.
@@ -192,6 +198,7 @@ export class GameRoot {
                 onSelect: blockId => this.selectBlock(blockId),
                 onReject: reason => this.hud.showToast(rejectText(reason)),
                 onSample: sample => {
+                    this.audioPrompts.onInteraction();
                     this.lastTouchMs = sample.elapsedMs;
                     const metrics = this.input.getMetrics();
                     this.hud.setMetrics(sample.elapsedMs, metrics.p95Ms);
@@ -217,6 +224,7 @@ export class GameRoot {
             const mounted=await mountMahjongComboFx(this.contentRoot,art,this.lifetime);
             if(this.disposed){mounted.dispose();return;}
             this.comboFx=mounted;
+            mounted.fx.onContact=()=>{if(this.mounted&&!this.disposed&&!this.paused)GameAudio.Instance.comboCollision();};
             mounted.node.setSiblingIndex(this.contentRoot.children.indexOf(this.resultView.node));
             mounted.bridge.setSession(this.currentSessionId);
             mounted.bridge.setPaused(this.paused);
@@ -237,6 +245,7 @@ export class GameRoot {
             scope.add(() => this.unmount());
             if (this.disposed) throw new Error('Scene scope is already disposed');
             this.currentSnapshot = session.getSnapshot();
+            this.audioPrompts.reset();
             this.currentSessionId = this.currentSnapshot.sessionId;
             this.comboFx?.bridge.setSession(this.currentSessionId);
             this.touchPerformance.reset(this.currentSessionId);
@@ -280,8 +289,18 @@ export class GameRoot {
         this.resultView.update(dt);
         this.boardView.updateHint(dt);
         this.flushClock();
+        if (this.currentSnapshot?.remainingSeconds !== undefined && this.currentSnapshot.remainingSeconds > 0
+            && this.currentSnapshot.remainingSeconds <= 30 && !this.currentSnapshot.terminal
+            && this.timeWarningSession !== this.currentSnapshot.sessionId) {
+            this.timeWarningSession = this.currentSnapshot.sessionId;
+            GameAudio.Instance.play(GameAudioCue.VoiceTimeWarning, 'voice');
+        }
         if(this.boardView.isOpening){
             this.boardView.update(dt);
+            const impacts=this.boardView.collisionCount;
+            if (impacts < this.lastCollisionCount) this.lastCollisionCount=0;
+            if (impacts > this.lastCollisionCount) GameAudio.Instance.tileCollision();
+            this.lastCollisionCount=impacts;
             const tiles=this.boardView.takeSettled?.();
             if(tiles&&this.session){const s=this.session.getSnapshot();if(!s.terminal){
                 // 中文注释：表现暂留的待清除牌不是规则实体，只同步本局仍在board的ID。
@@ -295,6 +314,11 @@ export class GameRoot {
         }
         this.advanceSettlement(dt);
         if(!this.roundStarted&&this.readyForInput&&!this.currentSnapshot?.terminal){this.roundStarted=true;this.clockAt=game.totalTime;}
+        if(this.roundStarted&&!this.currentSnapshot?.terminal&&this.readyForInput&&!this.boardView.isOpening
+            &&!this.boardView.isFlying&&!this.settlement&&(this.currentSnapshot?.remainingSeconds??Infinity)>30){
+            const prompt=this.audioPrompts.advance(dt*1000);
+            if(prompt)GameAudio.Instance.play(prompt==='idle-visible'?GameAudioCue.VoiceIdleVisible:GameAudioCue.VoiceIdleTool,'voice');
+        }
     }
     private settlementAnchors(job: MahjongSettlement): ComboFxAnchors {
         return { blockCards: id => job.cardsForEffect(id), origin: { x: 360, y: 792 },
@@ -305,7 +329,10 @@ export class GameRoot {
         if (!job || !combo) return;
         const previousStage = job.stage, previousAge = job.age;
         if (job.update(dt, !this.boardView.isFlying, !combo.fx.isPlaying)) {
-            if (job.stage === 'effect') combo.bridge.present(job.event, job.effectSnapshot, this.settlementAnchors(job));
+            if (job.stage === 'effect') {
+                combo.bridge.present(job.event, job.effectSnapshot, this.settlementAnchors(job));
+                this.playCombination(job.event);
+            }
             if (job.stage === 'done') {
                 this.settlements.shift();
                 const next = this.settlement;
@@ -332,8 +359,19 @@ export class GameRoot {
         if(!this.settlements.length&&this.currentSnapshot){if(this.currentSnapshot.terminal)this.presentResult(this.currentSnapshot);else if(!this.paused)this.input.setEnabled(this.readyForInput);}
     }
 
+    private playCombination(event: MahjongSettlement['event']): void {
+        if (event.kind === 'ultimate-resolved') {
+            GameAudio.Instance.play(GameAudioCue.VoiceHu, 'voice');
+            return;
+        }
+        const voices = { chi: GameAudioCue.VoiceChi, peng: GameAudioCue.VoicePeng,
+            kong: GameAudioCue.VoiceGang } as const;
+        GameAudio.Instance.play(voices[event.payload.meld.kind], 'voice');
+    }
+
     unmount(): void {
         if (this.disposed) return;
+        this.audioPrompts.reset();
         this.settlements=[];this.resetMeldLanding?.();
         this.disposed = true;
         this.mounted = false;
@@ -483,6 +521,9 @@ export class GameRoot {
         try{const r=this.session.dispatch({kind:'next-level',sessionId:s.sessionId});if(!r.accepted)this.hud.showToast('下一关尚不可进入');}
         catch(error){console.error('[LEVEL] next level failed',error);this.hud.showToast('关卡生成失败，请重试');}
     }
+    setNormalStarReward(sessionId:string,text:string):void{
+        this.resultView.setNormalStarReward(sessionId,text);
+    }
     private selectBlock(blockId: BlockID): CommandResult {
         this.flushClock();
         if (!this.session) {
@@ -588,14 +629,17 @@ export class GameRoot {
         if(this.currentSnapshot&&snapshot.sessionId===this.currentSessionId&&snapshot.board===this.currentSnapshot.board&&!result.events.length&&!snapshot.terminal){this.currentSnapshot=snapshot;this.hud.render(snapshot,this.lastTouchMs);return;}
         const previousSessionId = this.currentSessionId;
         if (snapshot.sessionId !== previousSessionId) {
+            this.audioPrompts.reset();
             this.input.cancelGesture();this.roundStarted=false;this.clockAt=null;
             this.presentedFailure = undefined;
             this.presentedVictory = undefined;
+            this.timeWarningSession = undefined;
             this.touchPerformance.reset(snapshot.sessionId);
             this.clearResultTimer();
             this.resultView.hide();
             this.effects.cancelSession(previousSessionId);
             this.currentSessionId = snapshot.sessionId;this.flyingId=null;this.settlements=[];this.resetMeldLanding?.();
+            this.lastCollisionCount=0;
             this.comboFx?.bridge.setSession(snapshot.sessionId);
         }
         if (this.currentSnapshot?.sessionId === snapshot.sessionId && result.events.some(e => e.kind === 'ultimate-resolved')) {
@@ -620,7 +664,14 @@ export class GameRoot {
             this.boardView.applyToolLayout?.(tool.blockIds, tool.tool === 'shuffle', tool.tool === 'remove');
         }
         const selected=result.events.find(e=>e.kind==='block-selected');
-        if (selected) this.onSelection?.();
+        const resolved=result.events.some(e=>e.kind==='combination-resolved'||e.kind==='ultimate-resolved');
+        if (selected) {
+            const prompt=this.audioPrompts.onSelection(resolved);
+            GameAudio.Instance.tileContact();
+            if(prompt==='retry')GameAudio.Instance.play(GameAudioCue.VoiceRetry,'voice');
+            this.onSelection?.();
+        } else if(resolved) this.audioPrompts.onResolved();
+        else if(tool) this.audioPrompts.reset();
         const before = this.currentSnapshot;
         if (before?.sessionId === snapshot.sessionId) {
             if (this.comboFx && result.events.some(e => e.kind === 'combination-resolved' || e.kind === 'ultimate-resolved')) {
@@ -635,6 +686,9 @@ export class GameRoot {
         this.renderSnapshot(snapshot);
         const combo=this.comboFx;
         this.effects.present(combo?result.events.filter(e=>e.kind!=='combination-resolved'&&e.kind!=='ultimate-resolved'):result.events, snapshot);
+        if (!combo) for (const event of result.events) if (event.kind==='combination-resolved'||event.kind==='ultimate-resolved') {
+            GameAudio.Instance.comboCollision();this.playCombination(event);
+        }
         for (const event of result.events) {
             if (event.kind === 'endgame-planned' && event.payload.changes.length) this.hud.showToast('已在原位调整一张牌');
             if (event.kind === 'session-restarted') this.hud.showToast('已重开');
@@ -675,6 +729,7 @@ export class GameRoot {
         if (this.currentSnapshot.terminal?.outcome === 'Lost') {
             if (this.presentedFailure === sessionId) return;
             this.presentedFailure = sessionId;
+            GameAudio.Instance.play(GameAudioCue.ResultLose);
             this.boardView.cancelFlight?.();
             this.flyingId = null;
             this.settlements=[];this.resetMeldLanding?.();this.renderSnapshot(this.currentSnapshot);
@@ -708,6 +763,10 @@ export class GameRoot {
         if(snapshot.mode==='arena'&&snapshot.phase==='Won') {
             if(this.presentedVictory===snapshot.sessionId)return;
             if(this.finishArena('cleared'))return;
+        }
+        if (snapshot.terminal?.outcome === 'Won' && this.presentedVictory !== snapshot.sessionId) {
+            this.presentedVictory = snapshot.sessionId;
+            GameAudio.Instance.play(GameAudioCue.ResultWin);
         }
         this.resultView.show(snapshot);
     }

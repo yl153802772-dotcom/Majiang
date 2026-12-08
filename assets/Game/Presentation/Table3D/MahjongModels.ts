@@ -1,5 +1,6 @@
-import { isValid, Color, Material, Mesh, MeshRenderer, Node, Prefab, Texture2D, gfx, instantiate, primitives, utils, Vec3, Vec4 } from 'cc';
+import { isValid, Color, Material, Mesh, MeshRenderer, Node, Prefab, Texture2D, gfx, instantiate, primitives, utils, Vec3, Vec4, sys } from 'cc';
 import { ResManager } from '../../../Framework/Core/ResManager';
+import { SubpackageLoader } from '../../../Framework/Core/Platform/SubpackageLoader';
 import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
 import { cardKey, RANKS, SUITS } from '../../Domain/CardTypes';
 import type { Card } from '../../Domain/CardTypes';
@@ -34,6 +35,12 @@ function contactShadowGeometry(){
 
 /** 中文注释：资源模块就绪后统一加载；失败/迟到由现有scope取消，不能悄悄退回占位图。 */
 export async function loadMahjongArt(scope: LifecycleScope): Promise<MahjongArt> {
+    // 微信本地原生贴图必须等分包下载完成；仅加载 Bundle 清单时模拟器可能尚未挂载 native 目录。
+    if (sys.platform === sys.Platform.WECHAT_GAME) {
+        const loader = new SubpackageLoader();
+        scope.add(() => loader.dispose());
+        await loader.load('game-3d', { scope, timeoutMs: 30000 });
+    }
     const descriptors = SUITS.flatMap(suit => RANKS.map(rank => ({ suit, rank })));
     const names = {wan:'characters',tong:'dots',tiao:'bamboo'};
     const [variants, white, atlas] = await Promise.all([

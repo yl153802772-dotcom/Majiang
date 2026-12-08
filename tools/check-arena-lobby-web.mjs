@@ -59,8 +59,8 @@ async function forceFull(){
  await release();await wait(exists('Btn_revive_video'));const s=await snap();assert.equal(s.terminal.reason,'full-buffer-stable');return s;
 }
 const lobby=bootstrap+'.functionalPages.arena.view';
-async function stateFixture(wins,points=1250,energy=5){
- const state=await account();state.arenaStarts=Math.max(wins,state.arenaStarts);state.arenaWins=wins;state.arenaPoints=points;state.balance.energy=energy;state.energyRecoveryAt=energy<5?(await get('Date.now()'))+900000:null;state.activeArena=null;
+async function stateFixture(wins,points=1250,energy=6){
+ const state=await account();state.arenaStarts=Math.max(wins,state.arenaStarts);state.arenaWins=wins;state.arenaPoints=points;state.balance.energy=energy;state.energyRecoveryAt=energy<6?(await get('Date.now()'))+360000:null;state.activeArena=null;
  await get(`localStorage.setItem('majing.wallet.test-arena.v2',${JSON.stringify(JSON.stringify(state))})`);await open();
 }
 const progress=()=>get(`(()=>{const p=${lobby};const fill=p.node.getChildByPath('Content/progress_fill').getComponents(cc.Component).find(c=>'fillRange'in c);return{text:p.node.getChildByPath('Content/progress_text').getComponents(cc.Component).find(c=>'string'in c).string,fill:fill.fillRange};})()`);

@@ -1,4 +1,4 @@
-import { _decorator, Button, Component, Label, Node, Sprite, SpriteFrame, UITransform, instantiate, isValid, Vec3, Tween } from 'cc';
+import { _decorator, Button, Color, Component, Label, Node, Sprite, SpriteFrame, UITransform, instantiate, isValid, Vec3, Tween } from 'cc';
 import { ResManager } from '../Framework/Core/ResManager';
 import { ArenaButton, ArenaButtonState } from './ArenaButton';
 import { bindChallengeMascot, ChallengeMascotPlayback } from '../ChallengeMascotMotion/ChallengeMascotMotion';
@@ -7,9 +7,9 @@ import { bindWorldAvatar } from '../Framework/Core/Platform/WorldLeaderboard';
 import type {BoardTool} from '../Game/Domain/BoardTools';
 const { ccclass, property } = _decorator;
 export interface ArenaAction { page: string; action: string; }
-export interface ArenaRankEntry { rank: number; name: string; score: number | null; avatar?: SpriteFrame; avatarUrl?: string; }
-export interface ArenaLobbyData { score: number | null; energy: number; energyMax: number; wins: number; requiredWins: number; currentTitle: string; nextTitle: string; cost: number | null; }
-export interface ArenaMatchResult { readonly roundId:string; readonly elapsedSeconds:number; readonly moveCount:number;readonly basePoints:number;readonly comboPoints:number;readonly totalPoints:number;readonly rewardTool:BoardTool; }
+export interface ArenaRankEntry { rank: number; name: string; score: number | null; avatar?: SpriteFrame; avatarUrl?: string; target?:{readonly attemptId:string;readonly score:number;readonly publishedAt:number}|null; }
+export interface ArenaLobbyData { score: number | null; energy: number; energyMax: number; wins: number; requiredWins: number; currentTitle: string; nextTitle: string; cost: number | null; starCost: number; }
+export interface ArenaMatchResult { readonly roundId:string; readonly elapsedSeconds:number; readonly moveCount:number;readonly basePoints:number;readonly comboPoints:number;readonly totalPoints:number;readonly rewardTool:BoardTool;readonly challenge?:{readonly targetAttemptId:string;readonly targetScore:number;readonly outcome:'won'|'lost'|'pending'}; }
 
 @ccclass('ArenaPage')
 export class ArenaPage extends Component {
@@ -136,8 +136,19 @@ export class ArenaPage extends Component {
         this.setText('Content/progress_text', `${wins}/${target}`);
         const fill = this.node.getChildByPath('Content/progress_fill')?.getComponent(Sprite);
         if (fill) fill.fillRange = wins/target;
-        this.setText('Content/cost_value',data.cost===null?'':`-${data.cost}`);
-        const cost=this.node.getChildByPath('Content/cost_heart');if(cost)cost.active=data.cost!==null;
+        const repeated=data.starCost>0&&data.cost!==null;
+        this.setText('Content/cost_value',data.cost===null||repeated?'':`-${data.cost}`);
+        const cost=this.node.getChildByPath('Content/cost_heart');if(cost)cost.active=data.cost!==null&&!repeated;
+        const content=this.node.getChildByName('Content')!;
+        let hint=content.getChildByName('EntryCostHint');
+        if(repeated&&!hint){
+            hint=new Node('EntryCostHint');hint.layer=content.layer;content.addChild(hint);
+            hint.setPosition(-61.5,-550,0);hint.addComponent(UITransform).setContentSize(390,40);
+            const label=hint.addComponent(Label);label.fontSize=25;label.lineHeight=30;
+            label.color=new Color(29,65,106,255);label.horizontalAlign=Label.HorizontalAlign.CENTER;
+            label.verticalAlign=Label.VerticalAlign.CENTER;label.overflow=Label.Overflow.SHRINK;
+        }
+        if(hint){hint.active=repeated;if(repeated)hint.getComponent(Label)!.string=`本局消耗 ${data.starCost}星星＋${data.cost}体力`;}
         this.setText('Content/stage_current', data.currentTitle);
         this.setText('Content/stage_next', data.nextTitle);
         this.setText('Content/unlock_target', data.wins >= data.requiredWins ? '称号功能待开放' : `获胜${data.requiredWins}次解锁`);
@@ -177,10 +188,21 @@ export class ArenaPage extends Component {
                 if (node) node.active = !!data;
             }
             if (data) { this.setText(`Content/name_${rank}`, data.name); this.setText(`Content/points_${rank}`, String(data.score ?? '--')); }
+            // 周榜积分与单局擂台目标分分开展示；仅有真实云端发布记录才显示目标。
+            const content=this.node.getChildByName('Content')!;
+            let targetLabel=content.getChildByName('TargetScore_'+rank);
+            if(data?.target){
+                if(!targetLabel){targetLabel=new Node('TargetScore_'+rank);targetLabel.layer=this.node.layer;content.addChild(targetLabel);
+                    targetLabel.addComponent(UITransform).setContentSize(330,24);
+                    const caption=targetLabel.addComponent(Label);caption.fontSize=20;caption.color.set(32,104,164,255);
+                    caption.horizontalAlign=Label.HorizontalAlign.CENTER;caption.verticalAlign=Label.VerticalAlign.CENTER;caption.overflow=Label.Overflow.SHRINK;}
+                targetLabel.setPosition(60,(content.getChildByName('row_'+rank)?.position.y??0)-36,0);
+                targetLabel.getComponent(Label)!.string=`本周擂台目标 ${data.target.score}分`;
+                targetLabel.active=true;
+            }else if(targetLabel)targetLabel.active=false;
             const avatar=this.node.getChildByPath(`Content/avatar_${rank}/AvatarImage`)?.getComponent(Sprite);
             if(avatar)this.bindAvatar(`avatar_${rank}`,avatar,data?.avatarUrl);
             // 并列名次不丢掉第二位玩家；非顺序名次用真实数值替代烘焙的奖牌数字。
-            const content=this.node.getChildByName('Content')!;
             let actual=content.getChildByName('CloudRank_'+rank);
             if(data&&data.rank!==rank){
                 const anchor=content.getChildByName('medal_'+rank)??content.getChildByName('rank_'+rank);
@@ -206,6 +228,36 @@ export class ArenaPage extends Component {
         const status=this.node.getChildByPath('Content/RankingStatus');if(status)status.active=!entries.length;
     }
     public setResult(_total: number, _clear: number, _combo: number, _cost: number | null, match?:ArenaMatchResult|null): void {
+        const challenge=match?.challenge;
+        const retryText=this.node.getChildByPath('Content/retry_text');
+        if(retryText){
+            const pending=challenge?.outcome==='pending',sprite=retryText.getComponent(Sprite);
+            if(sprite)sprite.enabled=!pending;
+            let caption=retryText.getChildByName('PendingCaption');
+            if(pending){
+                if(!caption){caption=new Node('PendingCaption');caption.layer=retryText.layer;retryText.addChild(caption);
+                    const size=retryText.getComponent(UITransform)!.contentSize;
+                    caption.addComponent(UITransform).setContentSize(size.width+40,size.height+10);}
+                caption.active=true;
+                const label=caption.getComponent(Label)??caption.addComponent(Label);
+                label.string='重试验证';label.fontSize=47;label.fontFamily='serif';
+                label.color.set(19,47,98,255);label.horizontalAlign=Label.HorizontalAlign.CENTER;
+                label.verticalAlign=Label.VerticalAlign.CENTER;label.overflow=Label.Overflow.SHRINK;
+            }else if(caption)caption.active=false;
+        }
+        if(challenge){
+            const content=this.node.getChildByName('Content')!;
+            const mascot=content.getChildByName('mascot');if(mascot&&challenge.outcome!=='won')mascot.active=false;
+            const title=content.getChildByName('title');if(title)title.active=false;
+            let outcome=content.getChildByName('ChallengeOutcome');
+            if(!outcome){outcome=new Node('ChallengeOutcome');outcome.layer=this.node.layer;content.addChild(outcome);outcome.setPosition(0,170,0);outcome.addComponent(UITransform).setContentSize(550,115);
+                const label=outcome.addComponent(Label);label.fontSize=70;label.color.set(19,47,98,255);label.fontFamily='serif';label.horizontalAlign=Label.HorizontalAlign.CENTER;label.verticalAlign=Label.VerticalAlign.CENTER;}
+            outcome.getComponent(Label)!.string=challenge.outcome==='won'?'挑战成功':challenge.outcome==='lost'?'挑战未胜':'成绩待验证';
+            let target=content.getChildByName('ChallengeTarget');
+            if(!target){target=new Node('ChallengeTarget');target.layer=this.node.layer;content.addChild(target);target.setPosition(0,-428,0);target.addComponent(UITransform).setContentSize(620,42);
+                const label=target.addComponent(Label);label.fontSize=27;label.color.set(19,47,98,255);label.fontFamily='serif';label.horizontalAlign=Label.HorizontalAlign.CENTER;label.verticalAlign=Label.VerticalAlign.CENTER;}
+            target.getComponent(Label)!.string=`目标 ${challenge.targetScore}分 · 本局 ${match.totalPoints}分`;
+        }
         // V3该“云饰”实际烘焙了样例30；改用动态金字显示本局实际积分。
         const baked=this.node.getChildByPath('Content/total_cloud');if(baked)baked.active=false;
         const total = this.node.getChildByPath('Content/total_value');
@@ -233,9 +285,10 @@ export class ArenaPage extends Component {
             const label=details.getComponent(Label)??details.addComponent(Label);label.fontSize=22;label.lineHeight=28;label.color.set(19,47,98,255);label.horizontalAlign=Label.HorizontalAlign.CENTER;
             label.string=`用时 ${String(Math.floor(match.elapsedSeconds/60)).padStart(2,'0')}:${String(match.elapsedSeconds%60).padStart(2,'0')} · 选牌 ${match.moveCount} 次`;
         }
-        this.setButtonState('create', match?'normal':'disabled');
+        this.setButtonState('create', match&&!challenge?'normal':'disabled');
         for(const name of ['create_button','create_text']){
-            const sprite=this.node.getChildByPath('Content/'+name)?.getComponent(Sprite);if(sprite)sprite.grayscale=!match;
+            const sprite=this.node.getChildByPath('Content/'+name)?.getComponent(Sprite);
+            if(sprite){sprite.enabled=!challenge;sprite.grayscale=!match;}
         }
     }
     private renderGoldTotal(total:Node,fallback:Label,value:string):void {

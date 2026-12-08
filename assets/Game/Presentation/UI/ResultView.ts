@@ -2,10 +2,11 @@
  * 终局覆盖弹层：阻断牌桌输入，显示胜负原因并提供重开。
  */
 
-import { isValid, BlockInputEvents, Label, Node, Prefab, Sprite, instantiate } from 'cc';
+import { isValid, BlockInputEvents, Label, Node, Prefab, Sprite, UITransform, instantiate, view } from 'cc';
 import { FunctionalPage } from '../../../FunctionalUI/FunctionalPage';
 import type { FunctionalUIAction } from '../../../FunctionalUI/FunctionalPage';
 import { ResManager } from '../../../Framework/Core/ResManager';
+import type { ViewportService } from '../../../Framework/Core/ViewportService';
 import { bindChallengeMascot } from '../../../ChallengeMascotMotion/ChallengeMascotMotion';
 import type { ChallengeMascotPlayback } from '../../../ChallengeMascotMotion/ChallengeMascotMotion';
 import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
@@ -26,6 +27,8 @@ export class ResultView {
     private readonly root: Node;
     private readonly fallback: Node;
     private readonly shade: Node;
+    private readonly shadeGraphics: ReturnType<typeof createGraphicsNode>;
+    private unsubscribeViewport?: () => void;
     private successPage?: FunctionalPage;
     private acting = false;
     private disposed = false;
@@ -39,12 +42,16 @@ export class ResultView {
     private mascotScope?: LifecycleScope;
     private player?: ChallengeMascotPlayback;
     private presentedSession?: string;
+    private starReward: {sessionId:string;text:string}|null=null;
 
-    constructor(parent: Node, private readonly projector: TableProjector, private readonly onRestart: () => void,private readonly onNext:()=>void=onRestart) {
+    constructor(parent: Node, private readonly projector: TableProjector, private readonly onRestart: () => void,
+        private readonly onNext:()=>void=onRestart, private readonly viewport?: ViewportService) {
         this.root = createUiNode(parent, 'ResultView', 720, 1280);
         this.root.addComponent(BlockInputEvents);
         const shade = createGraphicsNode(this.root, 'ResultShade', 720, 1280);
         this.shade = shade.node;
+        this.shadeGraphics = shade;
+        this.shade.addComponent(BlockInputEvents);
         const shadeColor = hexColor('#13305A');
         shadeColor.a = 116;
         shade.fillColor = shadeColor;
@@ -69,6 +76,27 @@ export class ResultView {
 
         this.action=createTextButton(this.fallback, projector, 'ResultRestart', '重开', 360, 750, 150, 48,()=>this.continueRound());
         this.root.active = false;
+        if (this.viewport) {
+            this.unsubscribeViewport = this.viewport.subscribe(() => this.resizeShade());
+            this.resizeShade();
+        }
+    }
+
+    private resizeShade(): void {
+        if (!this.viewport) return;
+        const state = this.viewport.snapshot;
+        const contentRoot = this.root.parent?.parent;
+        const scale = contentRoot?.scale.x ?? state.ui.scale;
+        // SHOW_ALL 的 visibleSize 可能仍是设计分辨率；遮罩必须使用实际物理窗口。
+        const width = state.physicalWidth / view.getScaleX() / scale;
+        const height = state.physicalHeight / view.getScaleY() / scale;
+        const x = contentRoot ? -contentRoot.position.x / scale : 0;
+        const y = contentRoot ? -contentRoot.position.y / scale : 0;
+        this.shade.getComponent(UITransform)!.setContentSize(width, height);
+        this.shade.setPosition(x, y, 0);
+        this.shadeGraphics.clear();
+        this.shadeGraphics.rect(-width / 2, -height / 2, width, height);
+        this.shadeGraphics.fill();
     }
 
     show(snapshot: GameSnapshot): void {
@@ -86,6 +114,11 @@ export class ResultView {
         this.root.active = true;
         this.root.setSiblingIndex(this.root.parent ? this.root.parent.children.length - 1 : 0);
         if (won) void this.showSuccess(snapshot);
+    }
+
+    setNormalStarReward(sessionId:string,text:string):void{
+        this.starReward={sessionId,text};
+        if(this.presentedSession===sessionId&&this.successPage)this.successPage.setText('Content/NextHint',text);
     }
 
     private layout(withMascot: boolean): void {
@@ -124,7 +157,7 @@ export class ResultView {
             page.setText('Content/Encouragement', '第' + (snapshot.levelNumber ?? snapshot.levelId) + '关 · 麻将已全部消除');
             page.setText('Content/Stats', '用时 ' + time + '  ·  选牌 ' + snapshot.moveCount + ' 次');
             page.setText('Content/Btn_next/Label', this.won ? '下一关' : '再玩一次');
-            page.setText('Content/NextHint', this.won ? '再接再厉，挑战下一关' : '再来一局，挑战更快通关');
+            page.setText('Content/NextHint', this.starReward?.sessionId===snapshot.sessionId?this.starReward.text:'再接再厉，挑战下一关');
             const click = (action: FunctionalUIAction): void => {
                 if (scope.isActive && action.page === 'success' && action.action === 'next') this.continueRound();
             };
@@ -179,6 +212,7 @@ export class ResultView {
     hide(): void {
         if (!this.presentedSession) return;
         this.presentedSession = undefined;
+        this.starReward=null;
         this.stopMascot();
         this.root.active = false;
     }
@@ -190,6 +224,8 @@ export class ResultView {
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true;
+        this.unsubscribeViewport?.();
+        this.unsubscribeViewport = undefined;
         this.stopMascot();
         if (isValid(this.root, true)) this.root.destroy();
     }

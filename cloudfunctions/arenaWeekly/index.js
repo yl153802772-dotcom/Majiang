@@ -25,7 +25,7 @@ const settle=new WeeklyCompetition({serverNow:()=>Date.now(),transaction:work=>d
 exports.main=async event=>{
  // 初始化仅能创建固定集合，不接受集合名、分数、权限或任何用户数据；供云控制台部署测试使用。
  if(event?.action==='initialize'){
-  const names=['arena_attempts','arena_trace_chunks','arena_verified_attempts','arena_settlements','arena_weekly_scores','arena_totals'];
+  const names=['arena_attempts','arena_trace_chunks','arena_verified_attempts','arena_settlements','arena_weekly_scores','arena_totals','arena_weekly_thrones'];
   const collections=await Promise.all(names.map(async name=>{try{await db.createCollection(name);return{name,ready:true};}catch(error){if(/already exists|already exist|已存在|collection exist/i.test(String(error.errMsg||error.message||'')))return{name,ready:true};console.error('[arenaWeekly] provision failed',name,error);return{name,ready:false};}}));
   return{ok:collections.every(c=>c.ready),collections,requiresPermissions:true};
  }
@@ -34,8 +34,16 @@ exports.main=async event=>{
   if(event?.action==='start'){
    const nonce=event.nonce;if(typeof nonce!=='string'||!nonce||nonce.length>160)throw Error('Invalid request nonce');
    const id='ac-'+key(player,nonce),seed=randomInt(0,0x7fffffff),createdAt=Date.now();
-   const attempt=await db.runTransaction(async tx=>{const ref=attemptRef(tx,id),old=await read(ref);if(old){if(old.playerId!==player)throw Error('Wrong player');return old;}const a={id,playerId:player,seed,createdAt,rulesVersion:VERSION,status:'playing'};await ref.set({data:a});return a;});
-   return{ok:true,attempt:{id:attempt.id,seed:attempt.seed,rulesVersion:attempt.rulesVersion,createdAt:attempt.createdAt}};
+   const targetId=event.targetAttemptId;
+   if(targetId!==undefined&&(typeof targetId!=='string'||!targetId||targetId.length>160))throw Error('Invalid challenge target');
+   const attempt=await db.runTransaction(async tx=>{const ref=attemptRef(tx,id),old=await read(ref);if(old){if(old.playerId!==player||old.challenge?.targetAttemptId!==(targetId||undefined))throw Error('Attempt request changed');return old;}
+    let challenge;
+    if(targetId){const target=await read(tx.collection('arena_weekly_thrones').doc(key(targetId)));
+     if(!target||target.attemptId!==targetId||target.playerId===player||target.periodId!==competitionWeek(createdAt).id||!Number.isSafeInteger(target.score)||target.score<0)throw Error('Challenge target unavailable');
+     challenge={targetAttemptId:targetId,targetPlayerId:target.playerId,targetScore:target.score};
+    }
+    const a={id,playerId:player,seed,createdAt,rulesVersion:VERSION,status:'playing',...(challenge?{challenge}:{})};await ref.set({data:a});return a;});
+   return{ok:true,attempt:{id:attempt.id,seed:attempt.seed,rulesVersion:attempt.rulesVersion,createdAt:attempt.createdAt,...(attempt.challenge?{challenge:attempt.challenge}:{})}};
   }
   if(event?.action==='chunk'){
    const a=await owned(event.attemptId,player);if(a.status!=='playing')return{ok:true,submitted:true};
@@ -49,18 +57,56 @@ exports.main=async event=>{
    if(!verified){
     const commands=[];for(let i=0;i<count;i++){const chunk=await read(db.collection('arena_trace_chunks').doc(key(a.id,i)));if(!chunk||chunk.playerId!==player)throw Error('Trace incomplete');const batch=JSON.parse(chunk.payload);if(!Array.isArray(batch)||commands.length+batch.length>MAX_COMMANDS)throw Error('Invalid trace size');for(const command of batch)commands.push(command);}
     const result=verify(a,commands,Date.now());
-    await db.runTransaction(async tx=>{const ref=tx.collection('arena_verified_attempts').doc(key(a.id));if(await read(ref))return;await ref.set({data:{id:a.id,playerId:player,status:'verified',...result}});await attemptRef(tx,a.id).update({data:{status:'verified'}});});
+    await db.runTransaction(async tx=>{const ref=tx.collection('arena_verified_attempts').doc(key(a.id));if(await read(ref))return;await ref.set({data:{id:a.id,playerId:player,status:'verified',...result,...(a.challenge?{challenge:a.challenge}:{})}});await attemptRef(tx,a.id).update({data:{status:'verified'}});});
    }
    return{ok:true,receipt:await settle.settle(player,a.id)};
+  }
+  if(event?.action==='publish'){
+   const a=await owned(event.attemptId,player);
+   if(a.challenge)throw Error('Challenge attempt cannot publish a first-host throne');
+   const receipt=await read(db.collection('arena_settlements').doc(key(a.id)));
+   if(!receipt||receipt.attemptId!==a.id||receipt.playerId!==player)throw Error('Attempt not settled');
+   const publication=await db.runTransaction(async tx=>{
+    const ref=tx.collection('arena_weekly_thrones').doc(key(a.id));
+    const current=await read(ref);
+    // 先查已发布记录：上周写入成功但回执丢失时，重试仍须返回原结果。
+    if(current){
+     if(current.attemptId!==a.id||current.playerId!==player)throw Error('Publication ownership mismatch');
+     // 兼容此前已发布但尚无 active 指针的记录；旧请求不得覆盖更新的擂台。
+     const activeRef=tx.collection('arena_weekly_thrones').doc(key('active',receipt.periodId,player)),active=await read(activeRef);
+     if(!active||active.publishedAt<current.publishedAt)await activeRef.set({data:{kind:'active',attemptId:a.id,playerId:player,periodId:receipt.periodId,score:receipt.points,publishedAt:current.publishedAt}});
+     return{attemptId:a.id,periodId:receipt.periodId,score:receipt.points,publishedAt:current.publishedAt,status:'published'};
+    }
+    if(receipt.periodId!==competitionWeek(Date.now()).id)throw Error('This round belongs to a closed competition week');
+    const publishedAt=Date.now();
+    await ref.set({data:{attemptId:a.id,playerId:player,periodId:receipt.periodId,score:receipt.points,publishedAt}});
+    // 同一玩家本周可多次发擂台；榜单只展示最近一次。旧目标记录仍保留，保证已打开的挑战目标不被改写。
+    await tx.collection('arena_weekly_thrones').doc(key('active',receipt.periodId,player)).set({data:{kind:'active',attemptId:a.id,playerId:player,periodId:receipt.periodId,score:receipt.points,publishedAt}});
+    return{attemptId:a.id,periodId:receipt.periodId,score:receipt.points,publishedAt,status:'published'};
+   });
+   return{ok:true,publication};
   }
   if(event?.action==='list'){
    const serverTime=Date.now(),period=competitionWeek(serverTime);
    const [result,own,total]=await Promise.all([db.collection('arena_weekly_scores').where({periodId:period.id,points:db.command.gt(0)}).orderBy('points','desc').limit(50).get(),read(db.collection('arena_weekly_scores').doc(key(player,period.id))),read(db.collection('arena_totals').doc(key(player)))]);
    const rows=result.data.filter(r=>!Object.prototype.hasOwnProperty.call(r,'_openid'));
    const ids=Array.from(new Set(rows.map(r=>r.playerId)));
-   const profiles=ids.length?(await db.collection('world_scores').where({_id:db.command.in(ids)}).limit(50).get()).data:[];
+   // CloudBase IN 查询按十人分批，榜单最多50人；每人只有一个 active 文档，避免扫遍历史擂台。
+   const groups=[];for(let i=0;i<ids.length;i+=10)groups.push(ids.slice(i,i+10));
+   const [profileGroups,targetGroups]=await Promise.all([
+    Promise.all(groups.map(group=>db.collection('world_scores').where({_id:db.command.in(group)}).limit(10).get())),
+    Promise.all(groups.map(group=>db.collection('arena_weekly_thrones').where({kind:'active',periodId:period.id,playerId:db.command.in(group)}).limit(10).get()))
+   ]);
+   const profiles=profileGroups.flatMap(group=>group.data);
+   const targetById=new Map(targetGroups.flatMap(group=>group.data).filter(t=>!Object.prototype.hasOwnProperty.call(t,'_openid')).map(t=>[t.playerId,t]));
+   // 旧客户端已发布的擂台只有 publication 文档；只为缺指针的玩家补一次只读查询。
+   const legacy=await Promise.all(ids.filter(id=>!targetById.has(id)).map(async id=>{
+    const found=await db.collection('arena_weekly_thrones').where({periodId:period.id,playerId:id}).orderBy('publishedAt','desc').limit(1).get();
+    const target=found.data[0];return{id,target:target&&!Object.prototype.hasOwnProperty.call(target,'_openid')?target:null};
+   }));
+   for(const item of legacy)if(item.target)targetById.set(item.id,item.target);
    const profileById=new Map(profiles.map(p=>[p._id,p]));
-   const entries=rows.map(r=>{const profile=profileById.get(r.playerId);return{rank:rows.filter(p=>p.points>r.points).length+1,name:profile?.nickname||'玩家'+key(r.playerId).slice(-4),avatarUrl:profile?.avatarUrl||'',score:r.points,self:r.playerId===player};});
+   const entries=rows.map(r=>{const profile=profileById.get(r.playerId),target=targetById.get(r.playerId);return{rank:rows.filter(p=>p.points>r.points).length+1,name:profile?.nickname||'玩家'+key(r.playerId).slice(-4),avatarUrl:profile?.avatarUrl||'',score:r.points,self:r.playerId===player,target:target?{attemptId:target.attemptId,score:target.score,publishedAt:target.publishedAt}:null};});
    let rank=0;if(own?.points>0){const higher=await db.collection('arena_weekly_scores').where({periodId:period.id,points:db.command.gt(own.points)}).count();rank=higher.total+1;}
    return{ok:true,serverTime,period,entries,self:own?.points>0?{rank,name:'我',score:own.points,self:true}:null,lifetimePoints:total?.points??0};
   }

@@ -93,7 +93,7 @@ await test('旧钱包补积分字段，胜场和累计积分原子去重；退�
  let saved={version:2,balance:{stars:0,energy:5},energyRecoveryAt:null,arenaStarts:0,arenaWins:0,activeArena:null};
  const a=new PlayerAccount({load:async()=>saved,save:async value=>{saved=structuredClone(value);}});await a.init(1000);assert.equal(a.snapshot.arenaPoints,0);
  const ticket=await a.reserveArena(1,1000);await a.confirmArena(ticket.id);assert.equal(await a.finishArena(ticket.id,true,375),true);assert.equal(await a.finishArena(ticket.id,true,375),false);assert.equal(a.snapshot.arenaWins,1);assert.equal(a.snapshot.arenaPoints,375);
- const t=await a.reserveArena(2,1000);await a.confirmArena(t.id);await a.finishArena(t.id,false,999);assert.equal(a.snapshot.arenaPoints,375);assert.equal(a.snapshot.arenaWins,1);
+ const t=await a.reserveArena(2,1000,'retry-ad');await a.confirmArena(t.id);await a.finishArena(t.id,false,999);assert.equal(a.snapshot.arenaPoints,375);assert.equal(a.snapshot.arenaWins,1);
  await assert.rejects(()=>a.finishArena('bad',true,-1));
 });
 await test('积分写盘失败可重试且不提前清票据，不重复奖励',async()=>{
@@ -101,6 +101,21 @@ await test('积分写盘失败可重试且不提前清票据，不重复奖励',
  const t=await a.reserveArena(1,1000);await a.confirmArena(t.id);const before=a.snapshot;fail=true;
  await assert.rejects(()=>a.finishArena(t.id,true,375));assert.deepEqual(a.snapshot,before);
  fail=false;assert.equal(await a.finishArena(t.id,true,375),true);assert.equal(await a.finishArena(t.id,true,375),false);assert.equal(a.snapshot.arenaPoints,375);assert.equal(a.snapshot.arenaWins,1);
+});
+await test('挑战回执延迟到达时补记积分与胜场，重复回执不重复加分',async()=>{
+ let saved=null;const a=new PlayerAccount({load:async()=>saved,save:async value=>{saved=structuredClone(value);}});await a.init(1000);
+ const first=await a.reserveArena(1,1000);await a.confirmArena(first.id);
+ await a.finishArena(first.id,false,0);
+ assert.equal(await a.applyVerifiedChallenge(first.id,7,'lost'),true);
+ assert.equal(await a.applyVerifiedChallenge(first.id,7,'lost'),false);
+ assert.equal(a.snapshot.arenaPoints,7);assert.equal(a.snapshot.arenaWins,0);
+ const second=await a.reserveArena(2,1000,'retry-ad');await a.confirmArena(second.id);
+ assert.equal(await a.applyVerifiedChallenge(second.id,11,'won'),true);
+ assert.equal(a.snapshot.activeArena,null);assert.equal(a.snapshot.arenaWins,1);assert.equal(a.snapshot.arenaPoints,18);
+ await assert.rejects(()=>a.applyVerifiedChallenge(second.id,12,'won'));
+ const reloaded=new PlayerAccount({load:async()=>saved,save:async value=>{saved=structuredClone(value);}});await reloaded.init(2000);
+ assert.equal(await reloaded.applyVerifiedChallenge(second.id,11,'won'),false);
+ assert.equal(reloaded.snapshot.arenaPoints,18);
 });
 await test('计分、8秒时钟和首摆结算进入确定性回放，重复选牌不重复计分',()=>{
  const normal=generateLevel(1,4).level,g=generateArenaLevel(21,'arena-replay');

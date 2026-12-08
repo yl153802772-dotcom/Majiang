@@ -16,7 +16,7 @@
     }
   },
   "name": "Majing",
-  "server": "",
+  "server": "https://yunduanque-1387199746.cos.ap-chengdu.myqcloud.com",
   "engineModulesConfigKey": "defaultConfig",
   "buildPath": "project://build",
   "mangleProperties": false,

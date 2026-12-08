@@ -119,8 +119,8 @@ await test('48/72/108/216/324张五档复活保持所有牌面和实体数',()=>
  }
 });
 await test('钱包初始值、异常余额与重新载入',async()=>{
- const empty=flow(null);await empty.f.init();assert.deepEqual(empty.f.balance,{stars:0,energy:5});
- for(const balance of [{stars:-1,energy:1},{stars:1.5,energy:1},{stars:1,energy:6}]){
+ const empty=flow(null);await empty.f.init();assert.deepEqual(empty.f.balance,{stars:0,energy:6});
+ for(const balance of [{stars:-1,energy:1},{stars:1.5,energy:1},{stars:1,energy:7}]){
   const {f}=flow(balance);await assert.rejects(()=>f.init(),/Invalid revival wallet/);assert.equal(f.balance,null);
  }
  const loaded=flow({stars:3,energy:2});await loaded.f.init();

@@ -34,7 +34,7 @@ export class EngineMahjongTable {
  private verifiedDeal=false;
  private limitDealWakes=false;
  private clock=0;private accumulator=0;private moving=false;private paused=false;private opening=false;private preserveLayout=false;private disposed=false;
- private steps=0;private peak=0;private timedFreezes=0;
+ private steps=0;private peak=0;private timedFreezes=0;private impacts=0;
  private readonly pattern=new PerimeterMahjongDeal();
  private lastBirth=-Infinity;
  private readonly normal=new Vec3(0,-Math.sin(TABLE_VIEW_TILT*Math.PI/180),Math.cos(TABLE_VIEW_TILT*Math.PI/180));
@@ -43,6 +43,7 @@ export class EngineMahjongTable {
   if(this.disposed||!event.selfCollider.node||!event.otherCollider.node)return;
   const moving=this.bodies.get(event.selfCollider.node.name.slice(5)),other=this.bodies.get(event.otherCollider.node.name.slice(5));
   if(moving?.collider!==event.selfCollider||other?.collider!==event.otherCollider)return;
+  if(moving && other && moving.impactSpeed > .35) this.impacts++;
   if(this.verifiedDeal)return; // 洗牌的已验证承托层不被动画撞击重新洗散。
   // 中文注释：只由真实撞入唤醒停放牌，忽略静置接触噪声；事件回调不修改物理世界。
   if(!moving||moving.frozen||moving.impactSpeed<=.35||!other?.frozen||this.wakeQueue.includes(other.tile.id))return;
@@ -65,7 +66,7 @@ export class EngineMahjongTable {
   EngineMahjongTable.live.tables++;
  }
  get running(){return this.moving;}
- get stats(){return{backend:PhysicsSystem.PHYSICS_BULLET?'Cocos Ammo/Bullet':'Cocos RigidBody',bodies:this.bodies.size,active:this.dynamicCount(),pending:this.pending.length+this.wakeQueue.length,simSeconds:this.clock,peak:this.peak,steps:this.steps,opening:this.opening,timedFreezes:this.timedFreezes};}
+ get stats(){return{backend:PhysicsSystem.PHYSICS_BULLET?'Cocos Ammo/Bullet':'Cocos RigidBody',bodies:this.bodies.size,active:this.dynamicCount(),pending:this.pending.length+this.wakeQueue.length,simSeconds:this.clock,peak:this.peak,steps:this.steps,impacts:this.impacts,opening:this.opening,timedFreezes:this.timedFreezes};}
  isRevealed(id:BlockID){return this.revealed.has(id);}
  start(tiles:readonly EngineTile[],opening=true,verified=false){
   if(this.disposed)throw Error('Engine table disposed');this.clear();this.opening=opening;this.verifiedDeal=verified;this.preserveLayout=!opening||verified;this.paused=false;
@@ -249,7 +250,7 @@ export class EngineMahjongTable {
  poses(){return Array.from(this.bodies,([id,b])=>({id,pose:{...b.pose}}));}
  pause(){this.paused=true;}
  resume(){this.paused=false;this.accumulator=0;}
- clear(){for(const b of this.bodies.values()){this.disable(b,false);EngineMahjongTable.live.bodies--;}this.bodies.clear();this.pending=[];this.wakeQueue=[];this.cues.clear();this.revealed.clear();this.dealWoken.clear();
+ clear(){for(const b of this.bodies.values()){this.disable(b,false);EngineMahjongTable.live.bodies--;}this.bodies.clear();this.pending=[];this.wakeQueue=[];this.cues.clear();this.revealed.clear();this.dealWoken.clear();this.impacts=0;
   if(this.root&&isValid(this.root,true)){this.root.active=false;for(const c of this.root.getComponentsInChildren(BoxCollider))if(isValid(c,true))c.enabled=false;this.root.destroy();}this.root=null;this.moving=false;this.verifiedDeal=false;this.accumulator=0;this.steps=0;this.peak=0;this.timedFreezes=0;
  }
  dispose(){if(this.disposed)return;this.disposed=true;this.clear();this.system.gravity=this.before.gravity;this.system.autoSimulation=this.before.auto;this.system.fixedTimeStep=this.before.step;this.system.maxSubSteps=this.before.max;if(isValid(this.material,true))this.material.destroy();EngineMahjongTable.live.tables--;}

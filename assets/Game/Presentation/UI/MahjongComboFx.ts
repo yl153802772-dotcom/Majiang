@@ -1,8 +1,8 @@
 import { isValid, _decorator, Component, Node, Sprite, SpriteFrame, Texture2D, Rect, Size, UITransform, UIOpacity, Graphics, Color, Layers, game, Game, director, Director } from 'cc';
 import { MahjongUiTile } from './MahjongUiTile';
 import type { HudTileFaces } from './MahjongUiTile';
-import { ComboFxClock, sampleComboFx, sampleHuCloud, sampleFxStar, FX_CHOREOGRAPHY } from './MahjongFxTimeline';
-import type { ComboFxRequest } from './MahjongFxTimeline';
+import { ComboFxClock, sampleComboFx, sampleHuCloud, sampleFxStar, FX_CHOREOGRAPHY, crossedComboContact } from './MahjongFxTimeline';
+import type { ComboFxKind, ComboFxRequest } from './MahjongFxTimeline';
 import { MAHJONG_FX_RECTS, MAHJONG_FX_LAYOUT as LAYOUT, MAHJONG_FX_V6 as V6 } from './MahjongFxAtlas';
 const { ccclass, property } = _decorator;
 const OUTLINE_COLOR=new Color(255,244,216,255);
@@ -28,6 +28,7 @@ export class MahjongComboFx extends Component {
     private readonly bursts:Piece[]=[];
     private burstAge=1;private burstPoints:readonly {x:number;y:number}[]=[];
     private readonly renderedCards = new Map<string,SpriteFrame>();
+    onContact: ((kind: ComboFxKind, eventId: string) => void) | null = null;
 
     onLoad(): void {
         if (!this.atlas || this.atlas.width !== 2048 || this.atlas.height !== 1024)
@@ -45,7 +46,7 @@ export class MahjongComboFx extends Component {
     onEnable(): void { this.backgroundPause=false; this.syncPause(); game.on(Game.EVENT_HIDE,this.hide,this); game.on(Game.EVENT_SHOW,this.show,this); }
     onDisable(): void { game.off(Game.EVENT_HIDE,this.hide,this); game.off(Game.EVENT_SHOW,this.show,this); this.cancelAll(); }
     onDestroy(): void {
-        this.ready=false; this.cancelAll(); this.faces=null;this.renderedCards.clear();
+        this.ready=false; this.onContact=null; this.cancelAll(); this.faces=null;this.renderedCards.clear();
         const frames=Array.from(this.frames.values()), atlas=this.retainedAtlas;
         this.frames.clear(); this.retainedAtlas=null;
         const release=():void=>{ frames.forEach(f=>{if(isValid(f,true))f.destroy();}); atlas?.decRef(); };
@@ -96,6 +97,9 @@ export class MahjongComboFx extends Component {
     }
     cancelAll():void{if(!this.clock)return;this.clock.cancel();this.burstAge=1;this.burstPoints=[];this.bursts.forEach(p=>p.node.active=false);this.voices.forEach(v=>{v.root.active=false;v.tiles.forEach(t=>t.clear());v.orbitTiles.forEach(t=>t.clear());});}
     update(dt:number):void{
+        const job=this.clock.slots[0];
+        if(job&&!this.clock.paused&&crossedComboContact(job.request.kind,job.age,dt))
+            this.onContact?.(job.request.kind,job.request.id);
         this.clock.update(dt);
         if(!this.clock.paused&&Number.isFinite(dt)&&dt>0&&this.burstAge<.40){this.burstAge+=Math.min(dt,.1);this.paintBurst();}
 

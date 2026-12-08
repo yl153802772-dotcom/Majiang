@@ -30,7 +30,7 @@ class WeeklyCompetition {
                     throw Error('Wrong player');
                 // 只返回凭据字段，数据库可能附带_id等内部元数据；首返和重试保持一致。
                 return Object.freeze({ attemptId: previous.attemptId, playerId: previous.playerId, periodId: previous.periodId,
-                    settledAt: previous.settledAt, points: previous.points });
+                    settledAt: previous.settledAt, points: previous.points, ...(previous.challenge ? { challenge: previous.challenge } : {}) });
             }
             const attempt = await tx.attempt(attemptId);
             if (!attempt || attempt.id !== attemptId || attempt.playerId !== playerId)
@@ -42,7 +42,11 @@ class WeeklyCompetition {
             // 事务冲突重试会重新取时；已成功的重试先返回原凭据，不改周。
             const settledAt = this.ports.serverNow(), period = competitionWeek(settledAt);
             const weekly = points(await tx.weekPoints(playerId, period.id));
-            const receipt = Object.freeze({ attemptId, playerId, periodId: period.id, settledAt, points: amount });
+            const target = attempt.challenge;
+            if (target && (!target.targetAttemptId || !target.targetPlayerId || !Number.isSafeInteger(target.targetScore) || target.targetScore < 0))
+                throw Error('Invalid challenge target');
+            const challenge = target ? { ...target, outcome: amount > target.targetScore ? 'won' : 'lost' } : undefined;
+            const receipt = Object.freeze({ attemptId, playerId, periodId: period.id, settledAt, points: amount, ...(challenge ? { challenge } : {}) });
             await tx.commit(receipt, points(lifetime + amount), points(weekly + amount));
             return receipt;
         });

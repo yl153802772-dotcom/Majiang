@@ -12,10 +12,12 @@ export interface VerifiedCompetitionAttempt {
     readonly id:string;readonly playerId:string;readonly status:'playing'|'verified'|'settled';
     /** 由可信玩法验证器计算的本次可入账积分，不能直接取请求参数。 */
     readonly awardedPoints:number;
+    readonly challenge?:{readonly targetAttemptId:string;readonly targetPlayerId:string;readonly targetScore:number};
 }
 export interface WeeklyReceipt {
     readonly attemptId:string;readonly playerId:string;readonly periodId:string;
     readonly settledAt:number;readonly points:number;
+    readonly challenge?:{readonly targetAttemptId:string;readonly targetPlayerId:string;readonly targetScore:number;readonly outcome:'won'|'lost'};
 }
 export interface WeeklyTransaction {
     receipt(attemptId:string):Promise<WeeklyReceipt|null>;
@@ -41,7 +43,7 @@ export class WeeklyCompetition {
                 if(previous.playerId!==playerId||previous.attemptId!==attemptId)throw Error('Wrong player');
                 // 只返回凭据字段，数据库可能附带_id等内部元数据；首返和重试保持一致。
                 return Object.freeze({attemptId:previous.attemptId,playerId:previous.playerId,periodId:previous.periodId,
-                    settledAt:previous.settledAt,points:previous.points});
+                    settledAt:previous.settledAt,points:previous.points,...(previous.challenge?{challenge:previous.challenge}:{})});
             }
             const attempt=await tx.attempt(attemptId);
             if(!attempt||attempt.id!==attemptId||attempt.playerId!==playerId)throw Error('Attempt not found');
@@ -51,7 +53,10 @@ export class WeeklyCompetition {
             // 事务冲突重试会重新取时；已成功的重试先返回原凭据，不改周。
             const settledAt=this.ports.serverNow(),period=competitionWeek(settledAt);
             const weekly=points(await tx.weekPoints(playerId,period.id));
-            const receipt:WeeklyReceipt=Object.freeze({attemptId,playerId,periodId:period.id,settledAt,points:amount});
+            const target=attempt.challenge;
+            if(target && (!target.targetAttemptId||!target.targetPlayerId||!Number.isSafeInteger(target.targetScore)||target.targetScore<0))throw Error('Invalid challenge target');
+            const challenge=target?{...target,outcome:amount>target.targetScore?'won' as const:'lost' as const}:undefined;
+            const receipt:WeeklyReceipt=Object.freeze({attemptId,playerId,periodId:period.id,settledAt,points:amount,...(challenge?{challenge}:{})});
             await tx.commit(receipt,points(lifetime+amount),points(weekly+amount));
             return receipt;
         });

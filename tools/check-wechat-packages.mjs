@@ -37,10 +37,19 @@ assert.ok(settingsFile, '引擎资源配置缺失');
 const settings = read('src/' + settingsFile);
 assert.equal(settings.engine.platform, 'wechatgame');
 const remoteBundles = settings.assets.remoteBundles;
-assert.deepEqual(remoteBundles, ['game-arena'], '擂台应使用独立远程 Bundle');
+assert.deepEqual([...remoteBundles].sort(), ['game-arena', 'game-audio'], '擂台与音频应使用独立远程 Bundle');
 assert.ok(!packages.has('game-arena'), '远程擂台不能重复进入微信分包');
+assert.ok(!packages.has('game-audio'), '远程音频不能重复进入微信分包');
 assert.ok(read('project.config.json').packOptions?.ignore?.some(rule => rule.type === 'folder' && rule.value === 'remote'), '远程资源必须从微信上传包排除');
 const arena = bundleConfig('remote/game-arena');
+const audio = bundleConfig('remote/game-audio');
+assert.deepEqual(audio.deps, [], '音频 Bundle 有跨包依赖');
+const audioPaths = new Set(Object.values(audio.paths).map(([assetPath]) => assetPath));
+for (const id of ['home_bgm', 'game_bgm', 'arena_bgm', 'ui_click', 'tile_deal_land_01',
+    'tile_buffer_land_01', 'tile_collision', 'chi_hit', 'peng_hit', 'gang_hit',
+    'hu_title_hit', 'voice_chi', 'voice_peng', 'voice_gang', 'voice_hu']) {
+    assert.ok(audioPaths.has(id), '音频 Bundle 缺少 ' + id);
+}
 const arenaPaths = new Set(Object.values(arena.paths).map(([assetPath]) => assetPath));
 for (const page of ['Lobby', 'Ranking', 'Victory', 'Create']) assert.ok(arenaPaths.has('Prefabs/Pages/Arena' + page + 'Page'));
 for (const glyph of ['0','1','2','3','4','5','6','7','8','9','plus','fen']) assert.ok(arenaPaths.has('Textures/Calibrated/font/glyph_' + glyph + '/spriteFrame'), '动态金字丢失 ' + glyph);
@@ -70,6 +79,8 @@ for (const relative of files()) {
     // 开发者工具会在导入后写入本机私有配置，它不属于上传包。
     if (relative === 'project.private.config.json') continue;
     if (relative.startsWith('remote/')) continue;
+    // 开发者工具的本地资源路径会按扩展名索引；即使内容是 PNG，.webp 路径也曾返回文件不存在。
+    assert.ok(!/\.webp$/i.test(relative), '本地微信包含 .webp 文件，需改为 PNG 并保留资源 UUID: ' + relative);
     const bytes = statSync(path.join(build, relative)).size;
     const owner = [...packages.values()].find(entry => relative.startsWith(entry.root));
     if (owner) owner.bytes += bytes;

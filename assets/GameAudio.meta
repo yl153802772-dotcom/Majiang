@@ -1,0 +1,14 @@
+{
+  "ver": "1.2.0",
+  "importer": "directory",
+  "imported": true,
+  "uuid": "5754e632-b87a-431c-baaa-916bdfa0e10e",
+  "files": [],
+  "subMetas": {},
+  "userData": {
+    "isBundle": true,
+    "bundleConfigID": "wechat-remote-assets",
+    "bundleName": "game-audio",
+    "priority": 8
+  }
+}

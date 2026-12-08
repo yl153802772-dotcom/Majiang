@@ -1019,7 +1019,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PlayerAccount = exports.ARENA_RETRY_COST = void 0;
 const ArenaRewards_1 = require("../Domain/ArenaRewards");
-const INTERVAL = 15 * 60 * 1000;
+const EnergyPolicy_1 = require("../Domain/EnergyPolicy");
+const INTERVAL = EnergyPolicy_1.ENERGY_POLICY.recoveryMs;
+const LEGACY_INTERVAL = 15 * 60 * 1000;
 function checkClock(now) { if (!Number.isFinite(now) || now < 0)
     throw new Error('Invalid account clock'); }
 exports.ARENA_RETRY_COST = Object.freeze({ stars: 1, energy: 1 });
@@ -1037,25 +1039,26 @@ function refundEntry(state, ticket, now) {
     const stars = state.balance.stars + cost.stars;
     if (!Number.isSafeInteger(stars))
         throw Error('Invalid refund balance');
-    return changedBalance(state, { stars, energy: Math.min(5, state.balance.energy + cost.energy) }, now);
+    return changedBalance(state, { stars, energy: Math.min(EnergyPolicy_1.ENERGY_POLICY.max, state.balance.energy + cost.energy) }, now);
 }
 function validBalance(b) {
-    return !!b && Number.isSafeInteger(b.stars) && b.stars >= 0 && Number.isSafeInteger(b.energy) && b.energy >= 0 && b.energy <= 5;
+    return !!b && Number.isSafeInteger(b.stars) && b.stars >= 0 && Number.isSafeInteger(b.energy) && b.energy >= 0 && b.energy <= EnergyPolicy_1.ENERGY_POLICY.max;
 }
 function freeze(state) {
     return Object.freeze({ ...state, balance: Object.freeze({ ...state.balance }),
         toolInventory: Object.freeze({ ...state.toolInventory }), arenaDefenseRewards: Object.freeze(Object.fromEntries(Object.entries(state.arenaDefenseRewards).map(([id, reward]) => [id, Object.freeze({ ...reward })]))),
+        arenaChallengeSettlements: Object.freeze(Object.fromEntries(Object.entries(state.arenaChallengeSettlements).map(([id, receipt]) => [id, Object.freeze({ ...receipt })]))),
         activeArena: state.activeArena ? Object.freeze({ ...state.activeArena }) : null });
 }
 function recovered(state, now) {
-    if (state.balance.energy >= 5 || state.energyRecoveryAt === null || now < state.energyRecoveryAt)
+    if (state.balance.energy >= EnergyPolicy_1.ENERGY_POLICY.max || state.energyRecoveryAt === null || now < state.energyRecoveryAt)
         return state;
-    const gain = Math.min(5 - state.balance.energy, 1 + Math.floor((now - state.energyRecoveryAt) / INTERVAL));
+    const gain = Math.min(EnergyPolicy_1.ENERGY_POLICY.max - state.balance.energy, 1 + Math.floor((now - state.energyRecoveryAt) / INTERVAL));
     const energy = state.balance.energy + gain;
-    return { ...state, balance: { ...state.balance, energy }, energyRecoveryAt: energy === 5 ? null : state.energyRecoveryAt + gain * INTERVAL };
+    return { ...state, balance: { ...state.balance, energy }, energyRecoveryAt: energy === EnergyPolicy_1.ENERGY_POLICY.max ? null : state.energyRecoveryAt + gain * INTERVAL };
 }
 function changedBalance(state, balance, now) {
-    return { ...state, balance, energyRecoveryAt: balance.energy === 5 ? null
+    return { ...state, balance, energyRecoveryAt: balance.energy === EnergyPolicy_1.ENERGY_POLICY.max ? null
             : state.energyRecoveryAt ?? now + INTERVAL };
 }
 /** 本地钱包与擂台入场流水共用一次写入；墙钟只接受调用方显式传值。 */
@@ -1076,19 +1079,33 @@ class PlayerAccount {
     async init(now) {
         checkClock(now);
         const raw = await this.ports.load();
-        const balance = raw?.balance ?? { stars: 0, energy: 5 };
+        const balance = raw?.balance ?? { stars: 0, energy: EnergyPolicy_1.ENERGY_POLICY.max };
         if (!validBalance(balance) || raw && raw.version !== 2 && raw.version !== 1)
             throw new Error('Invalid player account');
-        let next = raw?.version === 2 ? { ...raw, arenaPoints: raw.arenaPoints ?? 0, toolInventory: raw.toolInventory ?? (0, ArenaRewards_1.emptyArenaToolInventory)(), arenaDefenseRewards: raw.arenaDefenseRewards ?? {} } : {
-            version: 2, balance, energyRecoveryAt: balance.energy < 5 ? now + INTERVAL : null,
-            arenaStarts: 0, arenaWins: 0, arenaPoints: 0, toolInventory: (0, ArenaRewards_1.emptyArenaToolInventory)(), arenaDefenseRewards: {}, activeArena: null,
+        if (raw?.energyRecoveryIntervalMs !== undefined && raw.energyRecoveryIntervalMs !== INTERVAL)
+            throw Error('Invalid energy policy');
+        let next = raw?.version === 2 ? { ...raw, energyRecoveryIntervalMs: INTERVAL, arenaPoints: raw.arenaPoints ?? 0, arenaChallengeSettlements: raw.arenaChallengeSettlements ?? {}, toolInventory: raw.toolInventory ?? (0, ArenaRewards_1.emptyArenaToolInventory)(), arenaDefenseRewards: raw.arenaDefenseRewards ?? {} } : {
+            version: 2, balance, energyRecoveryAt: balance.energy < EnergyPolicy_1.ENERGY_POLICY.max ? now + INTERVAL : null, energyRecoveryIntervalMs: INTERVAL,
+            arenaStarts: 0, arenaWins: 0, arenaPoints: 0, arenaChallengeSettlements: {}, toolInventory: (0, ArenaRewards_1.emptyArenaToolInventory)(), arenaDefenseRewards: {}, activeArena: null,
         };
+        if (raw?.version === 2 && raw.energyRecoveryIntervalMs === undefined) {
+            // 旧5点钱包每15分钟恢复：保留已等待时间，并让原满5点开始补第6点。
+            const oldAt = next.energyRecoveryAt;
+            next = { ...next, energyRecoveryAt: balance.energy >= EnergyPolicy_1.ENERGY_POLICY.max ? null
+                    : oldAt === null ? now + INTERVAL : Math.max(0, oldAt - (LEGACY_INTERVAL - INTERVAL)) };
+        }
+        if (next.balance.energy < EnergyPolicy_1.ENERGY_POLICY.max && next.energyRecoveryAt === null)
+            next = { ...next, energyRecoveryAt: now + INTERVAL };
+        if (next.balance.energy === EnergyPolicy_1.ENERGY_POLICY.max && next.energyRecoveryAt !== null)
+            next = { ...next, energyRecoveryAt: null };
         if (![next.arenaStarts, next.arenaWins, next.arenaPoints].every(n => Number.isSafeInteger(n) && n >= 0)
             || next.arenaWins > next.arenaStarts || next.energyRecoveryAt !== null && (!Number.isFinite(next.energyRecoveryAt) || next.energyRecoveryAt < 0))
             throw new Error('Invalid arena account');
         if (!ArenaRewards_1.ARENA_REWARD_TOOLS.every(tool => Number.isSafeInteger(next.toolInventory[tool]) && next.toolInventory[tool] >= 0)
             || Object.values(next.arenaDefenseRewards).some(reward => !reward || !ArenaRewards_1.ARENA_REWARD_TOOLS.includes(reward.tool) || reward.count !== 1))
             throw Error('Invalid arena reward inventory');
+        if (!next.arenaChallengeSettlements || typeof next.arenaChallengeSettlements !== 'object' || Object.entries(next.arenaChallengeSettlements).some(([id, receipt]) => !/^arena-\d+$/.test(id) || !receipt || !Number.isSafeInteger(receipt.points) || receipt.points < 0 || !['won', 'lost'].includes(receipt.outcome)))
+            throw Error('Invalid challenge settlements');
         const ticket = next.activeArena;
         if (ticket && (typeof ticket.id !== 'string' || !/^arena-\d+$/.test(ticket.id) || !Number.isInteger(ticket.seed) || !['loading', 'playing'].includes(ticket.status)
             || ticket.payment !== undefined && !['entry', 'retry-resources', 'retry-ad'].includes(ticket.payment)))
@@ -1136,7 +1153,7 @@ class PlayerAccount {
             if (expected && (expected.stars !== state.balance.stars || expected.energy !== state.balance.energy)) {
                 // 退费与自然恢复并发时合并恢复量；同一笔星星已经退回则拒绝重复退款。
                 if (balance.stars === expected.stars + 1 && balance.energy === expected.energy + 1 && state.balance.stars === expected.stars)
-                    return changedBalance(state, { stars: balance.stars, energy: Math.min(5, state.balance.energy + 1) }, now);
+                    return changedBalance(state, { stars: balance.stars, energy: Math.min(EnergyPolicy_1.ENERGY_POLICY.max, state.balance.energy + 1) }, now);
                 return null;
             }
             return changedBalance(state, balance, now);
@@ -1154,7 +1171,7 @@ class PlayerAccount {
     }
     addAdEnergy(now) {
         checkClock(now);
-        return this.update(state => state.balance.energy >= 5 ? null : changedBalance(state, { ...state.balance, energy: state.balance.energy + 1 }, now));
+        return this.update(state => state.balance.energy >= EnergyPolicy_1.ENERGY_POLICY.max ? null : changedBalance(state, { ...state.balance, energy: state.balance.energy + 1 }, now));
     }
     async reserveArena(seed, now, payment = 'entry') {
         checkClock(now);
@@ -1180,15 +1197,34 @@ class PlayerAccount {
         return this.update(state => state.activeArena?.id === id && state.activeArena.status === 'loading'
             ? { ...refundEntry(state, state.activeArena, now), activeArena: null } : null);
     }
-    finishArena(id, won, points = 0) {
+    finishArena(id, won, points = 0, awardPointsOnLoss = false) {
         if (!Number.isSafeInteger(points) || points < 0)
             return Promise.reject(Error('Invalid arena points'));
         return this.update(state => {
             if (state.activeArena?.id !== id || state.activeArena.status !== 'playing')
                 return null;
-            if (won && !Number.isSafeInteger(state.arenaPoints + points))
+            const earned = won || awardPointsOnLoss ? points : 0;
+            if (!Number.isSafeInteger(state.arenaPoints + earned))
                 throw Error('Arena points overflow');
-            return { ...state, activeArena: null, arenaWins: state.arenaWins + (won ? 1 : 0), arenaPoints: state.arenaPoints + (won ? points : 0) };
+            return { ...state, activeArena: null, arenaWins: state.arenaWins + (won ? 1 : 0), arenaPoints: state.arenaPoints + earned };
+        });
+    }
+    /** 云端凭据可晚于离开结算页到达；按本地局号去重补记，避免重试时重复加分或胜场。 */
+    applyVerifiedChallenge(id, points, outcome) {
+        if (!/^arena-\d+$/.test(id) || !Number.isSafeInteger(points) || points < 0 || !['won', 'lost'].includes(outcome))
+            return Promise.reject(Error('Invalid challenge receipt'));
+        return this.update(state => {
+            const prior = state.arenaChallengeSettlements[id];
+            if (prior) {
+                if (prior.points !== points || prior.outcome !== outcome)
+                    throw Error('Challenge receipt changed');
+                return null;
+            }
+            const total = state.arenaPoints + points, wins = state.arenaWins + (outcome === 'won' ? 1 : 0);
+            if (!Number.isSafeInteger(total) || !Number.isSafeInteger(wins) || wins > state.arenaStarts)
+                throw Error('Challenge account overflow');
+            return { ...state, activeArena: state.activeArena?.id === id ? null : state.activeArena, arenaPoints: total, arenaWins: wins,
+                arenaChallengeSettlements: { ...state.arenaChallengeSettlements, [id]: { points, outcome } } };
         });
     }
     /** 每个守擂胜利结算编号只入库一次；首摆/挑战者胜利/守擂失败都不发。 */
@@ -1218,6 +1254,8 @@ exports.PlayerAccount = PlayerAccount;
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.RevivalFlow = void 0;
+/** 复活结算编排：纯接口注入，广告和存档由平台适配器负责。 */
+const EnergyPolicy_1 = require("../Domain/EnergyPolicy");
 class RevivalFlow {
     constructor(ports) {
         this.ports = ports;
@@ -1229,9 +1267,9 @@ class RevivalFlow {
     get balance() { return this.locked ? null : this.ports.balance ? this.ports.balance() : this.balanceValue; }
     get usesResources() { const balance = this.balance; return !!balance && balance.stars >= 1 && balance.energy >= 1; }
     async init() {
-        const value = await this.ports.load() ?? { stars: 0, energy: 5 };
+        const value = await this.ports.load() ?? { stars: 0, energy: EnergyPolicy_1.ENERGY_POLICY.max };
         if (!Number.isSafeInteger(value.stars) || value.stars < 0 || !Number.isSafeInteger(value.energy)
-            || value.energy < 0 || value.energy > 5)
+            || value.energy < 0 || value.energy > EnergyPolicy_1.ENERGY_POLICY.max)
             throw new Error('Invalid revival wallet');
         if (this.active) {
             this.balanceValue = Object.freeze({ ...value });
@@ -2381,6 +2419,14 @@ function findGroupClearingRoute(position) {
     }
     return p.phase === 'Won' ? route : null;
 }
+
+},
+"Game/Domain/EnergyPolicy":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.ENERGY_POLICY = void 0;
+/** 普通关复活与擂台共用同一体力钱包和恢复规则。 */
+exports.ENERGY_POLICY = Object.freeze({ max: 6, recoveryMs: 6 * 60 * 1000 });
 
 },
 "Game/Domain/GameState":function(module,exports,require){
@@ -4464,8 +4510,9 @@ exports.ARENA_PROFILE = exports.ARENA_POLICY = void 0;
 exports.generateArenaLevel = generateArenaLevel;
 const DifficultyProfiles_1 = require("./DifficultyProfiles");
 const GeneratedLevel_1 = require("./GeneratedLevel");
+const EnergyPolicy_1 = require("../Domain/EnergyPolicy");
 /** 首版：180张、10分钟、每局1体力；吃碰杠与8秒连击计分见Domain/ArenaScoring。 */
-exports.ARENA_POLICY = { tiles: 180, roundSeconds: 600, energyMax: 5, entryCost: 1, titleWins: 10 };
+exports.ARENA_POLICY = { tiles: 180, roundSeconds: 600, energyMax: EnergyPolicy_1.ENERGY_POLICY.max, entryCost: 1, titleWins: 10 };
 exports.ARENA_PROFILE = { ...DifficultyProfiles_1.DIFFICULTY_PROFILES[2], tiles: 180 };
 function generateArenaLevel(seed, roundId) {
     const generated = (0, GeneratedLevel_1.generateLevel)(2, seed, exports.ARENA_PROFILE);

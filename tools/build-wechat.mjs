@@ -7,12 +7,12 @@ import { spawnSync } from 'node:child_process';
 const root = path.resolve(import.meta.dirname, '..');
 const local = process.argv.includes('--local-test');
 const serverIndex = process.argv.indexOf('--server');
-const server = serverIndex >= 0 ? process.argv[serverIndex + 1] : process.env.MAJING_RESOURCE_SERVER;
+const config = JSON.parse(fs.readFileSync(path.join(root, 'tools/wechat-build.json')));
+const server = serverIndex >= 0 ? process.argv[serverIndex + 1] : process.env.MAJING_RESOURCE_SERVER || config.server;
 if (!server) throw new Error('请用 --server https://资源域名/版本目录 指定 CDN；本地验证额外传 --local-test。');
 const url = new URL(server);
 if (url.protocol !== 'https:' && !(local && url.protocol === 'http:' && ['localhost','127.0.0.1'].includes(url.hostname))) throw new Error('资源服务器必须使用 HTTPS');
 if (url.search || url.hash || url.username || url.password) throw new Error('资源基础地址不能包含凭证、查询参数或片段');
-const config = JSON.parse(fs.readFileSync(path.join(root, 'tools/wechat-build.json')));
 config.server = server.replace(/\/$/, '');
 if (local) config.outputName = config.taskName = 'resource-wechat-validation';
 const temporary = path.join(root, 'temp/resource-optimization-v1');
@@ -26,6 +26,36 @@ const result = spawnSync(process.env.MAJING_CREATOR ?? '/Applications/Cocos/Crea
     ['--project', root, '--build', 'configPath=' + configFile], { cwd: root, stdio: 'inherit' });
 // Creator 的 CLI 可能以 36 结束；仍须有实际产物并通过后面的完整性与体积检查。
 if (![0,36].includes(result.status) || !fs.existsSync(path.join(destination, 'game.json'))) throw new Error('Creator 构建失败：' + result.status);
+// Creator 自带首屏进度条固定在 NDC y=-0.8，刘海屏和不同长宽比下会偏移。
+// 只替换这段生成代码；Creator 模板变化时直接失败，避免静默产出错位包。
+const firstScreenFile = path.join(destination, 'first-screen.js');
+const firstScreen = fs.readFileSync(firstScreenFile, 'utf8');
+const progressGeometry = /function initProgressVertexBuffer\(\) \{[\s\S]*?\n\}\n\nfunction updateVertexBuffer\(\)/;
+if (!progressGeometry.test(firstScreen)) throw new Error('Creator 首屏进度条结构已变化，请重新检查安全区适配');
+const adaptiveProgress = `function initProgressVertexBuffer() {
+    const info = wx.getSystemInfoSync();
+    const screenWidth = info.screenWidth;
+    const screenHeight = info.screenHeight;
+    const safe = info.safeArea || { left: 0, right: screenWidth, top: 0, bottom: screenHeight };
+    const safeWidth = Math.max(1, safe.right - safe.left);
+    const safeHeight = Math.max(1, safe.bottom - safe.top);
+    const centerX = (safe.left + safe.right) / screenWidth - 1;
+    const centerY = -1 + 2 * (screenHeight - safe.bottom + Math.max(42, safeHeight * 0.07)) / screenHeight;
+    const halfWidth = Math.min(0.5, safeWidth / screenWidth * 0.45);
+    const halfHeight = 8 / screenHeight;
+    const vertices = new Float32Array([
+        centerX + halfWidth, centerY - halfHeight, 1,
+        centerX + halfWidth, centerY + halfHeight, 1,
+        centerX - halfWidth, centerY - halfHeight, 0,
+        centerX - halfWidth, centerY + halfHeight, 0,
+    ]);
+    vertexBufferProgress = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertexBufferProgress);
+    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+}
+
+function updateVertexBuffer()`;
+fs.writeFileSync(firstScreenFile, firstScreen.replace(progressGeometry, adaptiveProgress));
 const projectFile = path.join(destination, 'project.config.json');
 const project = JSON.parse(fs.readFileSync(projectFile));
 project.packOptions ??= {}; project.packOptions.ignore ??= [];

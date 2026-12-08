@@ -3,7 +3,7 @@ import { ResManager } from './ResManager';
 import type { ResourceHandle } from '../Kernel/ResourceCache';
 import { LifecycleScope } from '../Kernel/LifecycleScope';
 import { rollbackCleanups, runCleanups } from '../Kernel/Contracts';
-type Voice = { source: AudioSource; clip: ResourceHandle<AudioClip>; channel: string };
+type Voice = { node: Node; source: AudioSource; clip: ResourceHandle<AudioClip>; channel: string };
 /** Bounded voices; releases on AudioSource.ENDED, independent of game time scaling. */
 export class AudioSystem {
     private static instance = new AudioSystem();
@@ -14,11 +14,14 @@ export class AudioSystem {
     private voices = new Set<Voice>();
     private limit = 16;
     private pendingVoices = 0;
+    private channelTokens = new Map<string, number>();
     private musicToken = 0;
+    private sfxToken = 0;
     private generation = 0;
     private enabled = true;
     private suspended = false;
     private volume = 1;
+    private musicVolume = 1;
     init(root: Node, maxVoices = 16): void {
         if (this.root) throw new Error('Audio already initialized');
         if (!Number.isInteger(maxVoices) || maxVoices < 1) throw new Error('Invalid audio voice limit');
@@ -33,7 +36,7 @@ export class AudioSystem {
         if (token !== this.musicToken || !this.enabled || !scope.isActive || !isValid(root) || clip.released) { clip.release(); return; }
         try { this.stopMusicVoice(); }
         catch (error) { rollbackCleanups(error, 'Music replacement failed', [() => clip.release()]); }
-        const voice = this.createVoice(root, clip, 'music', this.volume, true);
+        const voice = this.createVoice(root, clip, 'music', this.volume * this.musicVolume, true);
         this.music = voice;
         try { if (!this.suspended) voice.source.play(); }
         catch (error) { rollbackCleanups(error, 'Music start rollback failed', [() => this.stopMusicVoice()]); }
@@ -45,20 +48,23 @@ export class AudioSystem {
     }
     stopBGM(): void { ++this.musicToken; this.stopMusicVoice(); }
     async playSound(path: string, options: { bundle?: string; channel?: string; volume?: number } = {}): Promise<boolean> {
-        const root = this.requireRoot(), scope = this.scope, generation = this.generation;
-        if (!this.enabled || this.voices.size + this.pendingVoices >= this.limit) return false;
+        const root = this.requireRoot(), scope = this.scope, generation = this.generation, sfxToken = this.sfxToken, requestedAt = Date.now();
+        const channel = options.channel ?? 'effect', channelToken = this.channelTokens.get(channel) ?? 0;
+        if (!this.enabled || this.suspended || this.voices.size + this.pendingVoices >= this.limit) return false;
         this.pendingVoices++;
         try {
         const clip = await ResManager.Instance.acquire(path, AudioClip, { bundle: options.bundle, scope, timeoutMs: 15000 });
-        if (generation !== this.generation || !this.enabled || !scope.isActive || !isValid(root) || clip.released || this.voices.size >= this.limit) { clip.release(); return false; }
-        const voice = this.createVoice(root, clip, options.channel ?? 'effect', clamp01((options.volume ?? 1) * this.volume), false);
+        if (generation !== this.generation || sfxToken !== this.sfxToken || channelToken !== (this.channelTokens.get(channel) ?? 0)
+            || Date.now() - requestedAt > (channel === 'voice' ? 3000 : 1500)
+            || !this.enabled || this.suspended || !scope.isActive || !isValid(root) || clip.released || this.voices.size >= this.limit) { clip.release(); return false; }
+        const voice = this.createVoice(root, clip, channel, clamp01((options.volume ?? 1) * this.volume), false);
         this.voices.add(voice);
         try {
-            voice.source.node.once(AudioSource.EventType.ENDED, () => this.release(voice));
+            voice.node.once(AudioSource.EventType.ENDED, () => this.release(voice));
             if (!this.suspended) voice.source.play();
         } catch (error) { rollbackCleanups(error, 'Sound start rollback failed', [() => this.release(voice)]); }
         return true;
-        } finally { if (generation === this.generation) this.pendingVoices--; }
+        } finally { if (generation === this.generation && sfxToken === this.sfxToken) this.pendingVoices--; }
     }
     playUISound(path: string, bundle?: string): Promise<boolean> { return this.playSound(path, { bundle, channel: 'ui' }); }
     private release(voice: Voice): void {
@@ -71,18 +77,21 @@ export class AudioSystem {
             node = new Node(loop ? 'Music' : 'Voice'); node.setParent(root);
             source = node.addComponent(AudioSource); source.clip = clip.value;
             source.loop = loop; source.volume = volume;
-            return { source, clip, channel };
+            return { node, source, clip, channel };
         } catch (error) {
             rollbackCleanups(error, 'Audio construction rollback failed', [
-                () => source?.stop(), () => { if (source) source.clip = null; },
-                () => { node?.destroy(); }, () => clip.release(),
+                () => { if (source && isValid(source, true)) source.stop(); },
+                () => { if (source && isValid(source, true)) source.clip = null; },
+                () => { if (node && isValid(node, true)) node.destroy(); }, () => clip.release(),
             ]);
         }
     }
     private cleanupVoice(voice: Voice): void {
         runCleanups('Audio voice cleanup failed', [
-            () => voice.source.stop(), () => { voice.source.clip = null; },
-            () => { voice.source.node.destroy(); }, () => voice.clip.release(),
+            () => { if (isValid(voice.source, true)) voice.source.stop(); },
+            () => { if (isValid(voice.source, true)) voice.source.clip = null; },
+            () => { if (isValid(voice.node, true)) voice.node.destroy(); },
+            () => voice.clip.release(),
         ]);
     }
     setSound(enabled: boolean): void {
@@ -91,25 +100,36 @@ export class AudioSystem {
     }
     setVolume(volume: number): void {
         this.volume = clamp01(volume);
-        if (this.music) this.music.source.volume = this.volume;
+        if (this.music) this.music.source.volume = this.volume * this.musicVolume;
         for (const voice of this.voices) voice.source.volume = this.volume;
     }
-    /** Pauses playback without releasing clips or changing the user's mute choice. */
+    setMusicVolume(volume: number): void {
+        this.musicVolume = clamp01(volume);
+        if (this.music && isValid(this.music.source, true)) this.music.source.volume = this.volume * this.musicVolume;
+    }
+    /** Pauses BGM and discards short cues so stale sounds do not replay after an ad or app resume. */
     setSuspended(paused: boolean): void {
         if (this.suspended === paused) return;
         this.suspended = paused;
-        const voices = [...(this.music ? [this.music] : []), ...Array.from(this.voices)];
-        runCleanups('Audio suspension failed', voices.map(voice => () => { if (paused) voice.source.pause(); else if (this.enabled) voice.source.play(); }));
+        if (paused) this.stopAllSfx();
+        if (this.music) {
+            if (paused) this.music.source.pause();
+            else if (this.enabled) this.music.source.play();
+        }
     }
     stopChannel(channel: string): void {
+        this.channelTokens.set(channel, (this.channelTokens.get(channel) ?? 0) + 1);
         runCleanups('Audio channel cleanup failed', Array.from(this.voices).filter(voice => voice.channel === channel).map(voice => () => this.release(voice)));
     }
     stopAllSfx(): void {
+        ++this.sfxToken;
+        this.pendingVoices = 0;
         runCleanups('Sound collection cleanup failed', Array.from(this.voices).map(voice => () => this.release(voice)));
     }
     dispose(): void {
         const music = this.music, voices = Array.from(this.voices), scope = this.scope;
         this.music = undefined; this.voices.clear(); this.root = undefined;
+        this.channelTokens.clear();
         ++this.musicToken; ++this.generation; this.pendingVoices = 0; this.suspended = false;
         runCleanups('Audio system cleanup failed', [
             () => { if (music) this.cleanupVoice(music); },

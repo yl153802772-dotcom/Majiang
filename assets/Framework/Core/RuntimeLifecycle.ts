@@ -7,6 +7,7 @@ import { AudioSystem } from './AudioSystem';
 export interface RuntimeLifecycleOptions {
     readonly pauses?: PauseController;
     readonly audio?: AudioSystem;
+    readonly shouldSuspendAudio?: (reasons: readonly string[]) => boolean;
     readonly flush?: () => Promise<void>;
     readonly onError?: (error: unknown) => void;
 }
@@ -37,7 +38,9 @@ export class RuntimeLifecycle {
     private apply(): void {
         if (this.pauses.isPaused) this.releaseTimer ??= TimerManager.Instance.holdPause('runtime');
         else { const release = this.releaseTimer; this.releaseTimer = undefined; release?.(); }
-        this.options.audio?.setSuspended(this.pauses.isPaused);
+        this.options.audio?.setSuspended(this.options.shouldSuspendAudio
+            ? this.options.shouldSuspendAudio(this.pauses.snapshot.reasons)
+            : this.pauses.isPaused);
     }
     setBackground(hidden: boolean): void {
         if (!this.scope?.isActive) return;

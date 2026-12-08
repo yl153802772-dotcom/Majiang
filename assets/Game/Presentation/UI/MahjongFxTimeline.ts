@@ -31,6 +31,11 @@ export const COMBO_FX_SECONDS: Readonly<Record<ComboFxKind, number>> = {
     kong:FX_CHOREOGRAPHY.kong.settle+.60+FX_CHOREOGRAPHY.kong.release,
     hu:FX_CHOREOGRAPHY.hu.settle+.60+FX_CHOREOGRAPHY.hu.release,
 };
+export function crossedComboContact(kind: ComboFxKind, age: number, elapsed: number): boolean {
+    const contact = FX_CHOREOGRAPHY[kind].contact;
+    return Number.isFinite(age) && Number.isFinite(elapsed) && elapsed > 0
+        && age < contact && age + elapsed >= contact && age + elapsed < COMBO_FX_SECONDS[kind];
+}
 export function sampleComboFx(kind:ComboFxKind,time:number){
     const l=FX_CHOREOGRAPHY[kind],age=Math.max(0,time),holdEnd=l.settle+.60;
     const t=age-Math.max(0,Math.min(.60,age-l.settle));

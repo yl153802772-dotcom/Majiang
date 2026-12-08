@@ -1,4 +1,5 @@
 /** 复活结算编排：纯接口注入，广告和存档由平台适配器负责。 */
+import { ENERGY_POLICY } from '../Domain/EnergyPolicy';
 export interface RevivalBalance { readonly stars: number; readonly energy: number; }
 export type RevivalAdStatus = 'completed' | 'canceled' | 'failed' | 'unsupported' | 'requested';
 export interface RevivalTarget {
@@ -24,9 +25,9 @@ export class RevivalFlow {
     get usesResources(): boolean { const balance=this.balance;return !!balance && balance.stars >= 1 && balance.energy >= 1; }
 
     async init(): Promise<void> {
-        const value = await this.ports.load() ?? { stars: 0, energy: 5 };
+        const value = await this.ports.load() ?? { stars: 0, energy: ENERGY_POLICY.max };
         if (!Number.isSafeInteger(value.stars) || value.stars < 0 || !Number.isSafeInteger(value.energy)
-            || value.energy < 0 || value.energy > 5) throw new Error('Invalid revival wallet');
+            || value.energy < 0 || value.energy > ENERGY_POLICY.max) throw new Error('Invalid revival wallet');
         if (this.active) { this.balanceValue = Object.freeze({ ...value }); this.locked=false; }
     }
 
