@@ -1,5 +1,7 @@
-/** 中文注释：无限关卡的可调初值，不把牌数等同于解题难度。上限只能是108的1～3副。 */
-export const LEVEL_POLICY={maxTiles:324,roundSeconds:360,version:'endless-v10'} as const;
+import { LEGACY_NORMAL_ROUND_SECONDS, MAX_NORMAL_ROUND_SECONDS } from '../Domain/RoundTiming';
+
+/** 中文注释：无限关卡的可调初值，不把牌数等同于解题难度。roundSeconds仅为无generation旧关兼容值。 */
+export const LEVEL_POLICY={maxTiles:324,roundSeconds:LEGACY_NORMAL_ROUND_SECONDS,maxRoundSeconds:MAX_NORMAL_ROUND_SECONDS,version:'endless-v10'} as const;
 export interface DifficultyProfile {readonly tier:number;readonly tiles:number;readonly gapRatio:number;readonly backRatio:number;readonly edgeRatio:number;readonly scatter:number;readonly angle:number;}
 export const DIFFICULTY_PROFILES:readonly DifficultyProfile[]=[
  {tier:0,tiles:48,gapRatio:0,backRatio:0,edgeRatio:0,scatter:.15,angle:24},
@@ -20,7 +22,7 @@ export function chooseDifficulty(level:number,history:readonly CompletionMetric[
  const base=Math.min(4,Math.floor(index/20)+wave[index%10]);
  const recent=history.filter(h=>h.level>1).slice(-3),pace=recent.map(h=>h.seconds/Math.max(1,h.moves));
  // 中文注释：比较每次有效取牌的用时；仅同档有效完成样本，至少三局且两次明显偏离才调一档。
- const comparable=recent.length===3&&recent.every(h=>h.tier===base&&h.seconds>0&&h.seconds<=360&&h.moves>0);
+ const comparable=recent.length===3&&recent.every(h=>h.tier===base&&h.seconds>0&&h.seconds<=LEVEL_POLICY.maxRoundSeconds&&h.moves>0);
  const offset=comparable?(pace.filter(p=>p<1.8).length>=2?1:pace.filter(p=>p>5).length>=2?-1:0):0;
  const p=DIFFICULTY_PROFILES[Math.max(0,Math.min(4,base+offset))];
  return{...p,tiles:Math.min(p.tiles,maxTiles),scatter:Math.min(1,p.scatter+Math.min(.12,index*.008))};

@@ -381,6 +381,7 @@ class GameSession {
         }
         this.level = deepFreeze(cloneLevel(options.level));
         this.nextSessionId = options.nextSessionId;
+        this.recordArenaTrace = options.recordArenaTrace === true;
         this.nextLevelFactory = options.nextLevel;
         this.onSubscriberError = options.onSubscriberError;
         this.sessionId = this.allocateSessionId('');
@@ -403,11 +404,11 @@ class GameSession {
         this.listeners.add(listener);
         return () => { this.listeners.delete(listener); };
     }
-    /** 只读审计副本；拒绝命令不记录，起局配置由云端种子重建，不允许客户端上传替换关卡。 */
+    /** 仅旧版兼容夹具使用；正式对局不逐帧复制命令。 */
     getArenaTrace() { return this.cloudTrace.map(c => JSON.parse(JSON.stringify(c))); }
     dispatch(command) {
         const result = this.applyCommand(command);
-        if (result.accepted) {
+        if (this.recordArenaTrace && result.accepted) {
             if (command.kind === 'start-round' || command.kind === 'restart' || command.kind === 'next-level')
                 this.cloudTrace = [];
             else if (this.context.mode === 'arena')
@@ -1017,13 +1018,21 @@ Object.defineProperty(exports, "__esModule", { value: true });
 "Game/Application/PlayerAccount":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.PlayerAccount = exports.ARENA_RETRY_COST = void 0;
+exports.PlayerAccount = exports.ARENA_RETRY_COST = exports.MAX_STARS = void 0;
 const ArenaRewards_1 = require("../Domain/ArenaRewards");
 const EnergyPolicy_1 = require("../Domain/EnergyPolicy");
 const INTERVAL = EnergyPolicy_1.ENERGY_POLICY.recoveryMs;
 const LEGACY_INTERVAL = 15 * 60 * 1000;
+exports.MAX_STARS = 5;
 function checkClock(now) { if (!Number.isFinite(now) || now < 0)
     throw new Error('Invalid account clock'); }
+function rewardDay(now) {
+    checkClock(now);
+    const day = Math.floor((now + 8 * 60 * 60 * 1000) / (24 * 60 * 60 * 1000));
+    if (!Number.isSafeInteger(day))
+        throw Error('Invalid reward day');
+    return day;
+}
 exports.ARENA_RETRY_COST = Object.freeze({ stars: 1, energy: 1 });
 function entryCost(payment) {
     if (payment === 'retry-resources')
@@ -1036,7 +1045,7 @@ function entryCost(payment) {
 }
 function refundEntry(state, ticket, now) {
     const cost = entryCost(ticket.payment ?? 'entry');
-    const stars = state.balance.stars + cost.stars;
+    const stars = Math.min(exports.MAX_STARS, state.balance.stars + cost.stars);
     if (!Number.isSafeInteger(stars))
         throw Error('Invalid refund balance');
     return changedBalance(state, { stars, energy: Math.min(EnergyPolicy_1.ENERGY_POLICY.max, state.balance.energy + cost.energy) }, now);
@@ -1076,18 +1085,22 @@ class PlayerAccount {
     secondsToEnergy(now) {
         return this.state?.energyRecoveryAt == null ? null : Math.max(0, Math.ceil((this.state.energyRecoveryAt - now) / 1000));
     }
-    async init(now) {
+    async init(now, completedNormalLevel = 0) {
         checkClock(now);
+        if (!Number.isSafeInteger(completedNormalLevel) || completedNormalLevel < 0)
+            throw Error('Invalid normal progress');
         const raw = await this.ports.load();
         const balance = raw?.balance ?? { stars: 0, energy: EnergyPolicy_1.ENERGY_POLICY.max };
         if (!validBalance(balance) || raw && raw.version !== 2 && raw.version !== 1)
             throw new Error('Invalid player account');
         if (raw?.energyRecoveryIntervalMs !== undefined && raw.energyRecoveryIntervalMs !== INTERVAL)
             throw Error('Invalid energy policy');
-        let next = raw?.version === 2 ? { ...raw, energyRecoveryIntervalMs: INTERVAL, arenaPoints: raw.arenaPoints ?? 0, arenaChallengeSettlements: raw.arenaChallengeSettlements ?? {}, toolInventory: raw.toolInventory ?? (0, ArenaRewards_1.emptyArenaToolInventory)(), arenaDefenseRewards: raw.arenaDefenseRewards ?? {} } : {
+        let next = raw?.version === 2 ? { ...raw, energyRecoveryIntervalMs: INTERVAL, arenaIntroPlayed: raw.arenaIntroPlayed ?? ((raw.arenaStarts ?? 0) > (raw.activeArena?.status === 'loading' ? 1 : 0)), dailyNormalMeldDay: raw.dailyNormalMeldDay ?? null, rewardedNormalLevel: raw.rewardedNormalLevel ?? completedNormalLevel, arenaPoints: raw.arenaPoints ?? 0, arenaChallengeSettlements: raw.arenaChallengeSettlements ?? {}, toolInventory: raw.toolInventory ?? (0, ArenaRewards_1.emptyArenaToolInventory)(), arenaDefenseRewards: raw.arenaDefenseRewards ?? {} } : {
             version: 2, balance, energyRecoveryAt: balance.energy < EnergyPolicy_1.ENERGY_POLICY.max ? now + INTERVAL : null, energyRecoveryIntervalMs: INTERVAL,
-            arenaStarts: 0, arenaWins: 0, arenaPoints: 0, arenaChallengeSettlements: {}, toolInventory: (0, ArenaRewards_1.emptyArenaToolInventory)(), arenaDefenseRewards: {}, activeArena: null,
+            arenaIntroPlayed: false, dailyNormalMeldDay: null, rewardedNormalLevel: completedNormalLevel, arenaStarts: 0, arenaWins: 0, arenaPoints: 0, arenaChallengeSettlements: {}, toolInventory: (0, ArenaRewards_1.emptyArenaToolInventory)(), arenaDefenseRewards: {}, activeArena: null,
         };
+        if (next.balance.stars > exports.MAX_STARS)
+            next = { ...next, balance: { ...next.balance, stars: exports.MAX_STARS } };
         if (raw?.version === 2 && raw.energyRecoveryIntervalMs === undefined) {
             // 旧5点钱包每15分钟恢复：保留已等待时间，并让原满5点开始补第6点。
             const oldAt = next.energyRecoveryAt;
@@ -1098,7 +1111,8 @@ class PlayerAccount {
             next = { ...next, energyRecoveryAt: now + INTERVAL };
         if (next.balance.energy === EnergyPolicy_1.ENERGY_POLICY.max && next.energyRecoveryAt !== null)
             next = { ...next, energyRecoveryAt: null };
-        if (![next.arenaStarts, next.arenaWins, next.arenaPoints].every(n => Number.isSafeInteger(n) && n >= 0)
+        if (typeof next.arenaIntroPlayed !== 'boolean' || next.dailyNormalMeldDay !== null && (!Number.isSafeInteger(next.dailyNormalMeldDay) || next.dailyNormalMeldDay < 0)
+            || ![next.rewardedNormalLevel, next.arenaStarts, next.arenaWins, next.arenaPoints].every(n => Number.isSafeInteger(n) && n >= 0)
             || next.arenaWins > next.arenaStarts || next.energyRecoveryAt !== null && (!Number.isFinite(next.energyRecoveryAt) || next.energyRecoveryAt < 0))
             throw new Error('Invalid arena account');
         if (!ArenaRewards_1.ARENA_REWARD_TOOLS.every(tool => Number.isSafeInteger(next.toolInventory[tool]) && next.toolInventory[tool] >= 0)
@@ -1115,6 +1129,11 @@ class PlayerAccount {
             if (ticket.status === 'loading')
                 next = refundEntry(next, ticket, now);
             next = { ...next, activeArena: null };
+        }
+        if (raw?.version === 2 && raw.rewardedNormalLevel !== undefined && completedNormalLevel > next.rewardedNormalLevel) {
+            // 新版钱包已有领取游标：进度先写成功而奖励写失败时，重启后补齐未到账的新关奖励。
+            const gain = Math.min(exports.MAX_STARS - next.balance.stars, completedNormalLevel - next.rewardedNormalLevel);
+            next = { ...next, rewardedNormalLevel: completedNormalLevel, balance: { ...next.balance, stars: next.balance.stars + gain } };
         }
         next = recovered(next, now);
         if (!this.active)
@@ -1147,13 +1166,17 @@ class PlayerAccount {
     }
     async setBalance(balance, expected, now) {
         checkClock(now);
-        if (!validBalance(balance))
+        if (!validBalance(balance) || balance.stars > exports.MAX_STARS)
             throw new Error('Invalid balance mutation');
         const ok = await this.update(state => {
             if (expected && (expected.stars !== state.balance.stars || expected.energy !== state.balance.energy)) {
                 // 退费与自然恢复并发时合并恢复量；同一笔星星已经退回则拒绝重复退款。
                 if (balance.stars === expected.stars + 1 && balance.energy === expected.energy + 1 && state.balance.stars === expected.stars)
-                    return changedBalance(state, { stars: balance.stars, energy: Math.min(EnergyPolicy_1.ENERGY_POLICY.max, state.balance.energy + 1) }, now);
+                    return changedBalance(state, { stars: Math.min(exports.MAX_STARS, balance.stars), energy: Math.min(EnergyPolicy_1.ENERGY_POLICY.max, state.balance.energy + 1) }, now);
+                // 扣费后获得一颗星星：余额已到退款目标，只补回尚未退还的体力。
+                if (balance.stars === expected.stars + 1 && balance.energy === expected.energy + 1
+                    && state.balance.stars === balance.stars && state.balance.energy === expected.energy)
+                    return changedBalance(state, { stars: state.balance.stars, energy: Math.min(EnergyPolicy_1.ENERGY_POLICY.max, state.balance.energy + 1) }, now);
                 return null;
             }
             return changedBalance(state, balance, now);
@@ -1173,6 +1196,27 @@ class PlayerAccount {
         checkClock(now);
         return this.update(state => state.balance.energy >= EnergyPolicy_1.ENERGY_POLICY.max ? null : changedBalance(state, { ...state.balance, energy: state.balance.energy + 1 }, now));
     }
+    grantNormalDailyMeld(now) {
+        const day = rewardDay(now);
+        let result = 'duplicate';
+        return this.update(state => {
+            if (state.dailyNormalMeldDay !== null && day <= state.dailyNormalMeldDay)
+                return null;
+            result = state.balance.stars >= exports.MAX_STARS ? 'capped' : 'awarded';
+            return { ...state, dailyNormalMeldDay: day, balance: { ...state.balance, stars: Math.min(exports.MAX_STARS, state.balance.stars + 1) } };
+        }).then(() => result);
+    }
+    grantNormalClear(level) {
+        if (!Number.isSafeInteger(level) || level < 1)
+            return Promise.reject(Error('Invalid normal level'));
+        let result = 'duplicate';
+        return this.update(state => {
+            if (level <= state.rewardedNormalLevel)
+                return null;
+            result = state.balance.stars >= exports.MAX_STARS ? 'capped' : 'awarded';
+            return { ...state, rewardedNormalLevel: level, balance: { ...state.balance, stars: Math.min(exports.MAX_STARS, state.balance.stars + 1) } };
+        }).then(() => result);
+    }
     async reserveArena(seed, now, payment = 'entry') {
         checkClock(now);
         if (!Number.isInteger(seed))
@@ -1181,7 +1225,8 @@ class PlayerAccount {
         let ticket = null;
         const ok = await this.update(current => {
             const state = recovered(current, now);
-            if (state.balance.energy < cost.energy || state.balance.stars < cost.stars || state.activeArena || state.arenaStarts >= Number.MAX_SAFE_INTEGER)
+            // 首局优惠只在真正开局后消耗；回大厅、暂停重开或重启应用都不能再用 entry 绕过星星。
+            if (payment === 'entry' && state.arenaIntroPlayed || state.balance.energy < cost.energy || state.balance.stars < cost.stars || state.activeArena || state.arenaStarts >= Number.MAX_SAFE_INTEGER)
                 return null;
             ticket = { id: 'arena-' + (state.arenaStarts + 1), seed, status: 'loading', ...(payment === 'entry' ? {} : { payment }) };
             return { ...changedBalance(state, { stars: state.balance.stars - cost.stars, energy: state.balance.energy - cost.energy }, now), arenaStarts: state.arenaStarts + 1, activeArena: ticket };
@@ -1190,7 +1235,7 @@ class PlayerAccount {
     }
     confirmArena(id) {
         return this.update(state => state.activeArena?.id === id && state.activeArena.status === 'loading'
-            ? { ...state, activeArena: { ...state.activeArena, status: 'playing' } } : null);
+            ? { ...state, arenaIntroPlayed: true, activeArena: { ...state.activeArena, status: 'playing' } } : null);
     }
     cancelLoading(id, now) {
         checkClock(now);

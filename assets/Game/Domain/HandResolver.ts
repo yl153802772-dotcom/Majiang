@@ -7,6 +7,7 @@ import { cardsEqual } from './CardTypes';
 import type { Card } from './CardTypes';
 import type { BlockID } from './BlockTypes';
 import { chooseCandidate, enumerateCandidates } from './CombinationResolver';
+import type { PairAcceptance } from './CombinationResolver';
 import { deriveGroupState } from './GameState';
 import type {
     BlockLocation,
@@ -163,7 +164,7 @@ function candidateShapeValid(candidate: MatchCandidate): boolean {
 }
 
 /** 执行一次合法组合；返回新状态，不修改传入 position 或关卡定义。 */
-export function applyCombination(position: RulesPosition, candidate: MatchCandidate): HandStep {
+export function applyCombination(position: RulesPosition, candidate: MatchCandidate, acceptPair?: PairAcceptance): HandStep {
     if (position.phase === 'Won' || position.phase === 'Lost') {
         throw new Error(`applyCombination: phase ${position.phase} does not accept combinations`);
     }
@@ -175,7 +176,8 @@ export function applyCombination(position: RulesPosition, candidate: MatchCandid
     }
     if (!candidateShapeValid(candidate)) throw new Error('applyCombination: malformed candidate');
 
-    const legalCandidates = Array.from(enumerateCandidates(position));
+    const legalCandidates = Array.from(enumerateCandidates(position)).filter(entry =>
+        entry.kind !== 'pair' || !acceptPair || acceptPair(position, entry));
     const legal = legalCandidates.find(entry => sameCandidate(entry, candidate));
     if (!legal) throw new Error('applyCombination: candidate is not legal for the current position');
     if (position.phase === 'Tenpai' && legal.kind !== 'pair' &&
@@ -205,6 +207,7 @@ export function applyCombination(position: RulesPosition, candidate: MatchCandid
     } else if (position.phase === 'Collecting' && melds.length === 4) {
         // 第四副进入计番区后立即检查底槽既有合法将牌；同一比较器选择最新候选。
         const tentative: RulesPosition = {
+            ...position,
             phase: 'Tenpai',
             blocks,
             groups: position.groups,
@@ -212,7 +215,7 @@ export function applyCombination(position: RulesPosition, candidate: MatchCandid
             melds,
             logicalLocks: position.logicalLocks,
         };
-        const latestPair = chooseCandidate(tentative, null);
+        const latestPair = chooseCandidate(tentative, null, undefined, acceptPair);
         if (latestPair !== null && latestPair.kind === 'pair') {
             const pairIds = new Set<BlockID>(candidateIds(latestPair));
             blocks = withLocation(blocks, pairIds, 'pair');
@@ -240,31 +243,21 @@ export function applyCombination(position: RulesPosition, candidate: MatchCandid
     return { next, combination: legal, counted, winningHand };
 }
 
-/**
- * 双块将的原始同组残块：只按真实 GroupID 找同组另一个 Block。
- * 仅 board/buffer 进入清单；meld/pair/removed 或其他组不处理。
- * 该函数不修改 position，不参与番型/目标/手牌计数。
- */
+/** 已作将双块与原组伙伴共同组成真实碰/杠时整组收尾，不能仅凭同组关系删牌。 */
 export function selectPairCleanupTargets(
     position: RulesPosition,
     pair: PairRecord,
 ): readonly PairCleanupRecord[] {
     if (pair.pairKind !== 'doubleBlock') return [];
-    const pairBlockId = pair.blockIds[0];
-    const pairBlock = position.blocks.find(block => block.definition.id === pairBlockId);
-    if (!pairBlock || pairBlock.location !== 'pair') return [];
-    if (pairBlock.definition.kind !== 'identicalPair') return [];
-    const group = position.groups.find(entry => entry.definition.id === pairBlock.definition.groupId);
-    if (!group || group.definition.blockIds.length !== 2) return [];
-    const partnerId = group.definition.blockIds.find(blockId => blockId !== pairBlockId);
-    if (!partnerId) return [];
+    const source = position.blocks.find(block => block.definition.id === pair.blockIds[0]);
+    if (!source || source.location !== 'pair' || source.definition.kind !== 'identicalPair'
+        || !source.definition.cards.every(card => cardsEqual(card, pair.cards[0]))) return [];
+    const group = position.groups.find(entry => entry.definition.id === source.definition.groupId);
+    const partnerId = group?.definition.blockIds.find(id => id !== source.definition.id);
     const partner = position.blocks.find(block => block.definition.id === partnerId);
-    if (!partner) return [];
-    if (partner.location !== 'board' && partner.location !== 'buffer') return [];
-    return [{
-        sourceGroupId: pairBlock.definition.groupId,
-        blockId: partner.definition.id,
-        previousLocation: partner.location,
-        cards: Array.from(partner.definition.cards, copyCard),
-    }];
+    if (!partner || (partner.location !== 'board' && partner.location !== 'buffer')) return [];
+    // 将牌是两张同面，因此伙伴只有同面单块/同面双块才能与其合成3张碰/4张杠。
+    if (!partner.definition.cards.every(card => cardsEqual(card, pair.cards[0]))) return [];
+    return [{ sourceGroupId: source.definition.groupId, blockId: partner.definition.id,
+        previousLocation: partner.location, cards: Array.from(partner.definition.cards, copyCard) }];
 }

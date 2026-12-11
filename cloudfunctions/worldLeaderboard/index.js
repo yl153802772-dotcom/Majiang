@@ -2,8 +2,11 @@
 const cloud = require('wx-server-sdk');
 cloud.init({env:cloud.DYNAMIC_CURRENT_ENV});
 const db=cloud.database(),scores=db.collection('world_scores');
+// 中文注释：协议上限与客户端、开放数据域一致；本常量不参与历史 score 编码。
+const NORMAL_LEADERBOARD_MAX_SECONDS=840;
+// 中文注释：360 保留为历史排序偏移。最大用时 840 < 关卡权重 1000，仍保证关卡优先。
 const scoreOf=(level,seconds)=>level*1000+360-seconds;
-const valid=(level,seconds)=>Number.isSafeInteger(level)&&level>=1&&level<=1000000&&Number.isInteger(seconds)&&seconds>=0&&seconds<=360;
+const valid=(level,seconds)=>Number.isSafeInteger(level)&&level>=1&&level<=1000000&&Number.isInteger(seconds)&&seconds>=0&&seconds<=NORMAL_LEADERBOARD_MAX_SECONDS;
 const publicRow=(row,rank,self=false)=>({rank,level:row.level,seconds:row.seconds,name:row.nickname||'玩家'+row._id.slice(-4),avatarUrl:row.avatarUrl||'',self});
 const validProfile=profile=>profile&&typeof profile.nickname==='string'&&profile.nickname.trim().length>0&&
   [...profile.nickname.trim()].length<=16&&typeof profile.avatarUrl==='string'&&profile.avatarUrl.length<=512&&

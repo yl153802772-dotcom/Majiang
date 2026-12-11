@@ -93,13 +93,15 @@ await test('180张、600秒、六格、每次不同种子，十个种子的完�
   assert.equal(s.getSnapshot().phase,'Won');assert.equal(s.dispatch({kind:'next-level',sessionId:s.getSnapshot().sessionId}).accepted,false);
  }
 });
-await test('擂台10分钟超时进入失败、普通关仍6分钟、切换不污染普通关定义',()=>{
+await test('擂台10分钟、普通教学关3分钟，切换与超时不污染普通关定义',()=>{
  const normal=generateLevel(1,7).level,arena=generateArenaLevel(9,'arena-1').level;
- const s=new GameSession({level:normal,nextSessionId:()=>`switch-${++serial}`});assert.equal(s.getSnapshot().roundSeconds,360);
+ const s=new GameSession({level:normal,nextSessionId:()=>`switch-${++serial}`});assert.equal(s.getSnapshot().roundSeconds,180);assert.equal(s.getSnapshot().remainingSeconds,180);
  let r=s.dispatch({kind:'start-round',sessionId:s.getSnapshot().sessionId,mode:'arena',roundId:'arena-1',level:normal});assert.equal(r.accepted,false);assert.equal(s.getSnapshot().mode,'normal');
  r=s.dispatch({kind:'start-round',sessionId:s.getSnapshot().sessionId,mode:'arena',roundId:'arena-1',level:arena});assert.equal(r.accepted,true);
- s.dispatch({kind:'advance-time',sessionId:s.getSnapshot().sessionId,elapsedMs:599999});assert.equal(s.getSnapshot().remainingSeconds,1);
+ s.dispatch({kind:'advance-time',sessionId:s.getSnapshot().sessionId,elapsedMs:s.getSnapshot().roundSeconds*1000-1});assert.equal(s.getSnapshot().remainingSeconds,1);
  s.dispatch({kind:'advance-time',sessionId:s.getSnapshot().sessionId,elapsedMs:1});assert.equal(s.getSnapshot().terminal.reason,'time-expired');
- r=s.dispatch({kind:'start-round',sessionId:s.getSnapshot().sessionId,mode:'normal',roundId:'normal-1',level:normal});assert.equal(r.accepted,true);assert.equal(r.snapshot.remainingSeconds,360);assert.equal(r.snapshot.audit.totalTileCount,14);
+ r=s.dispatch({kind:'start-round',sessionId:s.getSnapshot().sessionId,mode:'normal',roundId:'normal-1',level:normal});assert.equal(r.accepted,true);assert.equal(r.snapshot.roundSeconds,180);assert.equal(r.snapshot.remainingSeconds,180);assert.equal(r.snapshot.audit.totalTileCount,14);
+ r=s.dispatch({kind:'advance-time',sessionId:s.getSnapshot().sessionId,elapsedMs:s.getSnapshot().roundSeconds*1000-1});assert.equal(r.accepted,true);assert.equal(r.snapshot.remainingSeconds,1);assert.equal(r.snapshot.terminal,null);
+ r=s.dispatch({kind:'advance-time',sessionId:s.getSnapshot().sessionId,elapsedMs:1});assert.equal(r.accepted,true);assert.equal(r.snapshot.terminal.reason,'time-expired');
 });
 console.log(JSON.stringify({arenaChecks:checks,completeArenaSeeds:10,scoringRegression:'tools/check-arena-scoring.mjs'}));

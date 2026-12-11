@@ -5,6 +5,7 @@
 
 import { canSelect } from './BoardRules';
 import { enumerateCandidates } from './CombinationResolver';
+import type { PairAcceptance } from './CombinationResolver';
 import { bufferCapacityOf } from './GameState';
 import type { BlockID } from './BlockTypes';
 import type { RuleBlock, RulesPosition, SelectionProbe, TerminalState } from './GameState';
@@ -38,7 +39,7 @@ export function canVirtualInsert(position: RulesPosition, blockId: BlockID): Sel
 }
 
 /** 纯终局推导：不清理 UI、不等待动画、不修改输入。 */
-export function evaluateTerminal(position: RulesPosition,includeStalled=true): {
+export function evaluateTerminal(position: RulesPosition,includeStalled=true,acceptPair?: PairAcceptance): {
     readonly terminal: TerminalState;
     readonly stalled: boolean;
 } {
@@ -54,9 +55,13 @@ export function evaluateTerminal(position: RulesPosition,includeStalled=true): {
         };
     }
 
-    const candidates = enumerateCandidates(position);
+    const candidates = enumerateCandidates(position).filter(candidate =>
+        candidate.kind !== 'pair' || !acceptPair || acceptPair(position, candidate));
     const hasRescue = (): boolean => {
-        for (const block of boardBlocks) {
+        // 先检查最上层；从数组首部的底层牌逐张计算遮挡会放大324张开局预演的耗时。
+        const ordered = boardBlocks.slice().sort((a, b) =>
+            (b.placement.pile?.depth ?? b.placement.layer) - (a.placement.pile?.depth ?? a.placement.layer));
+        for (const block of ordered) {
             if (canVirtualInsert(position, block.definition.id).legal) return true;
         }
         return false;
@@ -69,6 +74,11 @@ export function evaluateTerminal(position: RulesPosition,includeStalled=true): {
             terminal: { outcome: 'Lost', reason: 'full-buffer-stable' },
             stalled: false,
         };
+    }
+
+    // 生成关若既不能凑副也无法再取牌，立即结束本局，避免单张孤牌永久停在进行中。
+    if (position.inventory && candidates.length === 0 && !hasRescue()) {
+        return { terminal: { outcome: 'Lost', reason: 'no-legal-moves' }, stalled: false };
     }
 
     const stalled = includeStalled && occupied < capacity && candidates.length === 0 && !hasRescue();

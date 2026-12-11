@@ -2281,6 +2281,17 @@
           "yOffset": 8,
           "xAdvance": 48
         },
+        "21151": {
+          "rect": {
+            "x": 56,
+            "y": 358,
+            "width": 52,
+            "height": 52
+          },
+          "xOffset": -2,
+          "yOffset": 8,
+          "xAdvance": 48
+        },
         "21169": {
           "rect": {
             "x": 1125,
@@ -2344,6 +2355,17 @@
             "height": 52
           },
           "xOffset": 1,
+          "yOffset": 8,
+          "xAdvance": 48
+        },
+        "21495": {
+          "rect": {
+            "x": 2,
+            "y": 358,
+            "width": 52,
+            "height": 52
+          },
+          "xOffset": -2,
           "yOffset": 8,
           "xAdvance": 48
         },
@@ -2424,10 +2446,32 @@
           "yOffset": 9,
           "xAdvance": 48
         },
+        "24320": {
+          "rect": {
+            "x": 217,
+            "y": 358,
+            "width": 52,
+            "height": 51
+          },
+          "xOffset": -2,
+          "yOffset": 9,
+          "xAdvance": 48
+        },
         "24433": {
           "rect": {
             "x": 1828,
             "y": 177,
+            "width": 52,
+            "height": 52
+          },
+          "xOffset": -2,
+          "yOffset": 8,
+          "xAdvance": 48
+        },
+        "24453": {
+          "rect": {
+            "x": 163,
+            "y": 358,
             "width": 52,
             "height": 52
           },
@@ -2529,6 +2573,17 @@
             "y": 238,
             "width": 52,
             "height": 52
+          },
+          "xOffset": -2,
+          "yOffset": 8,
+          "xAdvance": 48
+        },
+        "25918": {
+          "rect": {
+            "x": 271,
+            "y": 358,
+            "width": 52,
+            "height": 53
           },
           "xOffset": -2,
           "yOffset": 8,
@@ -2884,6 +2939,17 @@
           },
           "xOffset": -2,
           "yOffset": 8,
+          "xAdvance": 48
+        },
+        "33021": {
+          "rect": {
+            "x": 110,
+            "y": 358,
+            "width": 51,
+            "height": 53
+          },
+          "xOffset": -2,
+          "yOffset": 7,
           "xAdvance": 48
         },
         "33457": {

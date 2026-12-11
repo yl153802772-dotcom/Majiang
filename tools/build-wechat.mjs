@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { makeWechatStartupSplash } from './wechat-startup-splash.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const local = process.argv.includes('--local-test');
@@ -55,7 +56,8 @@ const adaptiveProgress = `function initProgressVertexBuffer() {
 }
 
 function updateVertexBuffer()`;
-fs.writeFileSync(firstScreenFile, firstScreen.replace(progressGeometry, adaptiveProgress));
+fs.writeFileSync(firstScreenFile, makeWechatStartupSplash(firstScreen.replace(progressGeometry, adaptiveProgress)));
+fs.copyFileSync(path.join(root, 'tools/wechat-splash/mascot.png'), path.join(destination, 'splash-mascot.png'));
 const projectFile = path.join(destination, 'project.config.json');
 const project = JSON.parse(fs.readFileSync(projectFile));
 project.packOptions ??= {}; project.packOptions.ignore ??= [];
@@ -69,4 +71,6 @@ const files = walk(path.join(destination, 'remote')).map(file => ({ file: path.r
 fs.writeFileSync(path.join(temporary, 'remote-manifest.json'), JSON.stringify({ server: config.server, localTestOnly: local, files }, null, 2));
 const check = spawnSync(process.execPath, ['tools/check-wechat-packages.mjs', destination], { cwd: root, stdio: 'inherit' });
 if (check.status !== 0) throw new Error('分包验证未通过');
+const splashCheck=spawnSync(process.execPath,['tools/check-wechat-startup-splash.mjs',destination],{cwd:root,stdio:'inherit'});
+if(splashCheck.status!==0)throw new Error('微信首屏验证未通过');
 console.log(local ? '本机验证构建完成；不能作为线上 CDN 验收。' : '构建验证通过；上传 remote/ 后再进行微信真机下载验收。');

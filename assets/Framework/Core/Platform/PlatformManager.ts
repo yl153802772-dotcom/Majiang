@@ -2,7 +2,7 @@ import { sys } from 'cc';
 import { FrameworkError, runCleanups } from '../../Kernel/Contracts';
 import { asyncOperation } from '../../Kernel/AsyncOperation';
 import type { LifecycleScope } from '../../Kernel/LifecycleScope';
-export type CapabilityResult = { status: 'completed' | 'requested' | 'canceled' | 'unsupported' | 'failed'; error?: unknown };
+export type CapabilityResult = { status: 'completed' | 'requested' | 'canceled' | 'unsupported' | 'failed'; error?: unknown; shown?: boolean };
 export interface ShareOptions { title: string; imageUrl?: string; query?: string; }
 export interface HttpOptions { method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH'; url: string; data?: unknown; headers?: Record<string, string>; timeoutMs?: number; scope?: LifecycleScope; }
 export class HttpStatusError extends Error { constructor(readonly status: number) { super('HTTP status ' + status); } }
@@ -78,6 +78,7 @@ class WechatAdapter implements IPlatformService {
         return new Promise(resolve => {
             let ad: WxAd | undefined;
             let settled = false;
+            let shown = false;
             let timer: ReturnType<typeof setTimeout> | undefined;
             const finish = (result: CapabilityResult) => {
                 if (settled) return;
@@ -96,7 +97,7 @@ class WechatAdapter implements IPlatformService {
                 } finally { this.adPending = false; resolve(outcome); }
             };
             const close = (result?: { isEnded?: boolean }) => finish({ status: result?.isEnded === true ? 'completed' : 'canceled' });
-            const fail = (error: unknown) => finish({ status: 'failed', error });
+            const fail = (error: unknown) => finish({ status: 'failed', error, shown });
             try {
                 ad = wx.createRewardedVideoAd!({ adUnitId: id });
                 ad.onClose(close); if (settled) return;
@@ -107,7 +108,7 @@ class WechatAdapter implements IPlatformService {
                     if (settled) return;
                     await current.load();
                     if (!settled) await current.show();
-                }).catch(fail);
+                }).then(() => { if (!settled) shown = true; }).catch(fail);
             } catch (error) { fail(error); }
         });
     }

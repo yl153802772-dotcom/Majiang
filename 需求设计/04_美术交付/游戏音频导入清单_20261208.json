@@ -2,228 +2,304 @@
   {
     "id": "home_bgm",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/大厅_bgm.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/home_bgm.mp3",
     "sha256": "98c4121780e12262a71fca635c6a6683f9cdfe7339d2bc77283ba6b8c7aa9a0d",
     "bytes": 960768
   },
   {
     "id": "ui_click",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/按钮点击2.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/ui_click.mp3",
     "sha256": "91c96ee443805b0b8569bddc87659c09d2506eeff76db4076d3e52f350b94339",
     "bytes": 2528
   },
   {
     "id": "ui_click_long",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/按钮点击.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/ui_click_long.mp3",
     "sha256": "43820a4a35667020ac1c09c188e9fc50d082c8cff685877b0fefa3b20e961be1",
     "bytes": 67709
   },
   {
     "id": "tile_collision",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/牌的碰撞音效.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/tile_collision.mp3",
     "sha256": "1553ecdb7ec2c58d51812196d1ce30950e3677ab013dfdc5138bcc0d941f2616",
     "bytes": 10493
   },
   {
     "id": "result_win",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/胜利音效.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/result_win.mp3",
     "sha256": "36fe1a133b28b8ca2659b10334c9920a19b9977cebdf024fe11c2cad9890f1c4",
     "bytes": 26784
   },
   {
     "id": "result_lose",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/失败音效.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/result_lose.mp3",
     "sha256": "cecde19a8a688e13af8827cfba86cd05ddfe6e76876370046dd9e1db9e502366",
     "bytes": 16128
   },
   {
     "id": "voice_chi",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜吃～cottext=明显｜声音.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/voice_chi.mp3",
     "sha256": "50e7cb40d564691ffde472feadf81f76c2d6312dd2db945b3636e42db16b1201",
     "bytes": 6381
   },
   {
     "id": "voice_peng",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜碰～cottext=明显｜声音.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/voice_peng.mp3",
     "sha256": "b509d97c9e806763b58351193a930ea6e0925a50723ff30ee7b15d2854ba66f1",
     "bytes": 5037
   },
   {
     "id": "voice_gang",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜杠～cottext=明显｜声音.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/voice_gang.mp3",
     "sha256": "a5e75b2e97b71f11462a780925c46ce0e45da710fac9b7e490d3c4a80c83fc69",
     "bytes": 6381
   },
   {
     "id": "voice_hu",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜胡～cottext=明显｜声音.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/voice_hu.mp3",
     "sha256": "bfd413814aaf47e44eb72225e948d8e3929d306e5c4af831f586b69ddacab8b6",
     "bytes": 6381
   },
   {
     "id": "voice_retry",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜加油再来一次～cotte｜声音.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/voice_retry.mp3",
     "sha256": "b41df4817791019c4fa972fcdcf3594a6a4ecf1697f497cb90b6a786ac81df09",
     "bytes": 14061
   },
   {
     "id": "voice_time_warning",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜加油时间不多了cotte｜声音.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/voice_time_warning.mp3",
     "sha256": "8a19044578323d06d34fdfbd82b551b07a54efb63c0f70e767f87bd445cdafb9",
     "bytes": 15405
   },
   {
     "id": "voice_time_warning_alt",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜睡着了么时间不多了哦～c｜声音.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/voice_time_warning_alt.mp3",
     "sha256": "9a8569c7a52aea917fd4659b61f8793e7ab4e6c532ed3ae773d8472a9d28e950",
     "bytes": 20013
   },
   {
     "id": "voice_combo_2",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜很棒两连击哦～cotte｜声音.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/voice_combo_2.mp3",
     "sha256": "e2694baf4ed79611cc95ced8e493078643d42ab6b247c1ee276662463cd28ac1",
     "bytes": 15405
   },
   {
     "id": "voice_combo_3",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜加油三连击啦～cotte｜声音.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/voice_combo_3.mp3",
     "sha256": "1bada62b28fab01bbf6b88084e07b58475c5eaf8e01b2aa772ff8909599a2bed",
     "bytes": 14061
   },
   {
     "id": "voice_combo_5",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜哇喔五连击难以置信～co｜声音.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/voice_combo_5.mp3",
     "sha256": "292d49e81556791dc7b74ac4869989dab92c3e6005aa3efc67f72a140b67f900",
     "bytes": 23277
   },
   {
     "id": "voice_combo_7",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜难以置信七连击｜声音.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/voice_combo_7.mp3",
     "sha256": "0021451c79756ee6c4d91cb0d5eee80e85997dad772f7cf97372af55cee4b9ea",
     "bytes": 19629
   },
   {
     "id": "voice_combo_10",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜膜拜大神十连击｜声音.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/voice_combo_10.mp3",
     "sha256": "d1c357ba171a4214f7cdd8a7f5de82248f88bd6dc818f817c4936142880eac96",
     "bytes": 18093
   },
   {
     "id": "voice_tool_hint",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜试试道具吧cottext｜声音.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/voice_tool_hint.mp3",
     "sha256": "6286d4963965bbba691e28f2f078737d5686fba3e1025acdd1aaa825f186ec87",
     "bytes": 10989
   },
   {
     "id": "voice_idle_hint",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜还没发现么就在眼前哦～c｜声音.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/voice_idle_hint.mp3",
     "sha256": "daf2000fa7ea3d130715be82551b470f69dc934c438b49fc507c3963f7894d05",
     "bytes": 20205
   },
   {
     "id": "voice_idle_hint_alt",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜还没找到吗试试道具cot｜声音.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/voice_idle_hint_alt.mp3",
     "sha256": "15914f17f2dc461c9d78670b5c088225ac37b8792292e8a7d32d64375c4ba53a",
     "bytes": 17133
   },
   {
     "id": "voice_arena_defended",
     "source": "/Users/liang/Projects/AssetsGit/麻将音效/短文配音｜守擂成功～cottext｜声音.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/voice_arena_defended.mp3",
     "sha256": "cb5cf57e261543d4b823a7149b468f5e372c622394bd8e582e6a8d0c2b4e0b9e",
     "bytes": 11181
   },
   {
     "id": "tile_deal_land_01",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏动作音效_MVP_V1/runtime/tile_deal_land_01.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/tile_deal_land_01.mp3",
     "sha256": "083395cfd44fe23c7f509253ebf6452e4913f2945f82dcd051c0663aa2f1799f",
     "bytes": 2684
   },
   {
     "id": "tile_pick_01",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏动作音效_MVP_V1/runtime/tile_pick_01.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/tile_pick_01.mp3",
     "sha256": "f0052b66522a043a69f82492ec97f8fbaf6d5e41c482efc905b63e445121f500",
     "bytes": 1964
   },
   {
     "id": "tile_pick_02",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏动作音效_MVP_V1/runtime/tile_pick_02.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/tile_pick_02.mp3",
     "sha256": "5dbb497a9cd27cb3c9561fa46affa65ed5713f06a068759f846ba341b2f9719b",
     "bytes": 1964
   },
   {
     "id": "tile_pick_03",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏动作音效_MVP_V1/runtime/tile_pick_03.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/tile_pick_03.mp3",
     "sha256": "8eee96d14f657055044cbbc6cd55b9b52447f95a309f2b9650ae471371768b0a",
     "bytes": 1964
   },
   {
     "id": "tile_buffer_land_01",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏动作音效_MVP_V1/runtime/tile_buffer_land_01.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/tile_buffer_land_01.mp3",
     "sha256": "e05721a57f17fc352a4a517630294884b6a2eeeef9913c2ea45c8f9b5799374e",
     "bytes": 2444
   },
   {
     "id": "tile_buffer_land_02",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏动作音效_MVP_V1/runtime/tile_buffer_land_02.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/tile_buffer_land_02.mp3",
     "sha256": "d3652616062c4c2cf52893dadd1536e5c87c0c3f6f941a1dbe6b65418201d3ec",
     "bytes": 2444
   },
   {
     "id": "tile_buffer_land_03",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏动作音效_MVP_V1/runtime/tile_buffer_land_03.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/tile_buffer_land_03.mp3",
     "sha256": "c2775ebde95ae3aadd6093ec6938c35ef200da13b7c087e6000b1013b28cd7b5",
     "bytes": 2444
   },
   {
     "id": "tile_fly",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏动作音效_MVP_V1/runtime/tile_fly.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/tile_fly.mp3",
     "sha256": "49fba3983ac7780c27b8b16e52a316d86512ce4c326271df32e639d53e280f40",
     "bytes": 2684
   },
   {
     "id": "hu_slot_enter",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏动作音效_MVP_V1/runtime/hu_slot_enter.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/hu_slot_enter.mp3",
     "sha256": "09f3935d7dede6d63da3c89d76fe54121630f51061c4f541ffd3f1af1385482c",
     "bytes": 6380
   },
   {
     "id": "meld_slot_settle",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏动作音效_MVP_V1/runtime/meld_slot_settle.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/meld_slot_settle.mp3",
     "sha256": "365dad94792bd319a199b96bfd28b9143ffa9576f7686419be7b414b21641d51",
     "bytes": 2684
   },
   {
     "id": "chi_hit",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏动作音效_MVP_V1/runtime/chi_hit.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/chi_hit.mp3",
     "sha256": "98c63ef9209753c4c1f0c07f9774208035a958b99d1ec6bffef0272c694facea",
     "bytes": 2684
   },
   {
     "id": "peng_hit",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏动作音效_MVP_V1/runtime/peng_hit.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/peng_hit.mp3",
     "sha256": "cbf1f8dbb8cc05d4ebd4e499b6233477835373864522482fb873328ee2e969d7",
     "bytes": 3404
   },
   {
     "id": "gang_hit",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏动作音效_MVP_V1/runtime/gang_hit.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/gang_hit.mp3",
     "sha256": "f8cc0ac662e6bb8530e316c5d72f9e44c552a21cc98a092b9d18bfa0bd928c4d",
     "bytes": 4124
   },
   {
     "id": "hu_title_hit",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏动作音效_MVP_V1/runtime/hu_title_hit.mp3",
+    "runtime": false,
+    "path": "需求设计/04_美术交付/游戏音频候选_未启用/hu_title_hit.mp3",
     "sha256": "d80b8f90403dfe677d0fe84329825925426a68320df28f0cafa84ecaadec7107",
     "bytes": 5804
   },
   {
     "id": "game_bgm",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏音乐_MVP_V1/runtime/bgm_game.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/game_bgm.mp3",
     "sha256": "87e2dc744a10c6fb62f68c12adb9c680bf18a7c1f3117f191b35a8bb02388765",
     "bytes": 1281068
   },
   {
     "id": "arena_bgm",
     "source": "/Users/liang/Projects/Majing/需求设计/04_美术交付/游戏音乐_MVP_V1/runtime/bgm_arena.mp3",
+    "runtime": true,
+    "path": "assets/GameAudio/arena_bgm.mp3",
     "sha256": "9765c85403dc725ba0ee0dae3ae4063d2617aa09874a646b3c271bdfff46d934",
     "bytes": 1024940
   }

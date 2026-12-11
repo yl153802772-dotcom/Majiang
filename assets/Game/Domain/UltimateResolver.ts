@@ -8,6 +8,7 @@ import type { Card } from './CardTypes';
 import type { BlockDefinition, BlockID } from './BlockTypes';
 import type { Placement } from './LevelDefinition';
 import { meldCardsMatch } from './GameState';
+import { matchSingleWithPair } from './CombinationResolver';
 import type {
     FanResult,
     MeldKind,
@@ -188,7 +189,16 @@ interface EligibleGroup {
     readonly second: RuleBlock;
 }
 
-/** 目标必须 intact 且两块仍在桌面；blockedBy 不参与资格判断。 */
+/** 胡牌奖励按当前真实牌面消除整块：吃/碰3张、杠4张，不能把两张将当奖励组。 */
+export function isUltimateUnit(first: BlockDefinition, second: BlockDefinition): boolean {
+    if (first.kind === 'single' && second.kind !== 'single') return matchSingleWithPair(first.cards[0], second.cards) !== null;
+    if (second.kind === 'single' && first.kind !== 'single') return matchSingleWithPair(second.cards[0], first.cards) !== null;
+    return first.kind === 'identicalPair' && second.kind === 'identicalPair'
+        && cardsEqual(first.cards[0], first.cards[1]) && cardsEqual(second.cards[0], second.cards[1])
+        && cardsEqual(first.cards[0], second.cards[0]);
+}
+
+/** 目标必须 intact、两块仍在桌面，且当前牌面组成合法3/4张单位。 */
 export function selectUltimateTargets(position: RulesPosition, limit: FanResult['power']): readonly UltimateTarget[] {
     if (limit !== 1 && limit !== 2 && limit !== 3 && limit !== 5) {
         throw new Error('selectUltimateTargets: limit must be 1, 2, 3 or 5');
@@ -206,6 +216,7 @@ export function selectUltimateTargets(position: RulesPosition, limit: FanResult[
         if (!first || !second) continue;
         if (first.location !== 'board' || second.location !== 'board') continue;
         if (first.placement.layer !== second.placement.layer) continue;
+        if (!isUltimateUnit(first.definition, second.definition)) continue;
         eligible.push({
             groupId: group.definition.id,
             layer: first.placement.layer,

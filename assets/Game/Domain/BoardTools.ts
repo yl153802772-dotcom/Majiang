@@ -3,7 +3,8 @@ import { SUITS, cardKey } from './CardTypes';
 import type { Rank, Suit } from './CardTypes';
 import { canSelect } from './BoardRules';
 import { deriveGroupState } from './GameState';
-import { proveClearingRoute, verifyClearingRoute } from './EndgamePlanner';
+import { completeCommittedClearingRoute, proveClearingRoute } from './EndgamePlanner';
+import type { SearchControl } from './EndgamePlanner';
 import type { RuleBlock, RulesPosition } from './GameState';
 import { containPilePose, frontCos } from './MahjongGeometry';
 import type { MahjongPilePose } from './MahjongGeometry';
@@ -250,7 +251,7 @@ function recolorBoard(definitions: Map<BlockID, BlockDefinition>, shift: number,
     return result;
 }
 
-function redealCandidate(position: RulesPosition, seed: number, concealed?: ConcealedCards): BoardToolChange | null {
+function redealCandidate(position: RulesPosition, seed: number, concealed?: ConcealedCards, control?: SearchControl): BoardToolChange | null {
     const board = position.blocks.filter(b => b.location === 'board');
     if (!board.length) return null;
     let state = seed >>> 0;
@@ -261,6 +262,7 @@ function redealCandidate(position: RulesPosition, seed: number, concealed?: Conc
         .flatMap(group => group.definition.blockIds).filter(id => boardIds.has(id));
     const originalFaces = new Map(board.map(block => [block.definition.id, block.definition]));
     for (let attempt = 0; attempt < 8 && bestChanged < board.length; attempt++) {
+        control?.checkpoint();
         const permuted = permuteBoardFaces(position, board, random);
         for (const shift of [0, 1, 2]) for (const reverse of [false, true]) {
             const proposal = new Map(shift || reverse ? recolorBoard(permuted, shift, reverse) : permuted);
@@ -279,7 +281,7 @@ function redealCandidate(position: RulesPosition, seed: number, concealed?: Conc
         ...block, definition: definitions!.get(block.definition.id)!,
         placement: { ...block.placement, pile: undefined, coveredBy: [], blockedBy: [] },
     } : block) };
-    const route = proveClearingRoute(logical, { remaining: 96, visited: 0 });
+    const route = proveClearingRoute(logical, { remaining: 96, visited: 0 }, control);
     if (!route) return null;
     const byId = new Map(board.map(block => [block.definition.id, block]));
     const routed = new Set(route);
@@ -303,13 +305,24 @@ function redealCandidate(position: RulesPosition, seed: number, concealed?: Conc
 }
 
 /** 候选仅在后台计算，完整路线通过才交付；搜索失败不输出半成品牌桌。 */
-export function redealBoard(position: RulesPosition, seed: number, concealed?: ConcealedCards): BoardToolChange | null {
+export function redealBoard(position: RulesPosition, seed: number, concealed?: ConcealedCards, mayContinue?: () => boolean): BoardToolChange | null {
+    const cancelled = {};
+    const control: SearchControl | undefined = mayContinue ? { checkpoint: () => { if (!mayContinue()) throw cancelled; } } : undefined;
+    try {
     for (let attempt = 0; attempt < 8; attempt++) {
-        const candidate = redealCandidate(position, (seed + Math.imul(attempt, 0x9e3779b9)) >>> 0, concealed);
+        control?.checkpoint();
+        const candidate = redealCandidate(position, (seed + Math.imul(attempt, 0x9e3779b9)) >>> 0, concealed, control);
         if (!candidate) continue;
-        const route = candidate.clearingRoute && verifyClearingRoute(candidate.next, candidate.clearingRoute)
-            ? candidate.clearingRoute : proveClearingRoute(candidate.next, { remaining: 32, visited: 0 });
-        if (route) return { ...candidate, clearingRoute: route };
+        let route = candidate.clearingRoute && completeCommittedClearingRoute(candidate.next, candidate.clearingRoute, control);
+        if (!route) {
+            const fallback = proveClearingRoute(candidate.next, { remaining: 32, visited: 0 }, control);
+            // 备用搜索的路线也必须按正式提交策略复验，不能让回退分支绕过证书检查。
+            route = fallback && completeCommittedClearingRoute(candidate.next, fallback, control);
+            if (!route) continue;
+        }
+        control?.checkpoint();
+        return { ...candidate, clearingRoute: route };
     }
+    } catch (error) { if (error !== cancelled) throw error; }
     return null;
 }

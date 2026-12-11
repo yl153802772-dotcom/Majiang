@@ -9,6 +9,7 @@ import type {MahjongDealCue} from './MahjongEntrance';
 import type {RigidTile} from './MahjongRigidTable';
 type EngineTile=RigidTile&{readonly concealed?:'back'|'edge'};
 import type {TableProjector} from '../TableProjector';
+import {SHUFFLE_PRESENTATION} from '../../Config/PresentationConfig';
 
 // 中文注释：物理代理采用10倍单位，降低Bullet固定接触余量相对牌面的误差；渲染/规则仍原单位。
 const UNIT=10,LIMIT=24,STEP=1/60,SUBSTEPS=4,GROUP=1<<12;
@@ -69,18 +70,30 @@ export class EngineMahjongTable {
  get stats(){return{backend:PhysicsSystem.PHYSICS_BULLET?'Cocos Ammo/Bullet':'Cocos RigidBody',bodies:this.bodies.size,active:this.dynamicCount(),pending:this.pending.length+this.wakeQueue.length,simSeconds:this.clock,peak:this.peak,steps:this.steps,impacts:this.impacts,opening:this.opening,timedFreezes:this.timedFreezes};}
  isRevealed(id:BlockID){return this.revealed.has(id);}
  start(tiles:readonly EngineTile[],opening=true,verified=false){
-  if(this.disposed)throw Error('Engine table disposed');this.clear();this.opening=opening;this.verifiedDeal=verified;this.preserveLayout=!opening||verified;this.paused=false;
+  if(this.disposed)throw Error('Engine table disposed');
+  // 洗牌不增减/拆分桌牌，复用已存在的碰撞体，避免大桌一次销毁/重建数百个原生对象。
+  const reuse=verified&&!!this.root&&isValid(this.root,true)&&tiles.every(t=>{
+   const b=this.bodies.get(t.id);return b?.tile.count===t.count&&isValid(b.node,true);
+  });
+  if(!reuse)this.clear();
+  else{
+   const ids=new Set(tiles.map(t=>t.id));for(const id of Array.from(this.bodies.keys()))if(!ids.has(id))this.drop(id);
+   this.pending=[];this.wakeQueue=[];this.cues.clear();this.revealed.clear();this.dealWoken.clear();
+   this.accumulator=0;this.steps=0;this.peak=0;this.impacts=0;this.timedFreezes=0;
+  }
+  this.opening=opening;this.verifiedDeal=verified;this.preserveLayout=!opening||verified;this.paused=false;
+  if(reuse)for(const tile of tiles){const b=this.bodies.get(tile.id)!;b.tile=tile;this.freeze(b);}
   // 大牌桌沿用108张已使用的接触阻尼、有限唤醒和固定子步收尾，避免180/324张逐轮撞醒拖长开场。
   this.quickDeal=opening&&tiles.reduce((sum,tile)=>sum+tile.count,0)>=QUICK_DEAL_MIN_TILES;
   this.limitDealWakes=opening&&(this.quickDeal||tiles.length>=180);
-  this.root=new Node('EngineMahjongPhysics');this.parent.scene.addChild(this.root);this.buildFloor();
+  if(!reuse){this.root=new Node('EngineMahjongPhysics');this.parent.scene.addChild(this.root);this.buildFloor();}
   const pattern=this.pattern;this.lastBirth=-Infinity;
   const cues=pattern.plan(tiles.map(t=>({id:t.id,x:t.pose.x,y:t.pose.y}))),byId=new Map(tiles.map(t=>[t.id,t]));
   // 中文注释：残局重组已有证明层序，按低到高落牌；不能再按外圈顺序打乱它。
   if(verified){
    this.pending=tiles.slice().sort((a,b)=>a.pose.depth-b.pose.depth||a.id.localeCompare(b.id));
-   const delays=cues.map(c=>c.delay).sort((a,b)=>a-b);
-   this.cues=new Map(this.pending.map((tile,index)=>[tile.id,{id:tile.id,delay:delays[index],spin:0,slideX:0,slideY:0}]));
+   this.cues=new Map(this.pending.map((tile,index)=>[tile.id,{id:tile.id,
+    delay:tiles.length<=1?0:index/(tiles.length-1)*SHUFFLE_PRESENTATION.revealSeconds,spin:0,slideX:0,slideY:0}]));
   }else{this.pending=opening?cues.map(c=>byId.get(c.id)!):this.rebuildBirths(tiles);this.cues=new Map(opening?cues.map(c=>[c.id,c]):[]);}
   for(const tile of tiles)tile.apply(tile.pose,false);this.clock=0;this.moving=tiles.length>0;
  }
@@ -165,6 +178,7 @@ export class EngineMahjongTable {
  }
  update(dt:number):boolean{
   if(!this.moving||this.paused||this.disposed||!Number.isFinite(dt)||dt<=0)return false;
+  if(this.verifiedDeal)return this.updateVerifiedDeal(dt);
   // 中文注释：发齐后只加快牌桌的收尾步进，继续按原固定步求解和校验接触，不跳过落稳。
   const dealSpeed=this.quickDeal&&this.opening&&!this.pending.length ? 2 : 1;
   this.accumulator+=Math.min(dt*dealSpeed,SUBSTEPS*STEP);let sub=0;
@@ -216,6 +230,29 @@ export class EngineMahjongTable {
    this.peak=Math.max(this.peak,this.dynamicCount());
   }
   if(!this.pending.length&&!this.wakeQueue.length&&this.dynamicCount()===0){this.moving=false;this.opening=false;this.verifiedDeal=false;return true;}return false;
+ }
+ /** 证书已验证每个最终承托位。仅洗牌做静态代理＋短落位，牌多时同帧批量发出；
+  * 不占动态刚体预算、不重新撞散证明布局。按前台帧时间推进，低帧率不积累发牌队列。 */
+ private updateVerifiedDeal(dt:number):boolean{
+  this.clock+=dt;
+  while(this.pending.length){
+   const tile=this.pending[0],cue=this.cues.get(tile.id)!;
+   if(cue.delay>this.clock+1e-9)break;
+   this.pending.shift();
+   if(!this.bodies.has(tile.id))this.spawn(tile,true);
+   else this.revealed.add(tile.id);
+   this.bodies.get(tile.id)!.delay=cue.delay;
+  }
+  const finished=this.clock+1e-9>=SHUFFLE_PRESENTATION.maxSeconds;
+  for(const b of this.bodies.values()){
+   if(!this.revealed.has(b.tile.id))continue;
+   const remaining=finished?0:Math.max(0,1-(this.clock-b.delay)/SHUFFLE_PRESENTATION.settleSeconds);
+   b.pose={...b.tile.pose,depth:b.tile.pose.depth+14*remaining*remaining};
+   b.tile.apply(b.pose,true);
+  }
+  this.system.syncSceneToPhysics();
+  if(finished){this.moving=false;this.opening=false;this.verifiedDeal=false;return true;}
+  return false;
  }
  private visualOverlap(a:Body){
   for(const b of this.bodies.values()){

@@ -53,6 +53,7 @@ import { PlatformRuntime } from '../../Framework/Core/Platform/PlatformRuntime';
 import { COLORS, UI_LAYOUT } from '../Config/PresentationConfig';
 import { GameRoot } from '../Presentation/GameRoot';
 import { FunctionalPages } from '../Presentation/UI/FunctionalPages';
+import { REWARDED_AD_UNITS } from '../Presentation/UI/RewardedAdUnits';
 import { ResManager } from '../../Framework/Core/ResManager';
 import { TableProjector } from '../Presentation/TableProjector';
 import {
@@ -113,7 +114,7 @@ export class GameBootstrap extends Component {
     private nextStartupFault: 'init' | 'start' | null = null;
     private diagnosticReportFrames = 0;
     @property({tooltip:'实体麻将数量上限：108、216或324；不等于固定每关数量。'}) maxTiles=324;
-    @property({tooltip:'微信激励视频广告位ID（复活、扩槽、翻面）；替换占位符后生效。'}) reviveAdUnitId = 'adunit-REPLACE_WITH_REAL_ID';
+    @property({tooltip:'默认激励视频广告位ID（复活、扩槽、擂台开局）；四种道具使用各自广告位。'}) reviveAdUnitId = REWARDED_AD_UNITS.other;
     private sessionCounter = 0;
     private progressStore:StorageStore|null=null;
     private levelNumber=1;
@@ -329,7 +330,7 @@ export class GameBootstrap extends Component {
         const make=(number:number,seed:number,history:readonly CompletionMetric[])=>this.makeNormalLevel(number,seed,history);
         const level=make(this.levelNumber,this.levelSeed,this.history);
         let lastCompletion:CompletionMetric|null=null;
-        const session=new GameSession({level,nextSessionId:()=> 'r0-'+(++this.sessionCounter),
+        const session=new GameSession({level,nextSessionId:()=> 'r0-'+(++this.sessionCounter),nowMs:()=>Date.now(),
             nextLevel:(current,stats)=>{
                 const number=current.generation!.levelNumber+1;
                 const metric={level:number-1,tier:current.generation!.difficulty,seconds:stats.seconds,moves:stats.moves};
@@ -344,7 +345,7 @@ export class GameBootstrap extends Component {
             }
             if(result.events.some(event=>event.kind==='combination-resolved'&&event.payload.counted))this.functionalPages?.recordNormalMeld();
             if(snapshot.phase==='Won') {
-                lastCompletion={level:snapshot.levelNumber!,tier:snapshot.generation!.difficulty,seconds:360-(snapshot.remainingSeconds??360),moves:snapshot.moveCount};
+                lastCompletion={level:snapshot.levelNumber!,tier:snapshot.generation!.difficulty,seconds:snapshot.elapsedSeconds,moves:snapshot.moveCount};
                 this.functionalPages?.recordWin(lastCompletion.level,lastCompletion.seconds,snapshot.sessionId);
             }
             if(snapshot.levelNumber!==this.levelNumber){
@@ -369,7 +370,7 @@ export class GameBootstrap extends Component {
             await store.init();const value=store.get<{level:number;seed:number;history:CompletionMetric[];profile?:DifficultyProfile;generationVersion?:string}|null>('progress',null);
             if(value){if(!Number.isSafeInteger(value.level)||value.level<1||!Number.isInteger(value.seed)||!Array.isArray(value.history))throw Error('Invalid saved progress');
                 if(value.profile&&value.generationVersion===LEVEL_POLICY.version&&value.level!==1){const p=value.profile;if(!Number.isInteger(p.tier)||p.tier<0||p.tier>4||!Number.isInteger(p.tiles)||p.tiles<48||p.tiles>324||p.tiles%3!==0||![p.gapRatio,p.backRatio,p.edgeRatio,p.scatter].every(n=>Number.isFinite(n)&&n>=0&&n<=1)||p.backRatio+p.edgeRatio>1||!Number.isFinite(p.angle)||p.angle<0||p.angle>45)throw Error('Invalid saved profile');this.currentProfile={...p};}
-                this.levelNumber=value.level;this.levelSeed=value.seed;this.history=value.history.filter(h=>Number.isSafeInteger(h.level)&&h.level>0&&Number.isInteger(h.tier)&&h.tier>=0&&h.tier<=4&&Number.isFinite(h.seconds)&&h.seconds>0&&h.seconds<=360&&Number.isInteger(h.moves)&&h.moves>0).slice(-3);}
+                this.levelNumber=value.level;this.levelSeed=value.seed;this.history=value.history.filter(h=>Number.isSafeInteger(h.level)&&h.level>0&&Number.isInteger(h.tier)&&h.tier>=0&&h.tier<=4&&Number.isFinite(h.seconds)&&h.seconds>0&&h.seconds<=LEVEL_POLICY.maxRoundSeconds&&Number.isInteger(h.moves)&&h.moves>0).slice(-3);}
             this.progressStore=store;
         }catch(error){console.error('[LEVEL] progress unavailable; using session progress',error);this.progressStore=null;}
     }
@@ -426,12 +427,14 @@ export class GameBootstrap extends Component {
             resetMeldLanding:()=>this.skyView?.resetMeldLanding(),
             comboMeldTarget: (index,root)=>this.skyView!.meldFxTarget(index,root),
             effectTargets: this.sceneHud ? { buffer: skyBufferTarget, meld: { x: 360, y: SKY_MELD.y } } : undefined,
-            createViews: this.sceneHud ? (parent, projector, restart, useTool) => {
-                const view = this.skyView = new SkyWhiteGameView(parent, this.authoredHud!, projector, this.pauses!, restart, this.boardArt!, useTool, {
+            createViews: this.sceneHud ? (parent, projector, restart) => {
+                const view = this.skyView = new SkyWhiteGameView(parent, this.authoredHud!, projector, this.pauses!, restart, this.boardArt!, {
                     rules: () => this.functionalPages?.openRules(),
+                    huRules: () => this.functionalPages?.openHuRules(),
                     pause: () => this.functionalPages?.openPause(),
                     expandBuffer: () => this.functionalPages?.requestBufferExpansion(),
-                    flip: () => this.functionalPages?.requestFlip(),
+                    tool: tool => this.functionalPages?.requestTool(tool),
+                    toolStock: tool => this.functionalPages?.toolStock(tool)??{arena:0,global:0},
                 });
                 return { hud: view,
                     buffer: { render: snapshot => view.renderBuffer(snapshot), dispose: () => {} },
@@ -506,7 +509,8 @@ export class GameBootstrap extends Component {
                             if(!current())return;
                             const root=ownedRoot;if(!root)throw Error('Game views unavailable');
                             root.refreshViewport();root.mount(session!,scope);
-                            if(this.boardArt)void root.loadComboFx(this.boardArt);
+                            if(this.boardArt)await root.loadComboFx(this.boardArt);
+                            if(!current())return;
                             entered=true;
                         } catch(error) {
                             if(!current())return;
@@ -528,6 +532,7 @@ export class GameBootstrap extends Component {
                         applyTool: tool => ownedRoot?.applyRewardedTool(tool) ?? false,
                         reviveAdUnitId: this.reviveAdUnitId,
                         onBalanceChanged: balance => this.skyView?.setStarBalance(balance.stars),
+                        onToolStockChanged: () => this.skyView?.refreshToolBadges(),
                         onNormalStarReward: (sessionId,text)=>ownedRoot?.setNormalStarReward(sessionId,text),
                         revivalTest: DEBUG && PlatformManager.Instance.adapter.kind === 'web' && typeof window !== 'undefined'
                             ? new URLSearchParams(window.location.search).get('reviveTest') ?? undefined : undefined,
@@ -547,7 +552,6 @@ export class GameBootstrap extends Component {
                             const result=session!.dispatch({kind:'start-round',sessionId:snapshot.sessionId,level:generated.level,mode:'arena',roundId:ticket.id});
                             if(!result.accepted)throw Error('Arena round rejected');
                         },
-                        arenaTrace:()=>session!.getArenaTrace(),
                         finishArena: reason => ownedRoot?.finishArena(reason)??false,
                         setTableVisible,
                         showToast: message => this.skyView?.showToast(message),

@@ -1,4 +1,4 @@
-import { Button, Graphics, Label, Node, UITransform, Vec3, isValid } from 'cc';
+import { Button, Graphics, Label, Node, Sprite, UITransform, Vec3, isValid } from 'cc';
 import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
 import { PauseController } from '../../../Framework/Kernel/PauseController';
 import { UIManager, UILayer } from '../../../Framework/Core/UIManager';
@@ -66,13 +66,14 @@ export class SkyWhiteGameView {
     private readonly melds: Array<{ node: Node; labels: Label[]; tiles: MahjongUiTile[]; index: Label }> = [];
     private readonly faces: HudTileFaces | null;
     private readonly slotLocks: {node: Node; button: Button}[] = [];
+    private readonly toolBadges: Array<{tool:BoardTool;video:Node;arena:Node;arenaText:Label;global:Node;globalText:Label}> = [];
     private disposed = false;
     private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
     constructor(parent: Node, private readonly hud: Node, private readonly projector: TableProjector,
         private readonly pauses: PauseController, private readonly restart: () => void, art?: MahjongArt,
-        useTool?: (tool: BoardTool) => void,
-        private readonly pages?: { rules: () => void; pause: () => void; expandBuffer: () => void; flip: () => void }) {
+        private readonly pages?: { rules: () => void; huRules: () => void; pause: () => void; expandBuffer: () => void; tool: (tool:BoardTool) => void;
+            toolStock:(tool:BoardTool)=>{arena:number;global:number} }) {
         this.root = createUiNode(parent, 'GameHudMessages', 720, 1280);
         this.faces = null;
         try {
@@ -99,18 +100,41 @@ export class SkyWhiteGameView {
                 throw new Error('Footer prefab bindings incomplete');
             this.meldCount = bindings.meldCount;
             this.bufferCount = bindings.bufferCount;
-            if (bindings.addButton) bindings.addButton.interactable = false;
+            if (bindings.addButton) {
+                const button=bindings.addButton,node=button.node,sprite=node.getComponent(Sprite),wasEnabled=sprite?.enabled;
+                if(sprite)sprite.enabled=false;
+                const face=createUiNode(node,'HuHelpFace',78,78);
+                drawPanel(face.addComponent(Graphics),78,78,'#2F99EC','#D8F4FF',39);
+                createLabelNode(face,'Question','?',50,hexColor('#FFFFFF'),72,72);
+                button.interactable=!!pages;
+                const click=():void=>{if(!this.disposed)pages?.huRules();};
+                node.on(Button.EventType.CLICK,click);
+                this.scope.add(()=>{if(!isValid(node,true))return;node.off(Button.EventType.CLICK,click);
+                    button.interactable=false;if(sprite&&isValid(sprite,true))sprite.enabled=wasEnabled??true;
+                    if(isValid(face,true)){face.removeFromParent();face.destroy();}});
+            }
             for (const name of ['magnet', 'remove', 'shuffle', 'flip'] as const) {
                 const node = child(hud, 'ToolRail/' + name), button = node.getComponent(Button);
                 if (!button) continue;
-                button.interactable = !!useTool;
-                if (!useTool) continue;
-                const click = (): void => { if (!this.disposed) { if (name === 'flip' && pages) pages.flip(); else useTool(name); } };
+                button.interactable = !!pages;
+                if (!pages) continue;
+                const video=createUiNode(node,'VideoBadge',32,32);video.setPosition(21,29,0);
+                drawPanel(video.addComponent(Graphics),32,32,'#2588D8','#FCE9AB',16);
+                createLabelNode(video,'Play','▶',17,hexColor('#FFFFFF'),27,25);
+                const arena=createUiNode(node,'ArenaStockBadge',42,26);arena.setPosition(17,29,0);
+                drawPanel(arena.addComponent(Graphics),42,26,'#FFF4D1','#D9A955',13);
+                const arenaText=createLabelNode(arena,'ArenaStockCount','',17,hexColor('#174C83'),38,25);
+                const global=createUiNode(node,'GlobalStockBadge',42,25);global.setPosition(-17,-13,0);
+                drawPanel(global.addComponent(Graphics),42,25,'#E7F6FF','#7BBBEF',12);
+                const globalText=createLabelNode(global,'GlobalStockCount','',16,hexColor('#174C83'),39,24);
+                this.toolBadges.push({tool:name,video,arena,arenaText,global,globalText});
+                const click = (): void => { if (!this.disposed) pages.tool(name); };
                 node.on(Button.EventType.CLICK, click);
                 this.scope.add(() => {
                     if (!isValid(node, true)) return;
                     node.off(Button.EventType.CLICK, click);
                     button.interactable = false;
+                    for(const badge of [video,arena,global])if(isValid(badge,true)){badge.removeFromParent();badge.destroy();}
                 });
             }
             for (let i = 0; i < 8; i++) this.blocks.push({ node: bindings.bufferBlocks[i],
@@ -207,6 +231,7 @@ export class SkyWhiteGameView {
     }
     render(snapshot: GameSnapshot, _lastTouchMs: number | null): void {
         this.arenaMode=snapshot.mode==='arena';
+        this.refreshToolBadges();
         this.level.string = this.arenaMode ? '擂台赛' : '第' + (snapshot.levelNumber??snapshot.levelId) + '关';
         const points=label(this.hud,'TopHud/Star_Value');points.string=String(this.walletStars);points.overflow=Label.Overflow.SHRINK;
         this.arenaScorePlate.active=this.arenaMode;
@@ -232,6 +257,16 @@ export class SkyWhiteGameView {
             lock.node.active = snapshot.bufferCapacity <= i + 6;
             lock.button.interactable = !!this.pages && !snapshot.terminal && snapshot.bufferCapacity === i + 6;
         });
+    }
+    refreshToolBadges():void {
+        if(this.disposed)return;
+        for(const badge of this.toolBadges){
+            const stock=this.pages?.toolStock(badge.tool)??{arena:0,global:0};
+            const arena=this.arenaMode?stock.arena:0;
+            badge.arena.active=arena>0;badge.arenaText.string='擂'+arena;
+            badge.global.active=stock.global>0;badge.globalText.string='通'+stock.global;
+            badge.video.active=arena+stock.global===0;
+        }
     }
     renderBuffer(snapshot: GameSnapshot): void {
         this.blocks.forEach((block, i) => {

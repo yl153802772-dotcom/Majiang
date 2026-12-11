@@ -107,7 +107,8 @@ export class ResultView {
         this.layout(won);
         this.title.string = won ? '通关' : '失败';
         this.title.color = hexColor(won ? COLORS.resultWin : COLORS.resultLost);
-        this.detail.string = won ? '桌面与底槽已清空' : snapshot.terminal?.reason==='time-expired'?`${snapshot.roundSeconds/60}分钟已到，本局结束`:'底槽已满，本局失败';
+        this.detail.string = won ? '桌面与底槽已清空' : snapshot.terminal?.reason==='time-expired'?`${snapshot.roundSeconds/60}分钟已到，本局结束`
+            : snapshot.terminal?.reason==='no-legal-moves'?'没有可消除的牌，本局结束':'底槽已满，本局失败';
         this.stats.string = `副牌 ${snapshot.melds.length}/4 · 占位 ${snapshot.occupiedSlots}/${snapshot.bufferCapacity} · 操作 ${snapshot.moveCount??snapshot.revision} 步`;
         this.shade.active = true;
         this.fallback.active = !won;

@@ -5,7 +5,7 @@ const require=createRequire(import.meta.url);
 const {GameSession,generateArenaLevel}=require('../cloudfunctions/arenaWeekly/rules.js');
 const {verify,VERSION,MAX_COMMANDS}=require('../cloudfunctions/arenaWeekly/verify.js');
 const attempt={id:'duration-regression',seed:17,createdAt:1000000,rulesVersion:VERSION};
-const s=new GameSession({level:generateArenaLevel(attempt.seed,attempt.id).level,mode:'arena',roundId:attempt.id,nextSessionId:()=> 'duration'});
+const s=new GameSession({level:generateArenaLevel(attempt.seed,attempt.id).level,mode:'arena',roundId:attempt.id,recordArenaTrace:true,nextSessionId:()=> 'duration'});
 try{
  for(let n=0;n<37500;n++)assert.equal(s.dispatch({kind:'advance-time',sessionId:'duration',elapsedMs:16,comboElapsedMs:0}).accepted,true);
  assert.equal(s.getSnapshot().phase,'Lost');

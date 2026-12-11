@@ -46,8 +46,9 @@ const audio = bundleConfig('remote/game-audio');
 assert.deepEqual(audio.deps, [], '音频 Bundle 有跨包依赖');
 const audioPaths = new Set(Object.values(audio.paths).map(([assetPath]) => assetPath));
 for (const id of ['home_bgm', 'game_bgm', 'arena_bgm', 'ui_click', 'tile_deal_land_01',
-    'tile_buffer_land_01', 'tile_collision', 'chi_hit', 'peng_hit', 'gang_hit',
-    'hu_title_hit', 'voice_chi', 'voice_peng', 'voice_gang', 'voice_hu']) {
+    'tile_collision', 'voice_chi', 'voice_peng', 'voice_gang', 'voice_hu',
+    'result_win', 'result_lose', 'voice_retry', 'voice_idle_hint',
+    'voice_idle_hint_alt', 'voice_time_warning']) {
     assert.ok(audioPaths.has(id), '音频 Bundle 缺少 ' + id);
 }
 const arenaPaths = new Set(Object.values(arena.paths).map(([assetPath]) => assetPath));

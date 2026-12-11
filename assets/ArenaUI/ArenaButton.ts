@@ -8,18 +8,28 @@ export class ArenaButton extends Component {
     @property action = '';
     private state: ArenaButtonState = 'normal';
     private pressed = false;
+    private listeningNode: Node | null = null;
 
     protected onEnable(): void {
-        this.node.on(Node.EventType.TOUCH_START, this.press, this);
-        this.node.on(Node.EventType.TOUCH_END, this.release, this);
-        this.node.on(Node.EventType.TOUCH_CANCEL, this.release, this);
+        this.unbindTouches();
+        const node = this.node;
+        this.listeningNode = node;
+        node.on(Node.EventType.TOUCH_START, this.press, this);
+        node.on(Node.EventType.TOUCH_END, this.release, this);
+        node.on(Node.EventType.TOUCH_CANCEL, this.release, this);
         this.render();
     }
     protected onDisable(): void {
-        this.node.off(Node.EventType.TOUCH_START, this.press, this);
-        this.node.off(Node.EventType.TOUCH_END, this.release, this);
-        this.node.off(Node.EventType.TOUCH_CANCEL, this.release, this);
+        this.unbindTouches();
         this.pressed = false;
+    }
+    private unbindTouches(): void {
+        const node = this.listeningNode;
+        this.listeningNode = null;
+        if (!node || typeof node.off !== 'function') return;
+        node.off(Node.EventType.TOUCH_START, this.press, this);
+        node.off(Node.EventType.TOUCH_END, this.release, this);
+        node.off(Node.EventType.TOUCH_CANCEL, this.release, this);
     }
     public setState(state: ArenaButtonState): void {
         this.state = state;

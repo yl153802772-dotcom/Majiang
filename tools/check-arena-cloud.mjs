@@ -11,8 +11,8 @@ function database(data){return{collection:name=>{
 const db={collection:name=>database(state).collection(name),command:{gt:n=>({gt:n}),in:n=>({in:n})},runTransaction:work=>{const task=tail.then(async()=>{const next=structuredClone(state),r=await work(database(next));state=next;return r;});tail=task.catch(()=>{});return task;}};
 const exports={};vm.runInNewContext(fs.readFileSync(new URL('../cloudfunctions/arenaWeekly/index.js',import.meta.url),'utf8'),{exports,Buffer,Date:{now:()=>now},console:{error(){}},require:n=>n==='wx-server-sdk'?{init(){},database:()=>db,getWXContext:()=>({OPENID:owner})}:n==='crypto'?{createHash,randomInt:()=>seed++}:cloudRequire(n)});
 const api=async event=>{const r=await exports.main(event);if(!r.ok)throw Error(r.error);return r;};
-function routeTrace(attempt){const g=generateArenaLevel(attempt.seed,attempt.id),s=new GameSession({level:g.level,mode:'arena',roundId:attempt.id,nextSessionId:()=> 'local-test'});for(const blockId of g.route)assert.equal(s.dispatch({kind:'select',sessionId:s.getSnapshot().sessionId,blockId}).accepted,true);assert.equal(s.getSnapshot().phase,'Won');return{trace:s.getArenaTrace(),points:s.getSnapshot().arenaScore.totalPoints};}
-let storage=null,nonce=0,drop=false,dropPublication=false;const ports={read:async()=>storage,write:async value=>{storage=value;},nonce:()=> 'nonce-'+(++nonce),call:async event=>{const r=await api(event);if(drop&&event.action==='submit'){drop=false;throw Error('lost response');}if(dropPublication&&event.action==='publish'){dropPublication=false;throw Error('lost publish response');}return r;}};
+function routeTrace(attempt){const g=generateArenaLevel(attempt.seed,attempt.id),s=new GameSession({level:g.level,mode:'arena',roundId:attempt.id,recordArenaTrace:true,nextSessionId:()=> 'local-test'});for(const blockId of g.route)assert.equal(s.dispatch({kind:'select',sessionId:s.getSnapshot().sessionId,blockId}).accepted,true);assert.equal(s.getSnapshot().phase,'Won');return{trace:s.getArenaTrace(),points:s.getSnapshot().arenaScore.totalPoints};}
+let storage=null,nonce=0,drop=false,dropPublication=false;const calls=[];const ports={read:async()=>storage,write:async value=>{storage=value;},nonce:()=> 'nonce-'+(++nonce),call:async event=>{calls.push(event.action);const r=await api(event);if(drop&&event.action==='submit'){drop=false;throw Error('lost response');}if(dropPublication&&event.action==='publish'){dropPublication=false;throw Error('lost publish response');}return r;}};
 const q=new ArenaCloudQueue(ports),a=await q.begin('arena-1');assert.deepEqual(await q.begin('arena-1'),a);const played=routeTrace(a);await q.capture('arena-1',played.trace);
 drop=true;now=Date.parse('2026-11-30T00:01:00+08:00');await assert.rejects(()=>q.flush());assert.ok(JSON.parse(storage)[0].trace.length>0);const q2=new ArenaCloudQueue(ports),receipts=await q2.flush();assert.equal(receipts[0].points,played.points);assert.equal(receipts[0].periodId,'2026-11-30');assert.equal(JSON.parse(storage)[0].receipt.attemptId,a.id);assert.equal(JSON.parse(storage)[0].trace,undefined);
 dropPublication=true;await assert.rejects(()=>q2.publish('arena-1'));assert.equal(JSON.parse(storage)[0].publication,undefined);
@@ -38,7 +38,7 @@ assert.equal((await exports.main({action:'publish',attemptId:challenger.id})).ok
 console.log('PASS frozen target, strict greater-than winner, idempotent challenge receipt and weekly points even after a loss');
 const timeoutAttempt=await q2.begin('challenge-timeout',b.id);
 const timeoutLevel=generateArenaLevel(timeoutAttempt.seed,timeoutAttempt.id);
-const timeoutSession=new GameSession({level:timeoutLevel.level,mode:'arena',roundId:timeoutAttempt.id,nextSessionId:()=> 'timeout-test'});
+const timeoutSession=new GameSession({level:timeoutLevel.level,mode:'arena',roundId:timeoutAttempt.id,recordArenaTrace:true,nextSessionId:()=> 'timeout-test'});
 for(const blockId of timeoutLevel.route){
  assert.equal(timeoutSession.dispatch({kind:'select',sessionId:timeoutSession.getSnapshot().sessionId,blockId}).accepted,true);
  if(timeoutSession.getSnapshot().arenaScore.totalPoints>0)break;
@@ -71,4 +71,22 @@ owner='player-a';assert.equal((await api({action:'publish',attemptId:a.id})).pub
 owner='player-b';assert.equal((await api({action:'publish',attemptId:b.id})).publication.status,'published');console.log('PASS previous-week publication replay retains original result');
 const c=(await api({action:'start',nonce:'late'})).attempt;state.arena_settlements??={};state.arena_settlements[createHash('sha256').update(JSON.stringify([c.id])).digest('hex')]={attemptId:c.id,playerId:owner,periodId:'2026-11-23',points:1};
 assert.equal((await exports.main({action:'publish',attemptId:c.id})).ok,false);console.log('PASS unpublished closed-week settlement cannot open a throne');
-console.log(JSON.stringify({checks:11,firstPoints:played.points,secondPoints:second.points,realCloud:false}));
+owner='player-c';const beforeCalls=calls.length,compact=new ArenaCloudQueue(ports);
+const compactAttempt=await compact.begin('compact-round');
+const score={basePoints:14,comboPoints:3,totalPoints:17,moveCount:12,elapsedMs:60000};
+const localLevel=generateArenaLevel(compactAttempt.seed,compactAttempt.id),localRound=new GameSession({level:localLevel.level,mode:'arena',roundId:compactAttempt.id,nextSessionId:()=> 'compact-session'});
+assert.equal(localRound.dispatch({kind:'select',sessionId:'compact-session',blockId:localLevel.route[0]}).accepted,true);
+assert.equal(localRound.getArenaTrace().length,0);localRound.dispose();
+await compact.capture('compact-round',score);assert.equal(await compact.hasPending(),true);
+assert.ok(JSON.stringify(JSON.parse(storage).find(r=>r.roundId==='compact-round').score).length<130);
+drop=true;await assert.rejects(()=>compact.flush(),/lost response/);
+const recovered=new ArenaCloudQueue(ports),first=(await recovered.flush())[0];
+assert.equal(first.attemptId,compactAttempt.id);assert.equal(first.points,17);
+assert.equal(JSON.parse(storage).find(r=>r.roundId==='compact-round').score,undefined);
+assert.deepEqual(calls.slice(beforeCalls),['start','submit','submit']);
+assert.equal((await api({action:'list'})).self.score,17);
+assert.equal((await exports.main({action:'submit',attemptId:compactAttempt.id,score:{...score,totalPoints:-1}})).receipt.points,17);
+const badStart=(await api({action:'start',nonce:'invalid-compact'})).attempt;
+assert.equal((await exports.main({action:'submit',attemptId:badStart.id,score:{...score,totalPoints:-1}})).ok,false);
+console.log('PASS compact local score, no chunk upload, lost response retry is idempotent, invalid score rejected');
+console.log(JSON.stringify({checks:12,firstPoints:played.points,secondPoints:second.points,realCloud:false}));

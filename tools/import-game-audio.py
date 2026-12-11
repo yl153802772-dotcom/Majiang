@@ -1,4 +1,4 @@
-"""Copy approved audio candidates into the dedicated Cocos bundle, preserving source files."""
+"""Keep active clips in the Cocos bundle and preserve unused originals outside assets."""
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -10,6 +10,14 @@ USER = Path('/Users/liang/Projects/AssetsGit/麻将音效')
 V2 = ROOT / '需求设计/04_美术交付/游戏动作音效_MVP_V1/runtime'
 MUSIC = ROOT / '需求设计/04_美术交付/游戏音乐_MVP_V1/runtime'
 DEST = ROOT / 'assets/GameAudio'
+ARCHIVE = ROOT / '需求设计/04_美术交付/游戏音频候选_未启用'
+ACTIVE_IDS = {
+    'home_bgm', 'game_bgm', 'arena_bgm', 'ui_click', 'tile_deal_land_01',
+    'tile_collision', 'voice_chi', 'voice_peng', 'voice_gang', 'voice_hu',
+    'result_win', 'result_lose', 'voice_retry', 'voice_idle_hint',
+    'voice_idle_hint_alt', 'voice_time_warning', 'voice_combo_10',
+    'voice_arena_defended',
+}
 
 USER_FILES = {
     'home_bgm': '大厅_bgm.mp3', 'ui_click': '按钮点击2.mp3',
@@ -51,6 +59,7 @@ def main():
     if not USER.is_dir():
         raise FileNotFoundError(USER)
     DEST.mkdir(exist_ok=True)
+    ARCHIVE.mkdir(exist_ok=True)
     bundle_meta = DEST.with_suffix('.meta')
     if not bundle_meta.exists():
         bundle_meta.write_text(json.dumps({'ver': '1.2.0', 'importer': 'directory',
@@ -61,14 +70,32 @@ def main():
     for identifier, source in {**{key: USER / value for key, value in USER_FILES.items()}, **EXISTING}.items():
         if not source.is_file():
             raise FileNotFoundError(source)
-        target = DEST / f'{identifier}.mp3'
-        shutil.copy2(source, target)
+        active = identifier in ACTIVE_IDS
+        target = (DEST if active else ARCHIVE) / f'{identifier}.mp3'
+        old = DEST / f'{identifier}.mp3'
+        if not active and old.exists():
+            if target.exists() and sha256(old.read_bytes()).digest() != sha256(target.read_bytes()).digest():
+                raise ValueError(f'Archived clip differs from runtime clip: {identifier}')
+            if target.exists():
+                old.unlink()
+            else:
+                shutil.move(old, target)
+            old_meta = old.with_suffix('.mp3.meta')
+            if old_meta.exists():
+                archived_meta = target.with_suffix('.mp3.meta')
+                if archived_meta.exists():
+                    old_meta.unlink()
+                else:
+                    shutil.move(old_meta, archived_meta)
+        if not target.exists():
+            shutil.copy2(source, target)
         meta(target.with_suffix('.mp3.meta'), 'audio-clip')
         catalog.append({'id': identifier, 'source': str(source),
+                        'runtime': active, 'path': str(target.relative_to(ROOT)),
                         'sha256': sha256(target.read_bytes()).hexdigest(), 'bytes': target.stat().st_size})
     (ROOT / '需求设计/04_美术交付/游戏音频导入清单_20261208.json').write_text(
         json.dumps(catalog, ensure_ascii=False, indent=2) + '\n')
-    print(f'Imported {len(catalog)} audio clips into {DEST}')
+    print(f'Checked {len(catalog)} audio clips; {len(ACTIVE_IDS)} runtime clips in {DEST}')
 
 if __name__ == '__main__':
     main()

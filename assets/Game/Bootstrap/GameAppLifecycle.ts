@@ -31,12 +31,19 @@ export class GameAppLifecycle {
     static release(token: symbol, close: () => Promise<void>): Promise<void> {
         if (GameAppLifecycle.current !== token) return GameAppLifecycle.closing ?? Promise.resolve();
         GameAppLifecycle.current = null;
-        const task = Promise.resolve().then(close).catch(error => {
+        // 编辑器停播会在当前事件后清空 Component 字段；同步启动清理，
+        // 让页面与资源句柄先于引擎的下一轮销毁完成解绑。
+        let resolveClose!: () => void;
+        let rejectClose!: (error: unknown) => void;
+        const pending = new Promise<void>((resolve, reject) => { resolveClose = resolve; rejectClose = reject; });
+        const task = pending.catch(error => {
             // Keep the failure observable to the caller and never mask the next owner.
             console.error('[GAME-UI-01] scene lifecycle close failed', error);
             throw error;
         });
         GameAppLifecycle.closing = task;
+        try { void close().then(resolveClose, rejectClose); }
+        catch (error) { rejectClose(error); }
         const done = (): void => { if (GameAppLifecycle.closing === task) GameAppLifecycle.closing = null; };
         void task.then(done, done);
         return task;

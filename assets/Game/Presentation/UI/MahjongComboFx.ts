@@ -1,7 +1,7 @@
 import { isValid, _decorator, Component, Node, Sprite, SpriteFrame, Texture2D, Rect, Size, UITransform, UIOpacity, Graphics, Color, Layers, game, Game, director, Director } from 'cc';
 import { MahjongUiTile } from './MahjongUiTile';
 import type { HudTileFaces } from './MahjongUiTile';
-import { ComboFxClock, sampleComboFx, sampleHuCloud, sampleFxStar, FX_CHOREOGRAPHY, crossedComboContact } from './MahjongFxTimeline';
+import { ComboFxClock, sampleComboFx, sampleHuCloud, sampleFxStar, FX_CHOREOGRAPHY, crossedComboContact,REMOVAL_BLOOM,sampleRemovalPetal } from './MahjongFxTimeline';
 import type { ComboFxKind, ComboFxRequest } from './MahjongFxTimeline';
 import { MAHJONG_FX_RECTS, MAHJONG_FX_LAYOUT as LAYOUT, MAHJONG_FX_V6 as V6 } from './MahjongFxAtlas';
 const { ccclass, property } = _decorator;
@@ -40,7 +40,7 @@ export class MahjongComboFx extends Component {
             frame.packable = false; this.frames.set(r.name, frame);
         }
         this.voices.push(this.makeVoice(0));
-        for(let i=0;i<192;i++){const p=this.piece(this.node,'RemovalPetal'+i,'petal',18);p.node.active=false;this.bursts.push(p);}
+        for(let i=0;i<REMOVAL_BLOOM.petalsPerCard*REMOVAL_BLOOM.maxCards;i++){const p=this.piece(this.node,'RemovalPetal'+i,'petal',REMOVAL_BLOOM.petalWidth);p.node.active=false;this.bursts.push(p);}
         this.ready = true;
     }
     onEnable(): void { this.backgroundPause=false; this.syncPause(); game.on(Game.EVENT_HIDE,this.hide,this); game.on(Game.EVENT_SHOW,this.show,this); }
@@ -101,18 +101,17 @@ export class MahjongComboFx extends Component {
         if(job&&!this.clock.paused&&crossedComboContact(job.request.kind,job.age,dt))
             this.onContact?.(job.request.kind,job.request.id);
         this.clock.update(dt);
-        if(!this.clock.paused&&Number.isFinite(dt)&&dt>0&&this.burstAge<.40){this.burstAge+=Math.min(dt,.1);this.paintBurst();}
+        if(!this.clock.paused&&Number.isFinite(dt)&&dt>0&&this.burstAge<REMOVAL_BLOOM.seconds){this.burstAge+=Math.min(dt,.1);this.paintBurst();}
 
         this.voices.forEach((v,i)=>{if(this.clock.slots[i])this.paint(i);else if(v.root.active){v.root.active=false;v.tiles.forEach(t=>t.clear());v.orbitTiles.forEach(t=>t.clear());}});
     }
-    /** 中文注释：每张目标牌三枚大小不同的花瓣，固定池192，不按点击创建节点。 */
-    playPetalBurst(points:readonly {x:number;y:number}[]):void{this.burstPoints=points.slice(0,64);this.burstAge=0;this.paintBurst();}
+    /** 每张牌六瓣绽放；固定池192，可覆盖32张实体牌，不在消除时分配节点。 */
+    playPetalBurst(points:readonly {x:number;y:number}[]):void{this.burstPoints=points.slice(0,REMOVAL_BLOOM.maxCards);this.burstAge=0;this.paintBurst();}
     private paintBurst():void{
-        const t=Math.min(1,this.burstAge/.40);
-        this.bursts.forEach((p,i)=>{const point=this.burstPoints[Math.floor(i/3)];p.node.active=!!point&&t<1;if(!p.node.active)return;
-            const n=i%3,angle=i*2.39996,dist=(22+n*10)*Math.sin(t*Math.PI/2);
-            p.node.setPosition(point.x-360+Math.cos(angle)*dist,640-point.y+Math.sin(angle)*dist-t*t*16,0);
-            p.node.setScale((.55+n*.22)*(1-t*.4),(.55+n*.22)*(1-t*.4),1);p.node.angle=i*37+t*(n%2?-140:120);p.opacity.opacity=Math.round((1-t)*220);
+        this.bursts.forEach((p,i)=>{const point=this.burstPoints[Math.floor(i/REMOVAL_BLOOM.petalsPerCard)],s=sampleRemovalPetal(i,this.burstAge);
+            p.node.active=!!point&&!s.done;if(!p.node.active)return;
+            p.node.setPosition(point.x-360+s.x,640-point.y+s.y,0);
+            p.node.setScale(s.scale,s.scale,1);p.node.angle=s.angle;p.opacity.opacity=s.alpha;
         });
     }
     private card(tile:MahjongUiTile,card:NonNullable<ComboFxRequest['cards'][number]>,w=92,h=120):void{

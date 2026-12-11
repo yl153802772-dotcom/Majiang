@@ -130,6 +130,10 @@ export class ResourceCache<T> {
         runCleanups('Resource eviction failed', idle.slice(0, Math.max(0, idle.length - maxIdle)).map(entry => () => this.evict(entry)));
     }
     clearIdle(): void { this.trim(0); }
+    hasUsers(predicate: (key: string) => boolean): boolean {
+        for (const entry of this.entries.values()) if (entry.users > 0 && predicate(entry.key)) return true;
+        return false;
+    }
     stats(): { entries: number; owners: number; loading: number; queued: number; peakConcurrency: number } {
         return { entries: this.entries.size, owners: Array.from(this.entries.values()).reduce((n, e) => n + e.users, 0),
             loading: this.active, queued: this.queue.length, peakConcurrency: this.peak };

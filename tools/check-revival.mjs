@@ -99,7 +99,7 @@ await test('保存失败不复活；事务拒绝退费；退款失败锁定资�
 });
 await test('超时未获补时规则：不开放复活命令；非失败及旧版本不能复活',()=>{
  const s=create(level),initial=s.getSnapshot();assert.equal(command(s,'revive',{failureRevision:0}).accepted,false);
- command(s,'advance-time',{elapsedMs:360000});const before=s.getSnapshot();assert.equal(before.terminal.reason,'time-expired');
+ assert.equal(command(s,'advance-time',{elapsedMs:initial.roundSeconds*1000}).accepted,true);const before=s.getSnapshot();assert.equal(before.terminal.reason,'time-expired');
  assert.equal(command(s,'revive',{failureRevision:before.revision}).accepted,false);assert.deepEqual(s.getSnapshot(),before);
  const lost=lose(level);assert.equal(command(lost,'revive',{failureRevision:lost.getSnapshot().revision-1}).accepted,false);
  assert.equal(lost.dispatch({kind:'revive',sessionId:initial.sessionId,failureRevision:0}).accepted,false);

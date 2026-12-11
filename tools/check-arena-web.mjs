@@ -50,7 +50,7 @@ try{
  await button('Hit_start_button');await wait(`__R0__.getSnapshot().roundId!==${JSON.stringify(first.roundId)}&&__R0__.getSnapshot().mode==='arena'`);
  s=await snap();assert.notEqual(s.generation.seed,first.generation.seed);assert.equal((await account()).balance.energy,5);await pauseHome();assert.equal((await account()).balance.energy,5);report.push({case:'fresh-seed-immediate-exit-no-refund'});
  await button('Hit_home_button');await wait(exists('Btn_start'));await button('Btn_start');await wait('__R0__.getSnapshot().mode==="normal"');
- s=await snap();assert.equal(s.levelNumber,1);assert.equal(s.audit.totalTileCount,14);assert.equal(s.roundSeconds,360);assert.equal((await account()).balance.energy,5);report.push({case:'normal-progress-and-six-minutes-preserved'});
+ s=await snap();assert.equal(s.levelNumber,1);assert.equal(s.audit.totalTileCount,14);assert.equal(s.roundSeconds,180);assert.equal((await account()).balance.energy,5);report.push({case:'normal-progress-and-three-minute-tutorial'});
  for(const mode of ['ad-canceled','ad-failed','']){
   await open(mode);const before=(await account()).balance.energy;await button('Hit_energy_plus');await sleep(2600);
   assert.equal((await account()).balance.energy,before);report.push({case:mode||'placeholder-no-ad-energy'});

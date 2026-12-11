@@ -10,6 +10,7 @@ import { isBlockId, isGroupId } from './BlockTypes';
 import type { BlockDefinition, BlockID, GroupID } from './BlockTypes';
 import type { GroupDefinition, Placement } from './LevelDefinition';
 import { enumerateCandidates } from './CombinationResolver';
+import type { PairAcceptance } from './CombinationResolver';
 import { evaluateTerminal } from './TerminalRules';
 
 export type GamePhase = 'Collecting' | 'Tenpai' | 'Won' | 'Lost';
@@ -82,7 +83,7 @@ export interface UltimateTarget {
     readonly blocks: readonly [TargetBlock, TargetBlock];
 }
 
-/** 双块将的原始同组伙伴；仅 board/buffer 会进入清理清单。 */
+/** 双块将的原组伙伴；只有与将牌真实组成3张碰/4张杠时，board/buffer伙伴才整组收尾。 */
 export interface PairCleanupRecord {
     readonly sourceGroupId: GroupID;
     readonly blockId: BlockID;
@@ -101,7 +102,7 @@ export type UltimateSnapshot = FanResult & {
 
 export type TerminalState =
     | { readonly outcome: 'Won'; readonly reason: 'board-and-buffer-cleared' }
-    | { readonly outcome: 'Lost'; readonly reason: 'full-buffer-stable' | 'time-expired' }
+    | { readonly outcome: 'Lost'; readonly reason: 'full-buffer-stable' | 'time-expired' | 'no-legal-moves' }
     | null;
 
 /** 单块规则的输入状态；不含局号、事件或引擎对象。 */
@@ -351,7 +352,7 @@ export function meldCardsMatch(kind: MeldKind, cards: readonly Card[]): boolean 
  * 除结构/去向/终局一致性外，还检查完整库存、双向组成员关系与未结算组合。
  * 非法状态抛出清晰错误，不自动修正。中间模拟或未完成稳定扫描的状态不得调用本函数。
  */
-export function assertPositionInvariants(position: RulesPosition): void {
+export function assertPositionInvariants(position: RulesPosition, acceptPair?: PairAcceptance): void {
     if (!position || typeof position !== 'object') invariantFailure('position must be an object');
     if (!PHASES.includes(position.phase)) invariantFailure('phase is invalid');
     if (!Array.isArray(position.blocks)) invariantFailure('blocks must be an array');
@@ -607,15 +608,15 @@ export function assertPositionInvariants(position: RulesPosition): void {
         melds: position.melds,
         logicalLocks: position.logicalLocks,
     };
-    if (enumerateCandidates(probe).length !== 0) {
+    if (enumerateCandidates(probe).some(candidate => candidate.kind !== 'pair' || !acceptPair || acceptPair(probe, candidate))) {
         invariantFailure('stable position still contains an unresolved combination');
     }
-    const terminal = evaluateTerminal(probe,false).terminal;
+    const terminal = evaluateTerminal(probe,false,acceptPair).terminal;
     if (position.phase === 'Won' && terminal?.outcome !== 'Won') {
         invariantFailure('Won phase does not satisfy the board-and-buffer-cleared terminal condition');
     }
     if (position.phase === 'Lost' && terminal?.outcome !== 'Lost') {
-        invariantFailure('Lost phase does not satisfy the full-buffer-stable terminal condition');
+        invariantFailure('Lost phase does not satisfy the terminal condition');
     }
     if ((position.phase === 'Collecting' || position.phase === 'Tenpai') && terminal !== null) {
         invariantFailure(`terminal outcome ${terminal.outcome} is reached while phase is ${position.phase}`);

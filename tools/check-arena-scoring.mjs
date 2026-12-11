@@ -5,6 +5,7 @@ import {loadTypeScript} from './typescript.mjs';
 const require=createRequire(import.meta.url),{ts}=loadTypeScript();
 require.extensions['.ts']=(m,f)=>m._compile(ts.transpileModule(fs.readFileSync(f,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,f);
 const {initialArenaScore,awardArenaMeld,awardArenaHu,advanceArenaCombo}=require('../assets/Game/Domain/ArenaScoring.ts');
+const {MahjongSettlement}=require('../assets/Game/Presentation/UI/MahjongSettlement.ts');
 const {GameSession}=require('../assets/Game/Application/GameSession.ts');
 const {generateArenaLevel}=require('../assets/Game/Config/ArenaConfig.ts');
 const {generateLevel}=require('../assets/Game/Config/GeneratedLevel.ts');
@@ -20,6 +21,19 @@ await test('碰6、吃7、杠7，40次消除跨10/20/30档且奖励封顶',()=>{
  let score=initialArenaScore();const expected={9:[63,0],10:[70,1],19:[133,10],20:[140,13],29:[203,40],30:[210,45],40:[280,95]};
  for(let n=1;n<=40;n++){score=awardArenaMeld(score,'chi');if(expected[n])assert.deepEqual([score.basePoints,score.comboPoints],expected[n]);}
  assert.equal(score.totalPoints,375);assert.equal(score.comboCount,40);assert.equal(score.bestCombo,40);assert.ok(Object.isFrozen(score));
+});
+await test('擂台十连击人声只在第10副结算演出触发，连续多副按拍判定',()=>{
+ const event=id=>({kind:'combination-resolved',payload:{meld:{meldId:id,blockIds:[],kind:'chi'},counted:true}});
+ const makeBeat=(mode,count,events)=>new MahjongSettlement({mode,arenaScore:{comboCount:count},buffer:[],melds:[],board:[]},
+     {events,snapshot:{board:[]}});
+ assert.equal(makeBeat('arena',9,[event('ten')]).isTenthArenaComboBeat,true);
+ assert.equal(makeBeat('arena',10,[event('eleven')]).isTenthArenaComboBeat,false);
+ assert.equal(makeBeat('normal',9,[event('ten')]).isTenthArenaComboBeat,false);
+ const multiple=makeBeat('arena',8,[event('nine'),event('ten')]);
+ assert.equal(multiple.isTenthArenaComboBeat,false);
+ for(let i=0;i<100&&multiple.event.payload.meld.meldId!=='ten';i++)multiple.update(.1,true,true);
+ assert.equal(multiple.event.payload.meld.meldId,'ten');
+ assert.equal(multiple.isTenthArenaComboBeat,true);
 });
 await test('7999ms仍连击、8000ms断连，胡牌八型接口暂不追加分或连击',()=>{
  const first=awardArenaMeld(initialArenaScore(),'peng');assert.equal(awardArenaMeld(advanceArenaCombo(first,7999),'chi').comboCount,2);
@@ -87,7 +101,7 @@ await test('超时复活候选补120秒，空底槽也能恢复，累计用时�
  assert.equal(cmd(s,'revive',{failureRevision:before.revision}).accepted,true);assert.equal(s.getSnapshot().remainingSeconds,120);assert.equal(s.getSnapshot().elapsedSeconds,600);assert.equal(s.getSnapshot().terminal,null);
  cmd(s,'advance-time',{elapsedMs:120000});before=s.getSnapshot();assert.equal(before.elapsedSeconds,720);assert.equal(before.terminal.reason,'time-expired');
  assert.equal(cmd(s,'finish-arena',{reason:'time-expired'}).accepted,true);assert.equal(cmd(s,'revive',{failureRevision:s.getSnapshot().revision}).accepted,false);
- const normal=new GameSession({level:generateLevel(1,1).level,nextSessionId:()=>`normal-${++serial}`});cmd(normal,'advance-time',{elapsedMs:360000});assert.equal(cmd(normal,'revive',{failureRevision:normal.getSnapshot().revision}).accepted,false);
+ const normal=new GameSession({level:generateLevel(1,1).level,nextSessionId:()=>`normal-${++serial}`});assert.equal(cmd(normal,'advance-time',{elapsedMs:normal.getSnapshot().roundSeconds*1000}).accepted,true);assert.equal(normal.getSnapshot().terminal.reason,'time-expired');assert.equal(cmd(normal,'revive',{failureRevision:normal.getSnapshot().revision}).accepted,false);
 });
 await test('旧钱包补积分字段，胜场和累计积分原子去重；退出不计分',async()=>{
  let saved={version:2,balance:{stars:0,energy:5},energyRecoveryAt:null,arenaStarts:0,arenaWins:0,activeArena:null};

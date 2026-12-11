@@ -221,8 +221,10 @@ function compareCandidates(a: MatchCandidate, b: MatchCandidate, newBlockId: Blo
 }
 
 /** 使用同一枚举器与比较器选唯一候选；newBlockId=null 表示稳定扫描。 */
-export function chooseCandidate(position: RulesPosition, newBlockId: BlockID | null, sameBase?: ReadonlySet<string>): MatchCandidate | null {
-    const candidates = Array.from(enumerateCandidates(position));
+export type PairAcceptance = (position: RulesPosition, candidate: MatchCandidate) => boolean;
+export function chooseCandidate(position: RulesPosition, newBlockId: BlockID | null, sameBase?: ReadonlySet<string>, acceptPair?: PairAcceptance): MatchCandidate | null {
+    const candidates = Array.from(enumerateCandidates(position)).filter(candidate =>
+        candidate.kind !== 'pair' || !acceptPair || acceptPair(position, candidate));
     if (candidates.length === 0) return null;
     candidates.sort((a, b) => compareCandidates(a, b, newBlockId, sameBase));
     return candidates[0];

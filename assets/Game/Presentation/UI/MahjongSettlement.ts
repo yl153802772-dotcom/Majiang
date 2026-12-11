@@ -74,6 +74,13 @@ export class MahjongSettlement {
     }
 
     get event(): SettlementEvent { return this.beats[this.index].event; }
+    /** 本次演出的这副牌是否恰好到达擂台十连击；同一事务内可能连续合成多副。 */
+    get isTenthArenaComboBeat(): boolean {
+        if (this.before.mode !== 'arena' || this.event.kind !== 'combination-resolved') return false;
+        let count = this.before.arenaScore?.comboCount ?? 0;
+        for (let i = 0; i <= this.index; i++) if (this.beats[i].event.kind === 'combination-resolved') count++;
+        return count === 10;
+    }
     get effectSnapshot(): GameSnapshot {
         return { ...this.result.snapshot, melds: this.beats[this.index].meldsAfter };
     }

@@ -11,7 +11,7 @@ const make=l=>new GameSession({level:l,nextSessionId:()=>`magnet-${++serial}`});
 const cmd=(s,kind,more={})=>s.dispatch({kind,sessionId:s.getSnapshot().sessionId,...more});
 const select=(s,id)=>assert.equal(cmd(s,'select',{blockId:id}).accepted,true,id);
 const magnet=s=>cmd(s,'use-tool',{tool:'magnet'});
-function check(s){assertPositionInvariants(s.position);assert.equal(s.getSnapshot().audit.totalTileCount,48);}
+function check(s){assertSafePosition(s.position);assert.equal(s.getSnapshot().audit.totalTileCount,48);}
 function test(name,run){run();count++;console.log('PASS '+name);}
 for(const mark of ['back','edge'])test(`被压住且${mark}的碰牌整块能抽取，手动仍受遮挡限制`,()=>{
  const s=make(level('B02',mark));select(s,'B01');const before=s.getSnapshot();assert.equal(cmd(s,'select',{blockId:'B02'}).reason,'blocked');assert.deepEqual(s.getSnapshot(),before);
@@ -48,7 +48,7 @@ test('use-tool回放可重复被遮挡的吃牌抽取和中间插槽',()=>{
  const replayed=replay(l,{levelId:l.id,contentVersion:l.contentVersion,commands});assert.equal(replayed.final.melds[0].kind,'chi');assert.deepEqual(replayed.final.buffer.map(b=>b.blockId),['B09','B10']);
 });
 test('8种子真实180张对局：独立牌型核对所有剩余牌，有可入槽搭配就必须成功',()=>{
- const{generateArenaLevel}=require('../assets/Game/Config/ArenaConfig.ts');let tested=0,matched=0;
+ const{generateArenaLevel}=require('../assets/Game/Config/ArenaConfig.ts');let tested=0,matched=0,deferredPairs=0;
  const same=(a,b)=>a.suit===b.suit&&a.rank===b.rank;
  function compatible(a,b,phase){
   if(a.length===1&&b.length===1)return phase==='Tenpai'&&same(a[0],b[0]);
@@ -65,10 +65,23 @@ test('8种子真实180张对局：独立牌型核对所有剩余牌，有可入�
    const candidates=before.board.filter(b=>before.occupiedSlots+b.definition.cards.length<=before.bufferCapacity&&
     (before.phase==='Tenpai'&&b.definition.kind==='identicalPair'||before.buffer.some(a=>compatible(a.cards,b.definition.cards,before.phase))));
    const expected=before.buffer.length>0&&candidates.length>0,result=magnet(s);tested++;
-   assert.equal(result.accepted,expected,JSON.stringify({seed,step,buffer:before.buffer,candidates:candidates.map(b=>b.definition.id),result:result.reason}));
-   if(expected){matched++;const id=result.events.find(e=>e.kind==='block-selected').payload.blockId;assert.ok(candidates.some(b=>b.definition.id===id));assertPositionInvariants(s.position);}else assert.deepEqual(s.getSnapshot(),before);
+   const meldCandidates=candidates.filter(b=>before.buffer.some(a=>a.cards.length+b.definition.cards.length>=3&&compatible(a.cards,b.definition.cards,before.phase)));
+   if(expected&&!result.accepted){
+    // 新规则允许暂缓有牌面对子、但未证明余牌安全的胡牌；正常吃碰杠仍必须成功，不能笼统放宽。
+    assert.equal(meldCandidates.length,0,JSON.stringify({seed,step,buffer:before.buffer,missedMelds:meldCandidates.map(b=>b.definition)}));
+    assert.equal(result.reason,'no-magnet-match');assert.deepEqual(s.getSnapshot(),before);deferredPairs++;
+   }else{
+    assert.equal(result.accepted,expected,JSON.stringify({seed,step,buffer:before.buffer,candidates:candidates.map(b=>b.definition.id),result:result.reason}));
+    if(expected){matched++;const id=result.events.find(e=>e.kind==='block-selected').payload.blockId;assert.ok(candidates.some(b=>b.definition.id===id));assertSafePosition(s.position);
+     if(!meldCandidates.length)assert.ok(result.events.some(e=>e.kind==='ultimate-resolved'),'仅为将牌的磁铁成功必须真正安全胡牌');
+    }else assert.deepEqual(s.getSnapshot(),before);
+   }
   }
  }
- assert.ok(tested>=20);assert.ok(matched>=10);console.log(JSON.stringify({oracleStates:tested,matchedStates:matched,seeds:8}));
+ assert.ok(tested>=20);assert.ok(matched>=10);console.log(JSON.stringify({oracleStates:tested,matchedStates:matched,deferredPairs,seeds:8}));
 });
 console.log(`Magnet ${count} groups passed`);
+
+function assertSafePosition(position) {
+    return assertPositionInvariants(position, position.inventory ? require('../assets/Game/Domain/EndgamePlanner.ts').isSafeWinningPair : undefined);
+}

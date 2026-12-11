@@ -53,5 +53,6 @@ const list = await call({ action: 'list' });
 assert.equal(list.ok, true);
 assert.deepEqual(list.entries.map(row => [row.level, row.seconds, row.rank]), [[3, 360, 1], [2, 90, 2], [2, 90, 2]]);
 assert.equal(list.entries.find(row=>row.name==='测试玩家')?.level, 2);
+assert.equal(list.entries.find(row=>row.name==='测试玩家')?.avatarUrl,'https://thirdwx.qlogo.cn/a.png');
 assert.equal(list.self.rank, 2, '同分玩家应并列');
 console.log('World leaderboard mock checks passed: auth, input, best-score, ordering, tie, own rank.');

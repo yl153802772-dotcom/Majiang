@@ -4,7 +4,7 @@ import type {BlockDefinition} from '../Domain/BlockTypes';
 import type {LevelDefinition,Placement} from '../Domain/LevelDefinition';
 import {MahjongGeometry,containPilePose} from '../Domain/MahjongGeometry';
 import type {RawTilePose} from '../Domain/MahjongGeometry';
-import {findGroupClearingRoute} from '../Domain/EndgamePlanner';
+import {findGroupClearingRoute,completeCommittedClearingRoute,findCommittedClearingRoute} from '../Domain/EndgamePlanner';
 import type {RulesPosition} from '../Domain/GameState';
 import {chooseDifficulty,LEVEL_POLICY,TUTORIAL_PROFILE} from './DifficultyProfiles';
 import type {DifficultyProfile} from './DifficultyProfiles';
@@ -116,13 +116,16 @@ export function generateLevel(levelNumber:number,seed:number,profile=chooseDiffi
  hidden.forEach((index,i)=>{if(i>=backs+edges)return;const p=raw[index],pose=i<backs?'back':'edge';concealed[p.id]=pose;raw[index]={...p,tilt:pose==='back'?151:75};});
  const geometry=new MahjongGeometry(raw.map(p=>({...p,...containPilePose({...p,depth:p.depth??0},p.count,{left:28,right:622,top:184,bottom:978})})),{left:28,right:622,top:184,bottom:978});
  const placements:Placement[]=blocks.map((b,i)=>({blockId:b.id,x:360,y:480,layer:Math.floor(i/24)+1,blockedBy:[],coveredBy:[],pile:geometry.getPose(b.id)}));
- const level:LevelDefinition={id:'level-'+levelNumber,contentVersion:LEVEL_POLICY.version+'-'+(seed>>>0)+'-p'+[profile.tier,profile.tiles,profile.gapRatio,profile.backRatio,profile.edgeRatio,profile.scatter,profile.angle].join('_'),ensureSolvableAfterWin:true,
+ const level:LevelDefinition={id:'level-'+levelNumber,contentVersion:LEVEL_POLICY.version+'-hu-units-v2-'+(seed>>>0)+'-p'+[profile.tier,profile.tiles,profile.gapRatio,profile.backRatio,profile.edgeRatio,profile.scatter,profile.angle].join('_'),ensureSolvableAfterWin:true,
   generation:{tutorial,levelNumber,seed,difficulty:profile.tier,tileCount:profile.tiles,deckCount,profile:{...profile}},concealedBlocks:concealed,blocks,groups,placements};
  const byId=new Map(placements.map(p=>[p.blockId,p]));
  const initial:RulesPosition={phase:'Collecting',blocks:blocks.map(definition=>({definition,placement:byId.get(definition.id)!,location:'board',enterOrder:null})),
-  groups:groups.map(definition=>({definition,integrity:'intact',everBroken:false})),bufferIds:[],melds:[],logicalLocks:[],
+  groups:groups.map(definition=>({definition,integrity:'intact',everBroken:false})),bufferIds:[],melds:[],logicalLocks:[],bufferCapacity:6,
   inventory:{blockIds:blocks.map(b=>b.id),groupIds:groups.map(g=>g.id),totalTiles:profile.tiles,maxCopies:deckCount*4}};
- const route=findGroupClearingRoute(initial);
- if(!route)throw Error('Generated layout has no verified route; seed='+seed);
+ const preferred=findGroupClearingRoute(initial);
+ // 发牌证书必须按正式胡牌安全策略重放；旧搜索的大招可能多清牌，不能直接拿其点击前缀作证书。
+ const route=(preferred&&completeCommittedClearingRoute(initial,preferred))
+  ?? findCommittedClearingRoute(initial,{remaining:512,visited:0});
+ if(!route)throw Error('Generated layout has no verified route; seed='+seed+' tiles='+profile.tiles);
  return{level,route,profile};
 }

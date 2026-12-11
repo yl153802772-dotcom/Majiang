@@ -44,7 +44,7 @@ try{
  await send('Page.navigate',{url:'http://127.0.0.1:8878/?r01diag=1&arenaTest=1&reviveTest=ad-completed'});await sleep(300);
  await wait(`typeof cc!=='undefined'&&!!cc.director.getScene()&&!!globalThis.__R0__&&${exists('Btn_start')}`);await button('Btn_start');await stable();
  await formalWin(['B01','B02','B03','B04','B05','B06','B07','B08','B09','B10']);await wait(exists('Btn_next'));await noDaily();await sleep(350);await image('normal-success');report.push({case:'normal-success-no-daily-real-session-win'});
- await button('Btn_next');await wait('__R0__.getSnapshot().levelNumber===2');await stable();assert.equal((await snap()).roundSeconds,360);
+ await button('Btn_next');await wait('__R0__.getSnapshot().levelNumber===2');await stable();assert.equal((await snap()).roundSeconds,240);
  await timedOut();await noDaily();assert.equal((await labels()).find(l=>l.name==='Title').text,'挑战失败');await image('normal-failure');
  await button('Btn_home');await wait(exists('Btn_arena'));report.push({case:'normal-failure-no-daily-home-and-next-level'});
  await button('Btn_arena');await wait(exists('Hit_start_button'));const balance=(await account()).balance.energy;

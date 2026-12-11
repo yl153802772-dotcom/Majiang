@@ -1,12 +1,14 @@
 import type { RevivalBalance } from './RevivalFlow';
 import {ARENA_REWARD_TOOLS,arenaRewardTool,emptyArenaToolInventory} from '../Domain/ArenaRewards';
 import type {ArenaToolInventory,ArenaRewardReceipt,ArenaRewardSettlement} from '../Domain/ArenaRewards';
+import type { BoardTool } from '../Domain/BoardTools';
 import { ENERGY_POLICY } from '../Domain/EnergyPolicy';
 
 const INTERVAL = ENERGY_POLICY.recoveryMs;
 const LEGACY_INTERVAL = 15 * 60 * 1000;
 export const MAX_STARS = 5;
 export type StarRewardResult = 'awarded' | 'capped' | 'duplicate';
+export type ToolSource = 'arena' | 'global';
 function checkClock(now: number): void { if(!Number.isFinite(now)||now<0)throw new Error('Invalid account clock'); }
 function rewardDay(now:number):number {
     checkClock(now);
@@ -41,6 +43,10 @@ export interface PlayerAccountState {
     readonly arenaPoints:number;
     readonly arenaChallengeSettlements:Readonly<Record<string,{readonly points:number;readonly outcome:'won'|'lost'}>>;
     readonly toolInventory:ArenaToolInventory;
+    readonly globalToolInventory:ArenaToolInventory;
+    readonly dailyGlobalToolDay:number|null;
+    readonly dailyGlobalToolClaims:number;
+    readonly pendingToolUse:{readonly tool:BoardTool;readonly source:ToolSource}|null;
     readonly arenaDefenseRewards:Readonly<Record<string,ArenaRewardReceipt>>;
     readonly activeArena: ArenaTicket | null;
 }
@@ -50,9 +56,10 @@ function validBalance(b: RevivalBalance): boolean {
 }
 function freeze(state: PlayerAccountState): PlayerAccountState {
     return Object.freeze({ ...state, balance: Object.freeze({ ...state.balance }),
-        toolInventory:Object.freeze({...state.toolInventory}),arenaDefenseRewards:Object.freeze(Object.fromEntries(Object.entries(state.arenaDefenseRewards).map(([id,reward])=>[id,Object.freeze({...reward})]))),
+        toolInventory:Object.freeze({...state.toolInventory}),globalToolInventory:Object.freeze({...state.globalToolInventory}),arenaDefenseRewards:Object.freeze(Object.fromEntries(Object.entries(state.arenaDefenseRewards).map(([id,reward])=>[id,Object.freeze({...reward})]))),
         arenaChallengeSettlements:Object.freeze(Object.fromEntries(Object.entries(state.arenaChallengeSettlements).map(([id,receipt])=>[id,Object.freeze({...receipt})]))),
-        activeArena: state.activeArena ? Object.freeze({ ...state.activeArena }) : null });
+        activeArena: state.activeArena ? Object.freeze({ ...state.activeArena }) : null,
+        pendingToolUse:state.pendingToolUse?Object.freeze({...state.pendingToolUse}):null });
 }
 function recovered(state: PlayerAccountState, now: number): PlayerAccountState {
     if (state.balance.energy >= ENERGY_POLICY.max || state.energyRecoveryAt === null || now < state.energyRecoveryAt) return state;
@@ -85,9 +92,9 @@ export class PlayerAccount {
         const balance = raw?.balance ?? { stars: 0, energy: ENERGY_POLICY.max };
         if (!validBalance(balance) || raw && raw.version !== 2 && (raw as {version?:number}).version !== 1) throw new Error('Invalid player account');
         if(raw?.energyRecoveryIntervalMs!==undefined&&raw.energyRecoveryIntervalMs!==INTERVAL)throw Error('Invalid energy policy');
-        let next: PlayerAccountState = raw?.version === 2 ? {...raw,energyRecoveryIntervalMs:INTERVAL,arenaIntroPlayed:raw.arenaIntroPlayed??((raw.arenaStarts??0)>(raw.activeArena?.status==='loading'?1:0)),dailyNormalMeldDay:raw.dailyNormalMeldDay??null,rewardedNormalLevel:raw.rewardedNormalLevel??completedNormalLevel,arenaPoints:raw.arenaPoints??0,arenaChallengeSettlements:raw.arenaChallengeSettlements??{},toolInventory:raw.toolInventory??emptyArenaToolInventory(),arenaDefenseRewards:raw.arenaDefenseRewards??{}} as PlayerAccountState : {
+        let next: PlayerAccountState = raw?.version === 2 ? {...raw,energyRecoveryIntervalMs:INTERVAL,arenaIntroPlayed:raw.arenaIntroPlayed??((raw.arenaStarts??0)>(raw.activeArena?.status==='loading'?1:0)),dailyNormalMeldDay:raw.dailyNormalMeldDay??null,rewardedNormalLevel:raw.rewardedNormalLevel??completedNormalLevel,arenaPoints:raw.arenaPoints??0,arenaChallengeSettlements:raw.arenaChallengeSettlements??{},toolInventory:raw.toolInventory??emptyArenaToolInventory(),globalToolInventory:raw.globalToolInventory??emptyArenaToolInventory(),dailyGlobalToolDay:raw.dailyGlobalToolDay??null,dailyGlobalToolClaims:raw.dailyGlobalToolClaims??0,pendingToolUse:raw.pendingToolUse??null,arenaDefenseRewards:raw.arenaDefenseRewards??{}} as PlayerAccountState : {
             version: 2, balance, energyRecoveryAt: balance.energy < ENERGY_POLICY.max ? now + INTERVAL : null,energyRecoveryIntervalMs:INTERVAL,
-            arenaIntroPlayed:false,dailyNormalMeldDay:null,rewardedNormalLevel:completedNormalLevel,arenaStarts: 0, arenaWins: 0, arenaPoints:0,arenaChallengeSettlements:{},toolInventory:emptyArenaToolInventory(),arenaDefenseRewards:{}, activeArena: null,
+            arenaIntroPlayed:false,dailyNormalMeldDay:null,rewardedNormalLevel:completedNormalLevel,arenaStarts: 0, arenaWins: 0, arenaPoints:0,arenaChallengeSettlements:{},toolInventory:emptyArenaToolInventory(),globalToolInventory:emptyArenaToolInventory(),dailyGlobalToolDay:null,dailyGlobalToolClaims:0,pendingToolUse:null,arenaDefenseRewards:{}, activeArena: null,
         };
         if(next.balance.stars>MAX_STARS)next={...next,balance:{...next.balance,stars:MAX_STARS}};
         if(raw?.version===2&&raw.energyRecoveryIntervalMs===undefined){
@@ -102,7 +109,17 @@ export class PlayerAccount {
             ||![next.rewardedNormalLevel,next.arenaStarts, next.arenaWins,next.arenaPoints].every(n => Number.isSafeInteger(n) && n >= 0)
             || next.arenaWins > next.arenaStarts || next.energyRecoveryAt !== null && (!Number.isFinite(next.energyRecoveryAt) || next.energyRecoveryAt < 0)) throw new Error('Invalid arena account');
         if(!ARENA_REWARD_TOOLS.every(tool=>Number.isSafeInteger(next.toolInventory[tool])&&next.toolInventory[tool]>=0)
+            ||!ARENA_REWARD_TOOLS.every(tool=>Number.isSafeInteger(next.globalToolInventory[tool])&&next.globalToolInventory[tool]>=0)
+            ||next.dailyGlobalToolDay!==null&&(!Number.isSafeInteger(next.dailyGlobalToolDay)||next.dailyGlobalToolDay<0)
+            ||!Number.isSafeInteger(next.dailyGlobalToolClaims)||next.dailyGlobalToolClaims<0||next.dailyGlobalToolClaims>3
+            ||next.pendingToolUse!==null&&(!ARENA_REWARD_TOOLS.includes(next.pendingToolUse.tool)||!['arena','global'].includes(next.pendingToolUse.source))
             ||Object.values(next.arenaDefenseRewards).some(reward=>!reward||!ARENA_REWARD_TOOLS.includes(reward.tool)||reward.count!==1))throw Error('Invalid arena reward inventory');
+        if(next.pendingToolUse){
+            // 中途关闭：本地牌局不会恢复，未确认的道具预扣退回库存。
+            const {tool,source}=next.pendingToolUse,key=source==='arena'?'toolInventory':'globalToolInventory';
+            const count=next[key][tool]+1;if(!Number.isSafeInteger(count))throw Error('Tool refund overflow');
+            next={...next,[key]:{...next[key],[tool]:count},pendingToolUse:null};
+        }
         if(!next.arenaChallengeSettlements||typeof next.arenaChallengeSettlements!=='object'||Object.entries(next.arenaChallengeSettlements).some(([id,receipt])=>
             !/^arena-\d+$/.test(id)||!receipt||!Number.isSafeInteger(receipt.points)||receipt.points<0||!['won','lost'].includes(receipt.outcome)))throw Error('Invalid challenge settlements');
         const ticket = next.activeArena;
@@ -238,6 +255,46 @@ export class PlayerAccount {
             return{...state,toolInventory:{...state.toolInventory,[tool]:count},arenaDefenseRewards:{...state.arenaDefenseRewards,[id]:reward}};
         });
         return applied?Object.freeze(reward):null;
+    }
+    /** 擂台局先用守擂库存，之后用通用库存；普通局只用通用库存。 */
+    async consumeTool(tool:BoardTool,arena:boolean):Promise<ToolSource|null>{
+        if(!ARENA_REWARD_TOOLS.includes(tool))throw Error('Invalid tool');
+        let source:ToolSource|null=null;
+        const applied=await this.update(state=>{
+            if(state.pendingToolUse)return null;
+            source=arena&&state.toolInventory[tool]>0?'arena':state.globalToolInventory[tool]>0?'global':null;
+            if(!source)return null;
+            const key=source==='arena'?'toolInventory':'globalToolInventory';
+            return{...state,[key]:{...state[key],[tool]:state[key][tool]-1},pendingToolUse:{tool,source}};
+        });
+        return applied?source:null;
+    }
+    /** 游戏会话拒绝使用时退回刚扣除的道具。 */
+    async restoreTool(tool:BoardTool,source:ToolSource):Promise<void>{
+        if(!ARENA_REWARD_TOOLS.includes(tool)||!['arena','global'].includes(source))throw Error('Invalid tool refund');
+        const ok=await this.update(state=>{
+            if(state.pendingToolUse?.tool!==tool||state.pendingToolUse.source!==source)return null;
+            const key=source==='arena'?'toolInventory':'globalToolInventory';
+            const count=state[key][tool]+1;if(!Number.isSafeInteger(count))throw Error('Tool inventory overflow');
+            return{...state,[key]:{...state[key],[tool]:count},pendingToolUse:null};
+        });
+        if(!ok)throw Error('Tool refund failed');
+    }
+    async confirmToolUse(tool:BoardTool,source:ToolSource):Promise<boolean>{
+        return this.update(state=>state.pendingToolUse?.tool===tool&&state.pendingToolUse.source===source?{...state,pendingToolUse:null}:null);
+    }
+    /** 每个北京时间自然日最多领取三件通用道具；领取与计数同一笔本地写入。 */
+    async claimDailyGlobalTool(tool:BoardTool,now:number):Promise<number|null>{
+        if(!ARENA_REWARD_TOOLS.includes(tool))throw Error('Invalid tool');
+        const day=rewardDay(now);let claims:number|null=null;
+        const applied=await this.update(state=>{
+            const used=state.dailyGlobalToolDay===day?state.dailyGlobalToolClaims:0;
+            if(state.dailyGlobalToolDay!==null&&day<state.dailyGlobalToolDay||used>=3)return null;
+            const count=state.globalToolInventory[tool]+1;if(!Number.isSafeInteger(count))throw Error('Tool inventory overflow');
+            claims=used+1;
+            return{...state,globalToolInventory:{...state.globalToolInventory,[tool]:count},dailyGlobalToolDay:day,dailyGlobalToolClaims:claims};
+        });
+        return applied?claims:null;
     }
     dispose(): void { this.active = false; }
 }

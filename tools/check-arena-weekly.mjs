@@ -49,7 +49,7 @@ function database(state){return{collection:name=>({doc:id=>({get:async()=>{if(!s
 const db={collection:name=>database(dbState).collection(name),runTransaction:async work=>{const copy=structuredClone(dbState);const r=await work(database(copy));dbState=copy;return r;}};
 const cloudRequire=createRequire(new URL('../cloudfunctions/arenaWeekly/index.js',import.meta.url));
 const exports={};vm.runInNewContext(fs.readFileSync(new URL('../cloudfunctions/arenaWeekly/index.js',import.meta.url),'utf8'),{exports,require:name=>name==='wx-server-sdk'?{init(){},database:()=>db,getWXContext:()=>({OPENID:owner})}:name==='./weekly-core'?{WeeklyCompetition,competitionWeek}:cloudRequire(name),Date:{now:()=>clock},console:{error(){}}});
-await test('云入口忽略伪造玩家／分数／周／客户端时间，只用验证记录与服务器时刻',async()=>{
+await test('旧 settle 入口忽略额外客户端字段，只用已存成绩与服务器时刻',async()=>{
  dbState.arena_verified_attempts={[key('x')]:{id:'x',playerId:'p',status:'verified',awardedPoints:17,startedAt:sunday-1000}};
  const r=await exports.main({action:'settle',attemptId:'x',playerId:'q',score:99999,points:99999,periodId:'1900-01-01',settledAt:sunday});assert.equal(r.ok,true);assert.equal(r.receipt.points,17);assert.equal(r.receipt.periodId,'2026-11-30');
  clock=monday+7*86400000;assert.equal((await exports.main({action:'settle',attemptId:'x'})).receipt.periodId,'2026-11-30');

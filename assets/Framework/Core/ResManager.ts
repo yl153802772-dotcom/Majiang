@@ -79,7 +79,9 @@ export class ResManager {
     async loadBundle(name: string): Promise<import('cc').AssetManager.Bundle> { return BundleManager.loadBundle(name); }
     releaseBundle(name: string): boolean {
         this.cache?.clearIdle();
-        if (this.bundles.has(name) || BundleManager.isBundleLoading(name)) return false;
+        // 中文注释：排队中的 acquire 已有使用者，但 driver 尚未执行，bundles 计数仍为零。
+        if (this.bundles.has(name) || this.cache?.hasUsers(key => this.descriptors.get(key)?.bundle === name)
+            || BundleManager.isBundleLoading(name)) return false;
         BundleManager.releaseBundle(name); return true;
     }
     clearExpiredLRU(): void { this.cache?.clearIdle(); }

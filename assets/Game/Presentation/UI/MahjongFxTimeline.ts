@@ -16,14 +16,22 @@ export interface ComboFxRequest {
 }
 export const COMBO_FX_CAPACITY = 1;
 export const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
+export const REMOVAL_BLOOM = { seconds: .52, petalsPerCard: 6, maxCards: 32, petalWidth: 38 } as const;
+/** 独立牌中心周围的六瓣轨迹；仅负责表现，不改牌面/库存。 */
+export function sampleRemovalPetal(index:number,age:number){
+    const t=clamp01(age/REMOVAL_BLOOM.seconds),n=index%6;
+    const angle=n*Math.PI/3+Math.floor(index/6)*.43,dist=(58+n%3*19)*Math.sin(t*Math.PI/2);
+    return {x:Math.cos(angle)*dist,y:Math.sin(angle)*dist-t*t*28,
+        scale:(.9+n%3*.22)*(1-t*.28),angle:index*37+t*(n%2?-110:130),alpha:Math.round((1-Math.pow(t,1.7))*255),done:t>=1};
+}
 const smooth = (n: number): number => { const t=clamp01(n);return t*t*(3-2*t); };
 const out = (n: number): number => 1 - Math.pow(1 - clamp01(n), 3);
-/** 中文注释：吃碰胡先出牌，0.1秒后出字；后续引导碰撞、稳定600ms与收槽顺序保持不变。 */
+/** 人声起拍后100～120ms撞牌，同一拍出字；胡牌合将也使用同一碰撞时刻。 */
 export const FX_CHOREOGRAPHY={
-    chi:{word:.10,cards:0,guide:.25,move:.34,contact:.48,settle:.72,release:.14},
-    peng:{word:.10,cards:0,guide:.25,move:.28,contact:.40,settle:.64,release:.14},
-    kong:{word:.02,cards:.20,guide:.25,move:.32,contact:.48,settle:.72,release:.14},
-    hu:{word:.10,cards:0,guide:0,move:.22,contact:.84,settle:1.20,release:.24},
+    chi:{word:.10,cards:0,guide:0,move:.02,contact:.10,settle:.32,release:.14},
+    peng:{word:.10,cards:0,guide:0,move:.02,contact:.10,settle:.32,release:.14},
+    kong:{word:.12,cards:0,guide:0,move:.02,contact:.12,settle:.36,release:.14},
+    hu:{word:.12,cards:0,guide:0,move:.02,contact:.12,settle:.62,release:.24},
 } as const;
 export const COMBO_FX_SECONDS: Readonly<Record<ComboFxKind, number>> = {
     chi:FX_CHOREOGRAPHY.chi.settle+.60+FX_CHOREOGRAPHY.chi.release,
@@ -41,11 +49,11 @@ export function sampleComboFx(kind:ComboFxKind,time:number){
     const t=age-Math.max(0,Math.min(.60,age-l.settle));
     const pulse=(at:number):number=>{const d=t-at;return d<0||d>=.055?0:d<.015?out(d/.015):Math.pow(1-(d-.015)/.04,2);};
     const hit=pulse(l.contact)*.8+pulse(l.contact+.10)*.45+pulse(l.contact+.17),g=Math.max(0,t-l.word);
-    const reveal=out((age-l.word)/.045),fade=1-clamp01((age-holdEnd)/l.release),alpha=reveal*fade;
+    const reveal=age<l.word?0:.65+.35*out((age-l.word)/.045),fade=1-clamp01((age-holdEnd)/l.release),alpha=reveal*fade;
     const guide=kind==='hu'?0:out((age-l.guide)/.04)*(1-clamp01((age-l.contact+.06)/.04));
     return{done:time>=COMBO_FX_SECONDS[kind],visualTime:t,alpha,displayAlpha:Math.min(alpha,1-clamp01((age-holdEnd)/.08)),
         scale:g<.07?.88+.24*out(g/.07):1.12-.12*out((g-.07)/.11),lift:kind==='chi'?2*hit:4*hit,
-        merge:kind==='hu'?smooth((age-l.cards)/.22):smooth((age-l.move)/(l.contact-l.move)),depart:out((age-holdEnd)/l.release),
+        merge:smooth((age-l.move)/(l.contact-l.move)),depart:out((age-holdEnd)/l.release),
         hitScaleX:1+(kind==='chi'?.035:.09)*hit,hitScaleY:1-(kind==='chi'?.025:.07)*hit,jolt:kind==='chi'?0:Math.sin(t*160)*1.5*hit,
         cardAlpha:out((age-l.cards)/.09)*(1-clamp01((age-holdEnd)/l.release)),ringScale:.76+.30*out((age-l.contact)/.18),
         ringAlpha:Math.min(1,(kind==='kong'?out((age-l.guide)/.12)*.20*fade:guide*.24)+alpha),sparkScale:.4+.85*hit,sparkAlpha:reveal*hit,

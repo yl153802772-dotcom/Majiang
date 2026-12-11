@@ -81,13 +81,13 @@ export class ArenaOverlay {
         const token = ++this.generation;
         const next = this.scope.child();
         try {
-            const handle = await ResManager.Instance.acquire('Prefabs/Pages/'+names[page], Prefab,
-                { bundle:'game-arena', scope:next, timeoutMs:15000 });
+            const handle=await ResManager.Instance.acquire('Prefabs/Pages/'+names[page], Prefab,
+                { bundle:'game-arena', scope:next, timeoutMs:30000 });
             if (this.closed || token !== this.generation || !next.isActive) { next.dispose(); return; }
             const node = instantiate(handle.value);
             node.active = false;
             next.add(() => {
-                node.off('arena-action',this.action,this);
+                if (isValid(node, true)) node.off('arena-action',this.action,this);
                 if (isValid(node,true)) { node.active=false;node.removeFromParent();node.destroy(); }
             });
             node.setScale(720/941,720/941,1);
@@ -156,7 +156,7 @@ export class ArenaOverlay {
                 void this.host.challenge(target.target.attemptId).catch(error=>{console.warn('[ArenaUI] challenge failed',error);if(!this.closed)this.showNotice('挑战开局失败，请重试');})
                     .finally(()=>{if(!this.closed){this.busy=false;this.update();}});
             };
-            touch.on(Button.EventType.CLICK,select);scope.add(()=>touch.off(Button.EventType.CLICK,select));
+            touch.on(Button.EventType.CLICK,select);scope.add(()=>{if(isValid(touch,true))touch.off(Button.EventType.CLICK,select);});
         }
         for(const name of ['pagination','pagination_thumb']){const art=content.getChildByName(name);if(art)art.active=false;}
         for(const [name,x,text] of [['RankPrevious',-140,'‹'],['RankNext',140,'›']] as const){
@@ -164,7 +164,7 @@ export class ArenaOverlay {
             button.addComponent(UITransform).setContentSize(100,64);button.addComponent(Button);
             const label=button.addComponent(Label);label.string=text;label.fontSize=48;label.color=new Color(19,47,98);label.horizontalAlign=Label.HorizontalAlign.CENTER;label.verticalAlign=Label.VerticalAlign.CENTER;
             const click=():void=>{const pages=Math.max(1,Math.ceil((this.host?.weekly?.()?.entries.length??0)/7));this.rankingPage=Math.max(0,Math.min(pages-1,this.rankingPage+(name==='RankNext'?1:-1)));this.lastData='';this.update();};
-            button.on(Button.EventType.CLICK,click);scope.add(()=>button.off(Button.EventType.CLICK,click));
+            button.on(Button.EventType.CLICK,click);scope.add(()=>{if(isValid(button,true))button.off(Button.EventType.CLICK,click);});
         }
         const counter=new Node('RankPageNumber');counter.layer=node.layer;content.addChild(counter);counter.setPosition(0,-517);counter.addComponent(UITransform).setContentSize(160,50);
         const label=counter.addComponent(Label);label.fontSize=26;label.color=new Color(19,47,98);label.horizontalAlign=Label.HorizontalAlign.CENTER;label.verticalAlign=Label.VerticalAlign.CENTER;
@@ -247,10 +247,12 @@ export class ArenaOverlay {
         if (this.closed) return;
         this.closed = true;
         this.generation++;
-        this.scope.dispose();
-        this.pageScope = undefined;
-        this.view = undefined;
-        ResManager.Instance.releaseBundle('game-arena');
+        try { this.scope.dispose(); }
+        finally {
+            this.pageScope = undefined;
+            this.view = undefined;
+            ResManager.Instance.releaseBundle('game-arena');
+        }
     }
     dispose(): void { this.close(); }
 }

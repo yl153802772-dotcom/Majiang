@@ -5,7 +5,8 @@
 
 import { FAN_RULES } from '../Domain/GameState';
 import type { Fan } from '../Domain/GameState';
-import { isValid, BlockInputEvents, Camera, Color, Graphics, Layers, Node, UITransform, screen, sys, view, game } from 'cc';
+import { AudioClip, isValid, BlockInputEvents, Camera, Color, Graphics, Layers, Node, UITransform, screen, sys, view, game } from 'cc';
+import { ResManager } from '../../Framework/Core/ResManager';
 import { LifecycleScope } from '../../Framework/Kernel/LifecycleScope';
 import type { ViewportService } from '../../Framework/Core/ViewportService';
 import type { PauseController } from '../../Framework/Kernel/PauseController';
@@ -32,7 +33,7 @@ import { mountMahjongComboFx } from './UI/MahjongFxMount';
 import type { ComboFxAnchors } from './UI/MahjongFxEventBridge';
 import { TouchPerformanceRecorder } from './TouchPerformanceRecorder';
 import { GameAudio } from './Audio/GameAudio';
-import { GameAudioCue } from './Audio/GameAudioCue';
+import { GAME_AUDIO_BUNDLE, GameAudioCue } from './Audio/GameAudioCue';
 import { GameAudioPromptPolicy } from './Audio/GameAudioPromptPolicy';
 
 export interface SceneScopeLike {
@@ -56,7 +57,7 @@ export interface GameRootOptions {
     readonly onFailure?: (snapshot: GameSnapshot, showFallback: () => void) => boolean;
     readonly onVictory?: (snapshot: GameSnapshot) => boolean;
     readonly onSelection?: () => void;
-    readonly createViews?: (parent: Node, projector: TableProjector, restart: () => void, useTool: (tool: BoardTool) => void) => {
+    readonly createViews?: (parent: Node, projector: TableProjector, restart: () => void) => {
         hud: Pick<HudView, 'render' | 'showToast' | 'setMetrics' | 'dispose'>;
         buffer: Pick<BufferView, 'render' | 'dispose'>;
         meld: Pick<MeldView, 'render' | 'dispose'>;
@@ -176,7 +177,7 @@ export class GameRoot {
             // A transparent render surface still participates in UI hit dispatch.
             this.inputNode.addComponent(BlockInputEvents);
             placeAtDesign(this.projector, this.inputNode, hitRect.x + hitRect.width / 2, hitRect.y + hitRect.height / 2);
-            const views = options.createViews?.(this.contentRoot, this.projector, () => this.restart(), tool => this.useTool(tool));
+            const views = options.createViews?.(this.contentRoot, this.projector, () => this.restart());
             this.hud = views?.hud ?? new HudView(this.contentRoot, this.projector, () => this.restart());
             this.lifetime.add(() => this.hud.dispose());
             this.bufferView = views?.buffer ?? new BufferView(this.contentRoot, this.projector);
@@ -221,7 +222,12 @@ export class GameRoot {
         if(this.disposed||this.comboLoading||this.comboFx)return;
         this.comboLoading=true;
         try {
-            const mounted=await mountMahjongComboFx(this.contentRoot,art,this.lifetime);
+            // 同场景保留关键短音句柄，首次特效也不在撞牌拍点临时发起远程加载。
+            const [mounted, audio]=await Promise.all([mountMahjongComboFx(this.contentRoot,art,this.lifetime),
+                Promise.allSettled([GameAudioCue.VoiceChi,GameAudioCue.VoicePeng,GameAudioCue.VoiceGang,
+                    GameAudioCue.VoiceHu,GameAudioCue.TileCollision].map(cue=>
+                    ResManager.Instance.acquire(cue,AudioClip,{bundle:GAME_AUDIO_BUNDLE,scope:this.lifetime,timeoutMs:15000}))) ]);
+            if(!this.disposed)audio.forEach(result=>{if(result.status==='rejected')console.warn('[COMBO-FX] audio warmup unavailable',result.reason);});
             if(this.disposed){mounted.dispose();return;}
             this.comboFx=mounted;
             mounted.fx.onContact=()=>{if(this.mounted&&!this.disposed&&!this.paused)GameAudio.Instance.comboCollision();};
@@ -331,7 +337,7 @@ export class GameRoot {
         if (job.update(dt, !this.boardView.isFlying, !combo.fx.isPlaying)) {
             if (job.stage === 'effect') {
                 combo.bridge.present(job.event, job.effectSnapshot, this.settlementAnchors(job));
-                this.playCombination(job.event);
+                this.playCombination(job.event, job.isTenthArenaComboBeat);
             }
             if (job.stage === 'done') {
                 this.settlements.shift();
@@ -348,10 +354,14 @@ export class GameRoot {
         }
         if (job.stage === 'clear') {
             this.boardView.shrinkRemoved(job.removed, Math.min(1, job.age / .24));
-            if (previousStage === 'clear' && previousAge < .24 && job.age >= .24) {
+            if (previousStage === 'clear' && previousAge < .08 && job.age >= .08) {
                 const points = job.removed.flatMap(entry => {
                     const at = entry.placement.pile ?? this.projector.logicalToArt(entry.placement.x, entry.placement.y);
-                    return entry.definition.cards.map(() => ({ x: at.x, y: at.y }));
+                    const angle=(entry.placement.pile?.angle??0)*Math.PI/180;
+                    return entry.definition.cards.map((_,i) => {
+                        const offset=(i-(entry.definition.cards.length-1)/2)*(entry.placement.pile?.width??64);
+                        return {x:at.x+Math.cos(angle)*offset,y:at.y+Math.sin(angle)*offset};
+                    });
                 });
                 combo.fx.playPetalBurst(points);
             }
@@ -359,14 +369,15 @@ export class GameRoot {
         if(!this.settlements.length&&this.currentSnapshot){if(this.currentSnapshot.terminal)this.presentResult(this.currentSnapshot);else if(!this.paused)this.input.setEnabled(this.readyForInput);}
     }
 
-    private playCombination(event: MahjongSettlement['event']): void {
+    private playCombination(event: MahjongSettlement['event'], tenthArenaCombo = false): void {
         if (event.kind === 'ultimate-resolved') {
             GameAudio.Instance.play(GameAudioCue.VoiceHu, 'voice');
             return;
         }
         const voices = { chi: GameAudioCue.VoiceChi, peng: GameAudioCue.VoicePeng,
             kong: GameAudioCue.VoiceGang } as const;
-        GameAudio.Instance.play(voices[event.payload.meld.kind], 'voice');
+        // 十连击配音占用同一人声通道，这一拍取代吃／碰／杠短人声，避免相互截断。
+        GameAudio.Instance.play(tenthArenaCombo ? GameAudioCue.VoiceCombo10 : voices[event.payload.meld.kind], 'voice');
     }
 
     unmount(): void {
@@ -686,11 +697,16 @@ export class GameRoot {
         this.renderSnapshot(snapshot);
         const combo=this.comboFx;
         this.effects.present(combo?result.events.filter(e=>e.kind!=='combination-resolved'&&e.kind!=='ultimate-resolved'):result.events, snapshot);
-        if (!combo) for (const event of result.events) if (event.kind==='combination-resolved'||event.kind==='ultimate-resolved') {
-            GameAudio.Instance.comboCollision();this.playCombination(event);
+        if (!combo) {
+            let comboCount=before?.sessionId===snapshot.sessionId?(before.arenaScore?.comboCount??0):0;
+            for (const event of result.events) if (event.kind==='combination-resolved'||event.kind==='ultimate-resolved') {
+                if(event.kind==='combination-resolved')comboCount++;
+                GameAudio.Instance.comboCollision();
+                this.playCombination(event,snapshot.mode==='arena'&&event.kind==='combination-resolved'&&comboCount===10);
+            }
         }
         for (const event of result.events) {
-            if (event.kind === 'endgame-planned' && event.payload.changes.length) this.hud.showToast('已在原位调整一张牌');
+            if (event.kind === 'endgame-planned' && event.payload.changes.length) this.hud.showToast('已调整残局牌面');
             if (event.kind === 'session-restarted') this.hud.showToast('已重开');
             if (event.kind === 'ultimate-resolved' && !combo) {
                 const cleanupTiles = event.payload.pairCleanup

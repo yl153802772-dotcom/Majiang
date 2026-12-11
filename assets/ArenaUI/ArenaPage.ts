@@ -1,4 +1,4 @@
-import { _decorator, Button, Color, Component, Label, Node, Sprite, SpriteFrame, UITransform, instantiate, isValid, Vec3, Tween } from 'cc';
+import { _decorator, Button, Color, Component, Label, Mask, Node, Sprite, SpriteFrame, UITransform, instantiate, isValid, Vec3, Tween } from 'cc';
 import { ResManager } from '../Framework/Core/ResManager';
 import { ArenaButton, ArenaButtonState } from './ArenaButton';
 import { bindChallengeMascot, ChallengeMascotPlayback } from '../ChallengeMascotMotion/ChallengeMascotMotion';
@@ -47,13 +47,14 @@ export class ArenaPage extends Component {
             progress.fillRange = 0;
         }
         for (const control of this.node.getComponentsInChildren(ArenaButton)) {
+            const controlNode = control.node;
             const handler = (): void => {
-                if (control.node.getComponent(Button)?.interactable) {
+                if (isValid(controlNode, true) && controlNode.getComponent(Button)?.interactable && isValid(this.node, true)) {
                     this.node.emit('arena-action', { page: this.pageId, action: control.action } as ArenaAction);
                 }
             };
-            control.node.on(Button.EventType.CLICK, handler);
-            this.listeners.push(() => control.node.off(Button.EventType.CLICK, handler));
+            controlNode.on(Button.EventType.CLICK, handler);
+            this.listeners.push(() => { if (isValid(controlNode, true)) controlNode.off(Button.EventType.CLICK, handler); });
         }
     }
     protected update(dt: number): void {
@@ -83,7 +84,7 @@ export class ArenaPage extends Component {
         this.motionScope = null;
         this.motion = null;
         for (const dispose of this.listeners.splice(0)) dispose();
-        const hero = this.node.getChildByPath('Content/mascot');
+        const hero = this.node && isValid(this.node, true) ? this.node.getChildByPath('Content/mascot') : null;
         if (hero) Tween.stopAllByTarget(hero);
     }
     public setText(path: string, value: string): void {
@@ -132,13 +133,14 @@ export class ArenaPage extends Component {
             : `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
         this.setText('Content/energy_value', energy);
         this.setText('Content/energy_heart_value', String(data.energy));
-        const target=Math.max(1,data.requiredWins),wins=Math.max(0,Math.min(data.wins,target));
+        const target=data.requiredWins,wins=Math.min(data.wins,target);
         this.setText('Content/progress_text', `${wins}/${target}`);
         const fill = this.node.getChildByPath('Content/progress_fill')?.getComponent(Sprite);
         if (fill) fill.fillRange = wins/target;
         const repeated=data.starCost>0&&data.cost!==null;
-        this.setText('Content/cost_value',data.cost===null||repeated?'':`-${data.cost}`);
-        const cost=this.node.getChildByPath('Content/cost_heart');if(cost)cost.active=data.cost!==null&&!repeated;
+        // 星星费用有独立说明；按钮右上角的心形始终显示本次体力消耗。
+        this.setText('Content/cost_value',data.cost===null?'':`-${data.cost}`);
+        const cost=this.node.getChildByPath('Content/cost_heart');if(cost)cost.active=data.cost!==null;
         const content=this.node.getChildByName('Content')!;
         let hint=content.getChildByName('EntryCostHint');
         if(repeated&&!hint){
@@ -168,6 +170,42 @@ export class ArenaPage extends Component {
     }
     private bindAvatar(key:string,sprite:Sprite,url='',fallback=sprite.spriteFrame):void {
         const previous=this.avatarSlots.get(key);
+        // 三幅美术的透明洞与金属内沿并不重合：覆盖烘焙内衬，分别对齐真正的内框。
+        if(this.pageId==='lobby'&&/^avatar_[123]$/.test(key)){
+            const mask=sprite.node.parent!,transform=mask.getComponent(UITransform)!;
+            const rank=Number(key.slice(-1)),frame=this.node.getChildByPath('Content/rank_'+rank)!;
+            const frameSize=frame.getComponent(UITransform)!,frameSprite=frame.getComponent(Sprite)!;
+            // 标定值以相框原图像素为基准；二、三名的透明洞分别偏左9px、偏右5.5px。
+            const fits=[{w:208,h:186,cx:151,cy:143.5,rawW:303,rawH:464},
+                {w:200,h:176,cx:136,cy:97,rawW:263,rawH:382},
+                {w:198,h:178,cx:130,cy:95.5,rawW:261,rawH:369}] as const;
+            const fit=fits[rank-1],sx=frameSize.width/fit.rawW,sy=frameSize.height/fit.rawH;
+            const width=fit.w*sx,height=fit.h*sy;
+            mask.setPosition(frame.position.x+(fit.cx-fit.rawW/2)*sx,frame.position.y+(fit.rawH/2-fit.cy)*sy,0);
+            transform.setContentSize(width,height);
+            const source=!url?(previous?.fallback??fallback)?.originalSize:undefined;
+            const sourceWidth=source?.width||1,sourceHeight=source?.height||1;
+            const scale=Math.max(width/sourceWidth,height/sourceHeight);
+            sprite.sizeMode=Sprite.SizeMode.CUSTOM;
+            sprite.node.getComponent(UITransform)!.setContentSize(sourceWidth*scale,sourceHeight*scale);
+            sprite.node.setPosition(0,0,0);
+            const current=mask.getSiblingIndex(),rim=frame.getSiblingIndex(),target=current<rim?rim:rim+1;
+            if(current!==target)mask.setSiblingIndex(target);
+            // 照片覆盖内衬；下半部重新绘制原框，保留花饰与名字牌对头像的自然遮挡。
+            let foreground=mask.getChildByName('AvatarFrameForeground');
+            if(!foreground){
+                foreground=new Node('AvatarFrameForeground');foreground.layer=mask.layer;mask.addChild(foreground);
+                foreground.addComponent(UITransform);foreground.addComponent(Mask).type=Mask.Type.GRAPHICS_RECT;
+                const art=new Node('FrameArtwork');art.layer=mask.layer;foreground.addChild(art);
+                art.addComponent(UITransform);art.addComponent(Sprite).sizeMode=Sprite.SizeMode.CUSTOM;
+            }
+            foreground.getComponent(UITransform)!.setContentSize(frameSize.width,frameSize.height*.6);
+            foreground.setPosition(frame.position.x-mask.position.x,frame.position.y-mask.position.y-frameSize.height*.2,0);
+            const artwork=foreground.getChildByName('FrameArtwork')!;
+            artwork.getComponent(Sprite)!.spriteFrame=frameSprite.spriteFrame;
+            artwork.getComponent(UITransform)!.setContentSize(frameSize.width,frameSize.height);
+            artwork.setPosition(0,frameSize.height*.2,0);
+        }
         if(previous?.url===url)return;
         const original=previous?.fallback??fallback;
         previous?.scope.dispose();sprite.spriteFrame=original;
