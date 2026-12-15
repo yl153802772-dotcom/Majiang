@@ -1,6 +1,6 @@
 // 中文注释：残局只调整原位牌面，不重组或重摆；必要时与已移除的牌等量交换以保持整副牌库存。
 import type { BlockDefinition, BlockID } from './BlockTypes';
-import { SUITS, RANKS, cardKey, cardsEqual } from './CardTypes';
+import { ALL_CARDS, isNumberedSuit, cardKey, cardsEqual } from './CardTypes';
 import type { Card } from './CardTypes';
 import { matchSingleWithPair } from './CombinationResolver';
 import type { RulesPosition } from './GameState';
@@ -11,7 +11,7 @@ export interface FaceRepair {
     readonly after: BlockDefinition;
 }
 
-const PALETTE = SUITS.flatMap(suit => RANKS.map(rank => ({ suit, rank })));
+const PALETTE = ALL_CARDS;
 
 function canMatchFaces(a: BlockDefinition, b: BlockDefinition): boolean {
     if (a.kind === 'single') return b.kind === 'single'
@@ -26,6 +26,7 @@ function replaceFace(definition: BlockDefinition, index: number, replacement: Ca
     const other = definition.cards[1 - index];
     if (replacement.suit !== other.suit) return null;
     const distance = Math.abs(replacement.rank - other.rank);
+    if (distance && !isNumberedSuit(replacement.suit)) return null;
     if (distance > 2) return null;
     // 双块保持宽度和朝向，另一半保留在原来的一侧。
     if (distance && (index === 0 ? replacement.rank > other.rank : replacement.rank < other.rank)) return null;

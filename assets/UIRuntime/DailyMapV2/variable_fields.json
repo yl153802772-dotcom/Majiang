@@ -1,0 +1,23 @@
+{
+  "fields": [
+    {
+      "id": "selected_name",
+      "rect": [
+        640,
+        1200,
+        159,
+        58
+      ]
+    },
+    {
+      "id": "badge_region",
+      "rect": [
+        487,
+        1287,
+        132,
+        78
+      ]
+    }
+  ],
+  "note": "Default Chongqing uses untouched approved UI; for other region IDs cover only old region glyph pixels with this repair layer and draw replacement label art. Hidden material cannot be recovered from a flattened image."
+}

@@ -77,7 +77,7 @@ export class SkyWhiteGameView {
         this.root = createUiNode(parent, 'GameHudMessages', 720, 1280);
         this.faces = null;
         try {
-            if (art) { this.faces=new HudTileFaces(art.faces,!!art.variants); this.scope.add(()=>this.faces!.dispose()); }
+            if (art) { this.faces=new HudTileFaces(art.faces,!!art.variants,art.uiStyle!=='legacy38'&&art.faceStyle==='delivered42',art.faceRects); this.scope.add(()=>this.faces!.dispose()); }
             this.remaining = label(hud, 'TopHud/Remaining_Value');
             this.level = label(hud, 'TopHud/Level_Text');
             // 倒计时、星星钱包和擂台积分分别绑定各自数据，不共用数值字段。
@@ -232,7 +232,7 @@ export class SkyWhiteGameView {
     render(snapshot: GameSnapshot, _lastTouchMs: number | null): void {
         this.arenaMode=snapshot.mode==='arena';
         this.refreshToolBadges();
-        this.level.string = this.arenaMode ? '擂台赛' : '第' + (snapshot.levelNumber??snapshot.levelId) + '关';
+        this.level.string = this.arenaMode ? '擂台赛' : snapshot.mode==='daily'?'每日挑战':'第' + (snapshot.levelNumber??snapshot.levelId) + '关';
         const points=label(this.hud,'TopHud/Star_Value');points.string=String(this.walletStars);points.overflow=Label.Overflow.SHRINK;
         this.arenaScorePlate.active=this.arenaMode;
         this.arenaScoreValue.string=String(snapshot.arenaScore?.totalPoints??0);
@@ -245,7 +245,9 @@ export class SkyWhiteGameView {
         }
         const seconds=snapshot.remainingSeconds??360;this.clock.string=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
         this.remaining.string = String(snapshot.board.reduce((n, block) => n + block.definition.cards.length, 0));
-        this.phase.string = snapshot.stalled ? '暂无可行动作' : snapshot.phase === 'Tenpai' ? '听牌 · 请选择将牌' : '';
+        this.phase.string = snapshot.stalled ? '暂无可行动作'
+            : snapshot.deferredWinningPair ? '将牌暂缓 · 请先消除其他组合'
+            : snapshot.phase === 'Tenpai' ? '听牌 · 请选择将牌' : '';
         if(snapshot.generation?.tutorial&&!snapshot.terminal){
             this.phase.string=snapshot.phase==='Tenpai'?'四副已齐！选两张8筒作将，完成胡牌'
                 :snapshot.melds.length===0?'教学：单牌＋联牌组成吃或碰，先凑齐四副'

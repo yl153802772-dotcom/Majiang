@@ -48,7 +48,7 @@ export interface BlockAudit {
 export interface GameSnapshot {
     readonly arenaScore:ArenaScore|null;
     readonly arenaOutcome:ArenaOutcome|null;
-    readonly mode: 'normal' | 'arena';
+    readonly mode: 'normal' | 'arena' | 'daily';
     readonly roundId: string;
     readonly roundSeconds: number;
     readonly elapsedSeconds:number;
@@ -69,6 +69,8 @@ export interface GameSnapshot {
     readonly groups: readonly GroupSnapshot[];
     readonly terminal: TerminalState;
     readonly stalled: boolean;
+    /** 底槽已有将牌，但尚未证明胡后可手动清桌；后续选牌继续重新判定。 */
+    readonly deferredWinningPair?: boolean;
     readonly audit: {
         readonly totalTileCount: number;
         readonly blocks: readonly BlockAudit[];

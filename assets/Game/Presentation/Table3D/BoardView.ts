@@ -1,3 +1,4 @@
+import { specialCardName } from '../../Domain/CardTypes';
 import {EngineMahjongTable} from './EngineMahjongTable';
 import {MahjongGeometry} from '../../Domain/MahjongGeometry';
 import type {MahjongPilePose} from '../../Domain/MahjongGeometry';
@@ -336,7 +337,7 @@ export class BoardView {
                 const designX = art.x;
                 const designY = art.y;
                 const label = pair[index];
-                label.string = String(card.rank) + '\n' + suitGlyph(card.suit);
+                label.string = specialCardName(card) ?? String(card.rank) + '\n' + suitGlyph(card.suit);
                 label.color = suitColor(card.suit);
                 const opacity = label.node.getComponent(UIOpacity);
                 if (opacity) opacity.opacity = entry.selectable ? 255 : 150;

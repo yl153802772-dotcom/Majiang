@@ -14,24 +14,13 @@ export function rewardedAdUnitFor(placement:string):string{
     return REWARDED_AD_UNITS.other;
 }
 
-/** 非道具入口的专用广告位无填充时，可尝试已在局内使用的广告位。 */
-export function rewardedAdFallbackFor(placement:string):string|undefined{
-    return placement.startsWith('tool-')?undefined:REWARDED_AD_UNITS.magnet;
-}
-
 export interface RewardedAdOutcome {status:'completed'|'canceled'|'failed'|'unsupported'|'requested';error?:unknown;shown?:boolean}
-export async function showRewardedWithFallback(placement:string,
+export async function showPlacementAd(placement:string,
     play:(adUnitId:string)=>Promise<RewardedAdOutcome>,
     report:(placement:string,adUnitId:string,error:unknown)=>void):Promise<RewardedAdOutcome>{
-    const primary=rewardedAdUnitFor(placement);
-    const result=await play(primary);
-    if(result.status!=='failed')return result;
-    report(placement,primary,result.error);
-    // 播放已开始后发生错误，不能突然弹出第二条视频。
-    if(result.shown)return result;
-    const fallback=rewardedAdFallbackFor(placement);
-    if(!fallback||fallback===primary)return result;
-    const retry=await play(fallback);
-    if(retry.status==='failed')report(placement,fallback,retry.error);
-    return retry;
+    // 微信适配层负责同一实例的 show → load → show。业务层一次只选择一个广告位。
+    const id=rewardedAdUnitFor(placement);
+    const result=await play(id);
+    if(result.status==='failed')report(placement,id,result.error);
+    return result;
 }

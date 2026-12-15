@@ -2,19 +2,22 @@ import { isValid, _decorator, Component, Graphics, Sprite, SpriteFrame, Texture2
 import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
 import { cardKey } from '../../Domain/CardTypes';
 import type { Card } from '../../Domain/CardTypes';
-import { MAHJONG_FACE_BOUNDS, MAHJONG_V2_RECTS } from '../Table3D/MahjongVisualLayout';
+import { MAHJONG_FACE_BOUNDS, MAHJONG_ALL_RECTS } from '../Table3D/MahjongVisualLayout';
+import { face42UiSize } from '../Table3D/MahjongFaceLayout';
+import type { MahjongFaceRect } from '../Table3D/MahjongFaceLayout';
 const { ccclass, property, executeInEditMode } = _decorator;
 
-/** 中文注释：每个页面共享27张牌面，不逐次点击加载；先解绑Sprite再销毁帧。 */
+/** 中文注释：每个页面共享38张牌面，不逐次点击加载；先解绑Sprite再销毁帧。 */
 export class HudTileFaces {
     private readonly scope = new LifecycleScope();
     private readonly frames = new Map<string, SpriteFrame>();
-    constructor(textures: ReadonlyMap<string, Texture2D>, readonly atlasV2=false) {
+    constructor(textures: ReadonlyMap<string, Texture2D>, readonly atlasV2=false, readonly delivered42=false, rects?:ReadonlyMap<string,MahjongFaceRect>) {
         try {
             for (const [key, texture] of textures) {
                 texture.addRef(); this.scope.add(() => texture.decRef());
                 const frame = new SpriteFrame(); this.scope.add(() => { if (isValid(frame, true)) frame.destroy(); });
-                const r=atlasV2?MAHJONG_V2_RECTS[key]:null;
+                const r=delivered42?rects?.get(key):atlasV2?(rects?.get(key)??MAHJONG_ALL_RECTS[key]):null;
+                if(delivered42&&!r)throw new Error('Missing plist HUD frame: '+key);
                 frame.reset(r?{texture,rect:new Rect(r.x,r.y,r.w,r.h),originalSize:new Size(r.w,r.h)}:{ texture }); this.frames.set(key, frame);
             }
         } catch (error) { throw this.scope.rollback(error); }
@@ -48,7 +51,8 @@ export class MahjongUiTile extends Component {
             g.fillColor=c; g.roundRect(x,y,width,height,r); g.fill();
         };
         rect(-w/2,-h/2,w,h,Math.min(9,w*.13),new Color(37,74,107,60));
-        rect(-w/2,-h/2+2,w,h-4,Math.min(9,w*.13),new Color(113,174,222,255));
+        // 与桌面body_palette绿色色块一致，特效/底槽不再沿用旧蓝色牌背。
+        rect(-w/2,-h/2+2,w,h-4,Math.min(9,w*.13),new Color(66,147,88,255));
         rect(-w/2+1,-h/2+h*.09,w-2,h*.88,Math.min(8,w*.12),new Color(216,216,207,255));
         rect(-w/2+1,-h/2+h*.16,w-2,h*.82,Math.min(8,w*.12),new Color(251,248,239,255));
         rect(-w/2+3,-h/2+h*.20,w-6,h*.75,Math.min(7,w*.11),new Color(255,253,247,255));
@@ -59,6 +63,13 @@ export class MahjongUiTile extends Component {
         if (!this.body || !this.face) throw new Error('MahjongUiTile serialized bindings incomplete');
         this.node.active=true; this.tileWidth=width; this.tileHeight=height; this.drawBody();
         const key=cardKey(card);
+        if(faces.delivered42){
+            this.hideBodyForModel();
+            this.face.node.active=true;this.face.spriteFrame=faces.get(key);this.face.sizeMode=Sprite.SizeMode.CUSTOM;
+            const size=face42UiSize(width,height),transform=this.face.node.getComponent(UITransform)!;
+            transform.setAnchorPoint(.5,.5);transform.setContentSize(size.width,size.height);
+            this.face.node.setPosition(0,0,0);return;
+        }
         if(faces.atlasV2){
             this.face.node.active=true;this.face.spriteFrame=faces.get(key);this.face.sizeMode=Sprite.SizeMode.CUSTOM;
             const w=Math.min(width*.86,height*.78*256/352);

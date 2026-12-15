@@ -4,16 +4,21 @@ import { ArenaButton, ArenaButtonState } from './ArenaButton';
 import { bindChallengeMascot, ChallengeMascotPlayback } from '../ChallengeMascotMotion/ChallengeMascotMotion';
 import { LifecycleScope } from '../Framework/Kernel/LifecycleScope';
 import { bindWorldAvatar } from '../Framework/Core/Platform/WorldLeaderboard';
+import { TitleArtworkView } from '../Game/Presentation/UI/TitleArtwork';
+import type { TitleArtworkAssets } from '../Game/Presentation/UI/TitleArtwork';
+import type {ArenaTitleStage} from '../Game/Domain/ArenaTitleProgress';
 import type {BoardTool} from '../Game/Domain/BoardTools';
 const { ccclass, property } = _decorator;
 export interface ArenaAction { page: string; action: string; }
 export interface ArenaRankEntry { rank: number; name: string; score: number | null; avatar?: SpriteFrame; avatarUrl?: string; target?:{readonly attemptId:string;readonly score:number;readonly publishedAt:number}|null; }
-export interface ArenaLobbyData { score: number | null; energy: number; energyMax: number; wins: number; requiredWins: number; currentTitle: string; nextTitle: string; cost: number | null; starCost: number; }
+export interface ArenaLobbyData { score: number | null; energy: number; energyMax: number; title: ArenaTitleStage; cost: number | null; starCost: number; }
 export interface ArenaMatchResult { readonly roundId:string; readonly elapsedSeconds:number; readonly moveCount:number;readonly basePoints:number;readonly comboPoints:number;readonly totalPoints:number;readonly rewardTool:BoardTool;readonly challenge?:{readonly targetAttemptId:string;readonly targetScore:number;readonly outcome:'won'|'lost'|'pending'}; }
 
 @ccclass('ArenaPage')
 export class ArenaPage extends Component {
     @property pageId = 'lobby';
+    private titleArtwork?:TitleArtworkView;
+    private titleArtworkHost?:Node;
     private listeners: Array<() => void> = [];
     private readonly fonts = new Map<Label, Label['font']>();
     private readonly textBoxes=new Map<Label,{position:Vec3;width:number;height:number;fontSize:number}>();
@@ -76,7 +81,18 @@ export class ArenaPage extends Component {
         const entry=this.entrance;this.entrance=null;
         if(entry&&isValid(entry.node,true)){entry.node.setPosition(entry.position);entry.node.setScale(entry.scale);}
     }
+    public bindTitleArtwork(assets:TitleArtworkAssets):void {
+        this.titleArtwork?.dispose();
+        if(this.titleArtworkHost&&isValid(this.titleArtworkHost,true)){this.titleArtworkHost.removeFromParent();this.titleArtworkHost.destroy();}
+        const crest=this.node.getChildByPath('Content/crest');if(!crest)throw Error('Arena title crest missing');
+        const host=new Node('ArenaTitleArtwork');host.layer=crest.layer;crest.addChild(host);
+        host.addComponent(UITransform).setContentSize(320,280);
+        // 原圆环保留；完整新徽章覆盖烘焙的四条牌及麦穗，积分底板仍位于它的前方。
+        host.setPosition(35,89.5,0);this.titleArtworkHost=host;this.titleArtwork=new TitleArtworkView(host,assets);
+    }
     protected onDisable(): void {
+        this.titleArtwork?.dispose();this.titleArtwork=undefined;
+        if(this.titleArtworkHost&&isValid(this.titleArtworkHost,true)){this.titleArtworkHost.removeFromParent();this.titleArtworkHost.destroy();}this.titleArtworkHost=undefined;
         for(const slot of this.avatarSlots.values())slot.scope.dispose();this.avatarSlots.clear();
         for(const scope of this.goldScopes.values())scope.dispose();this.goldScopes.clear();this.goldTexts.clear();
         this.stopEntrance();
@@ -133,10 +149,11 @@ export class ArenaPage extends Component {
             : `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
         this.setText('Content/energy_value', energy);
         this.setText('Content/energy_heart_value', String(data.energy));
-        const target=data.requiredWins,wins=Math.min(data.wins,target);
-        this.setText('Content/progress_text', `${wins}/${target}`);
+        this.titleArtwork?.show({kind:'arena',titleLevel:data.title.level},360);
+        const {progress,target,maximum}=data.title;
+        this.setText('Content/progress_text', maximum?'已满级':`${progress}/${target}`);
         const fill = this.node.getChildByPath('Content/progress_fill')?.getComponent(Sprite);
-        if (fill) fill.fillRange = wins/target;
+        if (fill) fill.fillRange = maximum?1:progress/target;
         const repeated=data.starCost>0&&data.cost!==null;
         // 星星费用有独立说明；按钮右上角的心形始终显示本次体力消耗。
         this.setText('Content/cost_value',data.cost===null?'':`-${data.cost}`);
@@ -151,9 +168,9 @@ export class ArenaPage extends Component {
             label.verticalAlign=Label.VerticalAlign.CENTER;label.overflow=Label.Overflow.SHRINK;
         }
         if(hint){hint.active=repeated;if(repeated)hint.getComponent(Label)!.string=`本局消耗 ${data.starCost}星星＋${data.cost}体力`;}
-        this.setText('Content/stage_current', data.currentTitle);
-        this.setText('Content/stage_next', data.nextTitle);
-        this.setText('Content/unlock_target', data.wins >= data.requiredWins ? '称号功能待开放' : `获胜${data.requiredWins}次解锁`);
+        this.setText('Content/stage_current', data.title.currentTitle);
+        this.setText('Content/stage_next', data.title.nextTitle);
+        this.setText('Content/unlock_target', maximum?'已达最高称号':`再进步${data.title.remaining}次晋升`);
     }
     public setPodium(entries: ArenaRankEntry[]): void {
         for (const rank of [1, 2, 3]) {

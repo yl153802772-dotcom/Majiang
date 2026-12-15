@@ -4,10 +4,14 @@ import type { LevelDefinition } from './LevelDefinition';
 export const LEGACY_NORMAL_ROUND_SECONDS = 360;
 export const ARENA_ROUND_SECONDS = 600;
 export const NORMAL_ROUND_TIME_TIERS = [
-    { tiles: 14, seconds: 180 },
+    { tiles: 16, seconds: 180 },
     { tiles: 48, seconds: 240 },
     { tiles: 72, seconds: 300 },
     { tiles: 108, seconds: 360 },
+    { tiles: 132, seconds: 420 },
+    { tiles: 156, seconds: 480 },
+    { tiles: 190, seconds: 600 },
+    // 旧版大桌成绩和回放仍按原时限校验。
     { tiles: 216, seconds: 600 },
     { tiles: 324, seconds: 840 },
 ] as const;
@@ -21,7 +25,7 @@ export function normalRoundSeconds(tileCount: number): number {
     return NORMAL_ROUND_TIME_TIERS.find(tier => tileCount <= tier.tiles)!.seconds;
 }
 
-export function roundSecondsForLevel(level: LevelDefinition, mode: 'normal' | 'arena' = 'normal'): number {
-    if (mode === 'arena') return ARENA_ROUND_SECONDS;
+export function roundSecondsForLevel(level: LevelDefinition, mode: 'normal' | 'arena' | 'daily' = 'normal'): number {
+    if (mode === 'arena'||mode==='daily') return ARENA_ROUND_SECONDS;
     return level.generation ? normalRoundSeconds(level.generation.tileCount) : LEGACY_NORMAL_ROUND_SECONDS;
 }

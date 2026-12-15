@@ -1,3 +1,6 @@
+import {generateDailyLevel} from '../Config/DailyConfig';
+import {createNormalProgressSync} from '../Presentation/NormalProgressSync';
+import type {NormalProgressSync} from '../Presentation/NormalProgressSync';
 import { loadMahjongArt } from '../Presentation/Table3D/MahjongModels';
 import type { MahjongArt } from '../Presentation/Table3D/MahjongModels';
 import { createMahjongEntrance, MahjongEntranceStyle } from '../Presentation/Table3D/MahjongEntrance';
@@ -85,6 +88,7 @@ export class GameBootstrap extends Component {
     @property({ tooltip: '仅在Main内检查第一层UI与第三层背景；关闭后运行原MVP。' }) layoutOnly = false;
     @property({type:Enum(MahjongEntranceStyle),tooltip:'麻将出场：Drop重力落牌，Ripple两侧汇入，Instant立即摆放。后续可替换出场接口。'})
     mahjongEntrance=MahjongEntranceStyle.Drop;
+    private startupCover: Node | null = null;
     private managedUiRoot: Node | null = null;
     private skyView: SkyWhiteGameView | null = null;
     private functionalPages: FunctionalPages | null = null;
@@ -113,11 +117,13 @@ export class GameBootstrap extends Component {
     private backgrounded = false;
     private nextStartupFault: 'init' | 'start' | null = null;
     private diagnosticReportFrames = 0;
-    @property({tooltip:'实体麻将数量上限：108、216或324；不等于固定每关数量。'}) maxTiles=324;
+    @property({tooltip:'普通关牌量上限：108、132或190。'}) maxTiles:number=LEVEL_POLICY.maxTiles;
     @property({tooltip:'默认激励视频广告位ID（复活、扩槽、擂台开局）；四种道具使用各自广告位。'}) reviveAdUnitId = REWARDED_AD_UNITS.other;
     private sessionCounter = 0;
     private progressStore:StorageStore|null=null;
     private levelNumber=1;
+    private normalProgress:NormalProgressSync|null=null;
+    private normalCompleted:number|undefined;
     private levelSeed=20261105;
     private history:CompletionMetric[]=[];
     private currentProfile:DifficultyProfile|null=null;
@@ -132,6 +138,12 @@ export class GameBootstrap extends Component {
     protected onLoad(): void {
         if (this.owns) return;
         this.owns = true;
+        if (!this.layoutOnly) {
+            if (this.sceneHud) this.sceneHud.active = false;
+            if (this.sceneBoardRoot) this.sceneBoardRoot.active = false;
+            if (this.sceneBackground) this.sceneBackground.active = false;
+            this.showStartupCover(0);
+        }
         const token = GameAppLifecycle.tryClaim();
         if (token) {
             this.becomeOwner(token);
@@ -152,6 +164,28 @@ export class GameBootstrap extends Component {
             this.enabled = false;
             console.error('[GAME-UI-01] scene ownership wait failed', error);
         });
+    }
+
+    private showStartupCover(progress: number): void {
+        if (!this.sceneContentRoot) return;
+        if (!this.startupCover) {
+            const root=createUiNode(this.sceneContentRoot,'StartupLoadingCover',3000,3000);
+            drawPanel(root.addComponent(Graphics),3000,3000,'#000000','#000000',0);
+            const title=createLabelNode(root,'StartupTitle','正在加载资源…',28,hexColor('#FFFFFF'),600,60);
+            title.node.setPosition(0,20,0);
+            const track=createUiNode(root,'StartupTrack',440,18);track.setPosition(0,-45,0);
+            drawPanel(track.addComponent(Graphics),440,18,'#1D3448','#1D3448',9);
+            const fill=createUiNode(root,'StartupFill',1,12);fill.setPosition(-216,-45,0);fill.addComponent(Graphics);
+            this.startupCover=root;
+        }
+        const fill=this.startupCover.getChildByName('StartupFill')!,width=Math.max(1,432*progress);
+        fill.setPosition(-216+width/2,-45,0);
+        drawPanel(fill.getComponent(Graphics)!,width,12,'#46B9FF','#46B9FF',6);
+        this.startupCover.setSiblingIndex(this.sceneContentRoot.children.length-1);
+    }
+    private clearStartupCover(): void {
+        if(this.startupCover&&isValid(this.startupCover,true))this.destroyOwnedNode(this.startupCover);
+        this.startupCover=null;
     }
 
     private becomeOwner(token: symbol): void {
@@ -237,6 +271,7 @@ export class GameBootstrap extends Component {
     private readonly show = (): void => {
         this.backgrounded = false;
         this.pauses?.set('background', false);
+        void this.normalProgress?.flush().catch(()=>console.warn('[NormalProgress] 同步待重试'));
     };
 
     private readDiagnosticsSwitch(): boolean {
@@ -340,12 +375,15 @@ export class GameBootstrap extends Component {
         session.subscribe(result=>{
             const snapshot=result.snapshot;
             if (snapshot.mode !== 'normal') {
+                if(snapshot.mode==='daily'&&snapshot.phase==='Won')this.functionalPages?.recordDailyWin(snapshot);
                 if(snapshot.phase==='Won'||snapshot.arenaOutcome?.outcome==='won')this.functionalPages?.recordArenaWin(snapshot);
                 return;
             }
             if(result.events.some(event=>event.kind==='combination-resolved'&&event.payload.counted))this.functionalPages?.recordNormalMeld();
             if(snapshot.phase==='Won') {
                 lastCompletion={level:snapshot.levelNumber!,tier:snapshot.generation!.difficulty,seconds:snapshot.elapsedSeconds,moves:snapshot.moveCount};
+                this.normalCompleted=Math.max(this.normalCompleted??0,lastCompletion.level);
+                void this.normalProgress?.record(lastCompletion.level).catch(()=>this.skyView?.showToast('进度同步未完成，请联网后重试'));
                 this.functionalPages?.recordWin(lastCompletion.level,lastCompletion.seconds,snapshot.sessionId);
             }
             if(snapshot.levelNumber!==this.levelNumber){
@@ -353,13 +391,13 @@ export class GameBootstrap extends Component {
                 this.levelNumber=snapshot.levelNumber!;
                 // 从不可变关卡内容版本读取种子，后续重开/刷新保持同局。
                 this.levelSeed=snapshot.generation!.seed;this.currentProfile=snapshot.generation!.profile??null;
-                if(this.progressStore){this.progressStore.set('progress',{level:this.levelNumber,seed:this.levelSeed,history:this.history,profile:this.currentProfile,generationVersion:LEVEL_POLICY.version});void this.progressStore.flush().catch(error=>{console.error('[LEVEL] progress save failed',error);this.skyView?.showToast('进度保存失败，本次仍可继续');});}
+                if(this.progressStore){this.progressStore.set('progress',{level:this.levelNumber,seed:this.levelSeed,history:this.history,profile:this.currentProfile,generationVersion:LEVEL_POLICY.normalProfileVersion});void this.progressStore.flush().catch(error=>{console.error('[LEVEL] progress save failed',error);this.skyView?.showToast('进度保存失败，本次仍可继续');});}
             }
         });
         return session;
     }
     private makeNormalLevel(number=this.levelNumber,seed=this.levelSeed,history:readonly CompletionMetric[]=this.history) {
-        const cap=[108,216,324].includes(this.maxTiles)?this.maxTiles:324;
+        const cap=[108,132].includes(this.maxTiles)?this.maxTiles:LEVEL_POLICY.maxTiles;
         const profile=number!==1&&number===this.levelNumber&&this.currentProfile?{...this.currentProfile,tiles:Math.min(this.currentProfile.tiles,cap)}:chooseDifficulty(number,history,cap);
         let error:unknown;for(let i=0;i<4;i++)try{return generateLevel(number,(seed+i*7919)|0,profile).level;}catch(e){error=e;}
         throw error;
@@ -369,10 +407,22 @@ export class GameBootstrap extends Component {
         try{
             await store.init();const value=store.get<{level:number;seed:number;history:CompletionMetric[];profile?:DifficultyProfile;generationVersion?:string}|null>('progress',null);
             if(value){if(!Number.isSafeInteger(value.level)||value.level<1||!Number.isInteger(value.seed)||!Array.isArray(value.history))throw Error('Invalid saved progress');
-                if(value.profile&&value.generationVersion===LEVEL_POLICY.version&&value.level!==1){const p=value.profile;if(!Number.isInteger(p.tier)||p.tier<0||p.tier>4||!Number.isInteger(p.tiles)||p.tiles<48||p.tiles>324||p.tiles%3!==0||![p.gapRatio,p.backRatio,p.edgeRatio,p.scatter].every(n=>Number.isFinite(n)&&n>=0&&n<=1)||p.backRatio+p.edgeRatio>1||!Number.isFinite(p.angle)||p.angle<0||p.angle>45)throw Error('Invalid saved profile');this.currentProfile={...p};}
+                if(value.profile&&value.generationVersion===LEVEL_POLICY.normalProfileVersion&&value.level!==1){const p=value.profile;if(!Number.isInteger(p.tier)||p.tier<0||p.tier>4||!Number.isInteger(p.tiles)||p.tiles<48||p.tiles>LEVEL_POLICY.maxTiles||(p.tiles!==LEVEL_POLICY.maxTiles&&p.tiles%12!==0)||![p.gapRatio,p.backRatio,p.edgeRatio,p.scatter].every(n=>Number.isFinite(n)&&n>=0&&n<=1)||p.backRatio+p.edgeRatio>1||!Number.isFinite(p.angle)||p.angle<0||p.angle>45)throw Error('Invalid saved profile');this.currentProfile={...p};}
                 this.levelNumber=value.level;this.levelSeed=value.seed;this.history=value.history.filter(h=>Number.isSafeInteger(h.level)&&h.level>0&&Number.isInteger(h.tier)&&h.tier>=0&&h.tier<=4&&Number.isFinite(h.seconds)&&h.seconds>0&&h.seconds<=LEVEL_POLICY.maxRoundSeconds&&Number.isInteger(h.moves)&&h.moves>0).slice(-3);}
             this.progressStore=store;
         }catch(error){console.error('[LEVEL] progress unavailable; using session progress',error);this.progressStore=null;}
+        const sync=this.normalProgress=createNormalProgressSync(PlatformManager.Instance.adapter);
+        if(sync){
+            this.lifetime.add(()=>sync.dispose());
+            const prefs=new StorageStore(PlatformManager.Instance.adapter,'majing.functional.v1');await prefs.init();
+            const legacy=Math.max(this.levelNumber-1,prefs.get<number>('completed',0));
+            this.normalCompleted=await sync.restore(legacy);
+            const target=this.normalCompleted+1;
+            if(target!==this.levelNumber){this.levelNumber=target;this.levelSeed=(Math.imul(target,1664525)+1013904223)|0;this.currentProfile=null;this.history=[];}
+            prefs.set('completed',this.normalCompleted);await prefs.flush();
+            if(this.progressStore){this.progressStore.set('progress',{level:this.levelNumber,seed:this.levelSeed,history:this.history,profile:this.currentProfile,generationVersion:LEVEL_POLICY.normalProfileVersion});await this.progressStore.flush();}
+        }
+
     }
 
     private composeGame(): void {
@@ -419,7 +469,7 @@ export class GameBootstrap extends Component {
             cameraUnits: boardCamera ? undefined : [1, 0.01, 1],
             pauses: this.pauses ?? undefined,
             onFailure: (snapshot, showFallback) => this.functionalPages?.showFailure(snapshot, showFallback) ?? false,
-            onVictory: snapshot => this.functionalPages?.showArenaVictory(snapshot) ?? false,
+            onVictory: snapshot => snapshot.mode==='daily'?(this.functionalPages?.showDailyVictory(snapshot)??false):(this.functionalPages?.showArenaVictory(snapshot)??false),
             onSelection: () => this.functionalPages?.onSelection(),
             diagnostics: this.diagnosticsEnabled,
             inputRect: this.boardArt?{x:PILE_TABLE.left,y:PILE_TABLE.top,width:PILE_TABLE.right-PILE_TABLE.left,height:PILE_TABLE.bottom-PILE_TABLE.top}:this.sceneHud ? SKY_BOARD : undefined,
@@ -500,7 +550,7 @@ export class GameBootstrap extends Component {
                 if (this.sceneHud) {
                     let entered = false;
                     const authoredHud = this.sceneHud, table = this.tableRoot!;
-                    const setTableVisible = (visible: boolean): void => { authoredHud.active = table.active = visible; };
+                    const setTableVisible = (visible: boolean): void => { authoredHud.active = table.active = visible; if(this.sceneBackground)this.sceneBackground.active=visible; };
                     setTableVisible(false);
                     const ensureMounted = async (): Promise<void> => {
                         if(entered)return;
@@ -509,7 +559,8 @@ export class GameBootstrap extends Component {
                             if(!current())return;
                             const root=ownedRoot;if(!root)throw Error('Game views unavailable');
                             root.refreshViewport();root.mount(session!,scope);
-                            if(this.boardArt)await root.loadComboFx(this.boardArt);
+                            // 装饰与语音不阻塞开局。未就绪时GameRoot使用基础反馈，退出由其作用域取消。
+                            if(this.boardArt)void root.loadComboFx(this.boardArt);
                             if(!current())return;
                             entered=true;
                         } catch(error) {
@@ -524,6 +575,7 @@ export class GameBootstrap extends Component {
                         storage: PlatformManager.Instance.adapter,
                         snapshot: () => session!.getSnapshot(),
                         normalLevel: () => this.levelNumber,
+                        normalCompleted: () => this.normalCompleted,
                         arenaTest: DEBUG && PlatformManager.Instance.adapter.kind==='web' && typeof window!=='undefined' && new URLSearchParams(window.location.search).get('arenaTest')==='1',
                         restart: () => ownedRoot?.restart() ?? false,
                         revive: (id, revision) => ownedRoot?.revive(id, revision) ?? false,
@@ -540,7 +592,7 @@ export class GameBootstrap extends Component {
                         start: async () => {
                             const wasEntered=entered;await ensureMounted();if(!current())return;
                             const snapshot=session!.getSnapshot();
-                            if(snapshot.mode==='arena') {
+                            if(snapshot.mode!=='normal') {
                                 const result=session!.dispatch({kind:'start-round',sessionId:snapshot.sessionId,mode:'normal',roundId:'normal-'+(this.sessionCounter+1),level:this.makeNormalLevel()});
                                 if(!result.accepted)throw Error('Normal round restore failed');
                             }else if(wasEntered&&!ownedRoot?.restart())throw Error('Round restart failed');
@@ -551,6 +603,11 @@ export class GameBootstrap extends Component {
                             const snapshot=session!.getSnapshot();
                             const result=session!.dispatch({kind:'start-round',sessionId:snapshot.sessionId,level:generated.level,mode:'arena',roundId:ticket.id});
                             if(!result.accepted)throw Error('Arena round rejected');
+                        },
+                        startDaily: async ticket => {
+                            const generated=generateDailyLevel(ticket.seed);await ensureMounted();if(!current())throw Error('页面已关闭');
+                            const snap=session!.getSnapshot();const r=session!.dispatch({kind:'start-round',sessionId:snap.sessionId,mode:'daily',roundId:ticket.id,level:generated.level});
+                            if(!r.accepted)throw Error('每日牌局启动失败');
                         },
                         finishArena: reason => ownedRoot?.finishArena(reason)??false,
                         setTableVisible,
@@ -577,8 +634,10 @@ export class GameBootstrap extends Component {
                 modules: [{ name: 'runtime', module: this.runtime! }, { name: 'game', module: gameModule }],
             });
             if (!current()) return;
+            this.showStartupCover(.5);
             await App.Instance.start();
             if (!current()) return;
+            this.clearStartupCover();
             this.driving = true;
             this.clearError();
             if (DEBUG && this.diagnosticsEnabled) {
@@ -838,6 +897,7 @@ export class GameBootstrap extends Component {
     }
 
     private cleanupScene(): void {
+        this.clearStartupCover();
         if (this.sceneCleaned) return;
         this.sceneCleaned = true;
         const sceneLifetime = this.sceneLifetime as LifecycleScope | null;

@@ -5,12 +5,11 @@ import { ComboFxClock, sampleComboFx, sampleHuCloud, sampleFxStar, FX_CHOREOGRAP
 import type { ComboFxKind, ComboFxRequest } from './MahjongFxTimeline';
 import { MAHJONG_FX_RECTS, MAHJONG_FX_LAYOUT as LAYOUT, MAHJONG_FX_V6 as V6 } from './MahjongFxAtlas';
 const { ccclass, property } = _decorator;
-const OUTLINE_COLOR=new Color(255,244,216,255);
 type FrameKey = typeof MAHJONG_FX_RECTS[number]['name'];
 interface Piece { node: Node; opacity: UIOpacity; sprite: Sprite; }
 interface Voice {
     root: Node; badge: Piece; back: Piece; front: Piece; blueBack:Piece; blueFront:Piece; tail: Piece; arrows: Piece[];
-    glows: Piece[]; orbitTiles:MahjongUiTile[];orbitOpacity:UIOpacity[]; tiles: MahjongUiTile[]; tileOpacity: UIOpacity[];
+    orbitTiles:MahjongUiTile[];orbitOpacity:UIOpacity[]; tiles: MahjongUiTile[]; tileOpacity: UIOpacity[];
     cloud: Piece; cloudPuffs:Piece[]; halo:Piece; rays: Piece; rayEchoes:Piece[]; curl: Piece; curlEcho:Piece; plate: Piece; text: Piece; petals: Piece[]; stars: Piece[];
 }
 /** 中文注释：V6分层素材和真实牌面。队首独占一个可复用的特效实例。 */
@@ -82,17 +81,16 @@ export class MahjongComboFx extends Component {
             this.frame(p,kind==='chi'?'chi_guide':'peng_guide',kind==='chi'?186:128);
             p.node.setPosition(kind==='chi'?-52:i===0?-78:78,-13,0); p.node.setScale(i===1?-1:1,1,1);
         });
-        const color=OUTLINE_COLOR;
         v.tiles.forEach((tile,i)=>{
-            const card=request.cards[i]; v.glows[i].node.active=!!card; v.glows[i].sprite.color=color;
+            const card=request.cards[i];
             if(card){
-                this.card(tile,card);
+                this.card(tile,card,LAYOUT.tile.size[0],LAYOUT.tile.size[1]);
             } else tile.clear();
         });
         for(const p of [v.cloud,v.halo,...v.cloudPuffs,v.rays,...v.rayEchoes,v.plate,v.text,v.tail])p.node.active=hu;
         if(hu)this.frame(v.text,('fan_'+request.fan) as FrameKey,136,59);
         const all=request.huMelds?.flatMap(m=>m.cards)??[];
-        v.orbitTiles.forEach((t,i)=>{if(hu&&all[i])this.card(t,all[i],48,63);else t.clear();});
+        v.orbitTiles.forEach((t,i)=>{if(hu&&all[i])this.card(t,all[i],52.8,69.3);else t.clear();});
         this.paint(index);return true;
     }
     cancelAll():void{if(!this.clock)return;this.clock.cancel();this.burstAge=1;this.burstPoints=[];this.bursts.forEach(p=>p.node.active=false);this.voices.forEach(v=>{v.root.active=false;v.tiles.forEach(t=>t.clear());v.orbitTiles.forEach(t=>t.clear());});}
@@ -144,21 +142,21 @@ export class MahjongComboFx extends Component {
             opacity(v.curlEcho,Math.min(1,Math.max(0,(t-.06)/.14))*alpha*.18);
         }else if(r.kind==='peng'){const c=V6.titleCurls.peng,wave=Math.sin(job.age*5);v.curl.node.setPosition(c.offset[0]+wave*3,-c.offset[1]+s.lift*.3+wave*2,0);v.curl.node.setScale(s.scale*(1+.02*wave),s.scale,1);v.curl.node.angle=wave;opacity(v.curl,alpha*.8);}
 
-        const dest=!hu&&r.counted?r.destination:undefined,depart=dest?s.depart:0,k=1+((r.kind==='kong'?33:40)/92-1)*depart;
+        const dest=!hu&&r.counted?r.destination:undefined,depart=dest?s.depart:0,k=1+((r.kind==='kong'?33:40)/LAYOUT.tile.size[0]-1)*depart;
         r.cards.forEach((_,i)=>{
             const ordered=r.kind==='chi'?r.cards.map((c,n)=>({rank:c.rank,n})).sort((a,b)=>a.rank-b.rank):r.cards.map((_,n)=>({n}));
-            const slot=ordered.findIndex(c=>c.n===i),end=(slot-(r.cards.length-1)/2)*LAYOUT.tile.step;
+            const slot=ordered.findIndex(c=>c.n===i),end=(slot-(r.cards.length-1)/2)*(this.faces?.delivered42?LAYOUT.tile.step:LAYOUT.tile.size[0]);
             const x=l.startX[i]+(end-l.startX[i])*s.merge;
             const elapsed=job.age-FX_CHOREOGRAPHY[r.kind].contact;
             const rebound=elapsed>0&&elapsed<.13?Math.sin(Math.PI*elapsed/.13)*Math.exp(-elapsed*12):0;
             const direction=(r.kind==='kong'?i<2:i===0)?-1:1;
             const recoil=hu?0:direction*rebound*(r.kind==='chi'?4:7)*k;
             const arc=hu||s.merge>=1?0:Math.sin(Math.PI*s.merge)*(i===0?13:-4)*k;
-            for(const node of [v.tiles[i].node,v.glows[i].node]){
+            for(const node of [v.tiles[i].node]){
                 node.setPosition((dest?dest.x-o.x:0)*depart+x*k+recoil,(dest?o.y-dest.y:0)*depart-(hu?132:0)+(r.kind==='chi'?(i===0?-18:12)*(1-s.merge)*k:0)+arc,0);
                 node.setScale(k*s.hitScaleX,k*s.hitScaleY,1);node.angle=-l.startRotation[i]*(1-s.merge);
             }
-            v.tileOpacity[i].opacity=Math.round(s.cardAlpha*255);opacity(v.glows[i],s.cardAlpha*(.42+(r.kind==='chi'&&i===0&&job.age<.24?.12*Math.sin(Math.PI*job.age/.24):0)));
+            v.tileOpacity[i].opacity=Math.round(s.cardAlpha*255);
         });
         const starPositions=r.kind==='peng'?[[0,74]]:r.kind==='kong'?[[-222,-50],[201,38],[1,0]]:hu?[[-134,-124],[115,-122]]:[[123,-129]];
         v.stars.forEach((p,i)=>{p.node.active=i<starPositions.length;if(!p.node.active)return;
@@ -187,9 +185,9 @@ export class MahjongComboFx extends Component {
                 const c=cards[i];if(!c)return;const age=Math.max(0,job.age-FX_CHOREOGRAPHY.hu.cards);tile.node.active=job.age>=FX_CHOREOGRAPHY.hu.cards&&age<.95;
                 const pull=Math.min(1,age/.35),turn=Math.max(0,Math.min(1,(age-.35)/.48));
                 const angle=c.slot*Math.PI/2-Math.PI/2+turn*Math.PI*.85;
-                const x=Math.cos(angle)*205+(c.i-(c.count-1)/2)*38;
+                const x=Math.cos(angle)*205+(c.i-(c.count-1)/2)*48;
                 const y=40+Math.sin(angle)*140;
-                tile.node.setPosition((c.source.x-o.x+(c.i-(c.count-1)/2)*38)*(1-pull)+x*pull,(o.y-c.source.y)*(1-pull)+y*pull,0);
+                tile.node.setPosition((c.source.x-o.x+(c.i-(c.count-1)/2)*48)*(1-pull)+x*pull,(o.y-c.source.y)*(1-pull)+y*pull,0);
                 tile.node.setScale(1,1,1);tile.node.angle=Math.sin(turn*Math.PI)*8*(c.slot%2?1:-1);
                 v.orbitOpacity[i].opacity=Math.round(Math.min(1,age/.09)*(1-Math.max(0,Math.min(1,(age-.80)/.15)))*(1-.65*Math.min(1,Math.max(0,(age-.64)/.10)))*255);
             });
@@ -218,11 +216,10 @@ export class MahjongComboFx extends Component {
         for(let j=0;j<16;j++){
             const n=this.nodeAt(root,'HuMeldCard'+j,48,63),body=n.addComponent(Graphics),f=this.nodeAt(n,'Face',40,52),tile=n.addComponent(MahjongUiTile);tile.body=body;tile.face=f.addComponent(Sprite);n.active=false;orbitTiles.push(tile);orbitOpacity.push(n.addComponent(UIOpacity));
         }
-        // 中文注释：所有光框先于所有牌，防止相邻牌的光框盖住牌面。
-        const glows=Array.from({length:4},(_,j)=>this.piece(root,'TileGlow'+j,'tile_glow',140,168));
+        // 中文注释：事件牌直接相邻呈现，不再叠加每张牌的白色光框。
         const tiles:MahjongUiTile[]=[],tileOpacity:UIOpacity[]=[];
         for(let j=0;j<4;j++){
-            const n=this.nodeAt(root,'EventTile'+j,92,120),body=n.addComponent(Graphics),faceNode=this.nodeAt(n,'Face',40,52),face=faceNode.addComponent(Sprite),tile=n.addComponent(MahjongUiTile);
+            const n=this.nodeAt(root,'EventTile'+j,LAYOUT.tile.size[0],LAYOUT.tile.size[1]),body=n.addComponent(Graphics),faceNode=this.nodeAt(n,'Face',40,52),face=faceNode.addComponent(Sprite),tile=n.addComponent(MahjongUiTile);
             tile.body=body;tile.face=face;n.active=false;tiles.push(tile);tileOpacity.push(n.addComponent(UIOpacity));
         }
         const front=this.piece(root,'OrbitFront','orbit_gold_front',524),curl=this.piece(root,'TitleCurl','chi_curl',300),curlEcho=this.piece(root,'ChiCurlFlow','chi_curl',300),cloud=this.piece(root,'HuCloud','hu_cloud',338),halo=this.piece(root,'HuOuterGlow','glyph_hu',248),badge=this.piece(root,'Calligraphy','glyph_chi',196);
@@ -232,7 +229,7 @@ export class MahjongComboFx extends Component {
         const plate=this.piece(root,'FanPlate','fan_plate',230),text=this.piece(root,'FanText','fan_pinghu',136,59);
         const tail=this.piece(root,'HuTail','hu_tail',277);
         const petals=Array.from({length:3},(_,j)=>this.piece(root,'Petal'+j,'petal',42));
-        return{root,back,blueBack,blueFront,arrows,glows,orbitTiles,orbitOpacity,tiles,tileOpacity,front,cloud,cloudPuffs,halo,badge,stars,rays,rayEchoes,curl,curlEcho,plate,text,tail,petals};
+        return{root,back,blueBack,blueFront,arrows,orbitTiles,orbitOpacity,tiles,tileOpacity,front,cloud,cloudPuffs,halo,badge,stars,rays,rayEchoes,curl,curlEcho,plate,text,tail,petals};
     }
     private nodeAt(parent:Node,name:string,w:number,h:number):Node{const n=new Node(name);n.layer=Layers.Enum.UI_2D;parent.addChild(n);n.addComponent(UITransform).setContentSize(w,h);return n;}
     private frame(p:Piece,key:FrameKey,w:number,h?:number):void{

@@ -4,7 +4,7 @@
  * 类型与 MVP_V2_CONTRACTS.md §4.1/§4.2 对齐；本文件不创建 GameSession 或事件系统。
  */
 
-import { cardsEqual, isCard } from './CardTypes';
+import { cardsEqual, isCard, isNumberedSuit } from './CardTypes';
 import type { Card } from './CardTypes';
 import { isBlockId, isGroupId } from './BlockTypes';
 import type { BlockDefinition, BlockID, GroupID } from './BlockTypes';
@@ -83,7 +83,7 @@ export interface UltimateTarget {
     readonly blocks: readonly [TargetBlock, TargetBlock];
 }
 
-/** 双块将的原组伙伴；只有与将牌真实组成3张碰/4张杠时，board/buffer伙伴才整组收尾。 */
+/** 双块将的补将伙伴；新关按当前牌面选取，旧关限定原组，必须真实组成3张碰/4张杠。 */
 export interface PairCleanupRecord {
     readonly sourceGroupId: GroupID;
     readonly blockId: BlockID;
@@ -125,6 +125,8 @@ export interface RuleGroup {
 }
 
 export interface RulesPosition {
+    /** 新生成关：普通任意合法整组消除保持可配完；只允许同牌双块作将。 */
+    readonly closedUnits?: boolean;
     /** 未携带容量的历史纯规则样本沿用七格；新会话显式从六格开始。 */
     readonly bufferCapacity?: 6 | 7 | 8;
     readonly timedOut?:boolean;
@@ -259,7 +261,7 @@ function validateBlockDefinition(block: RuleBlock, path: string): void {
         }
     } else if (definition.kind === 'sequencePair' || definition.kind === 'gapPair') {
         if (definition.cards.length !== 2) invariantFailure(`${path} sequencePair must have two cards`);
-        if (definition.cards[0].suit !== definition.cards[1].suit) {
+        if (!isNumberedSuit(definition.cards[0].suit) || definition.cards[0].suit !== definition.cards[1].suit) {
             invariantFailure(`${path} sequencePair must use one suit`);
         }
         if (definition.cards[0].rank + (definition.kind==='gapPair'?2:1) !== definition.cards[1].rank) {
@@ -340,7 +342,7 @@ export function meldCardsMatch(kind: MeldKind, cards: readonly Card[]): boolean 
     if (kind === 'chi') {
         if (cards.length !== 3) return false;
         const suit = cards[0].suit;
-        if (!cards.every(card => card.suit === suit)) return false;
+        if (!isNumberedSuit(suit) || !cards.every(card => card.suit === suit)) return false;
         const ranks = cards.map(card => card.rank).sort((a, b) => a - b);
         return ranks[0] + 1 === ranks[1] && ranks[1] + 1 === ranks[2];
     }

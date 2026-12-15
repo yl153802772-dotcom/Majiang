@@ -1,9 +1,9 @@
 import {BoxCollider,ERigidBodyType,isValid,Node,PhysicsMaterial,PhysicsSystem,Quat,RigidBody,Vec3} from 'cc';
 import type {ICollisionEvent} from 'cc';
 import type {BlockID} from '../../Domain/BlockTypes';
-import {containPilePose} from '../../Domain/MahjongGeometry';
+import {containPilePose,PILE_PLAY_AREA} from '../../Domain/MahjongGeometry';
 import type {MahjongPilePose} from '../../Domain/MahjongGeometry';
-import {boxesIntersect,supportPlan,tableAngles,tableRotation,tileBox,verticalContactWindow,TABLE_VIEW_TILT,TABLE_COLLIDER_SKIN} from '../../Domain/MahjongContacts';
+import {boxesIntersect,supportPlan,tableAngles,tableRotation,tileBox,verticalContactWindow,TABLE_VIEW_TILT,TABLE_COLLIDER_SKIN,TABLE_FLOOR_ORIGIN_Y} from '../../Domain/MahjongContacts';
 import {PerimeterMahjongDeal} from './MahjongEntrance';
 import type {MahjongDealCue} from './MahjongEntrance';
 import type {RigidTile} from './MahjongRigidTable';
@@ -14,7 +14,7 @@ import {SHUFFLE_PRESENTATION} from '../../Config/PresentationConfig';
 // 中文注释：物理代理采用10倍单位，降低Bullet固定接触余量相对牌面的误差；渲染/规则仍原单位。
 const UNIT=10,LIMIT=24,STEP=1/60,SUBSTEPS=4,GROUP=1<<12;
 const QUICK_DEAL_MIN_TILES=108;
-const AREA={left:28,right:622,top:184,bottom:978};
+const AREA=PILE_PLAY_AREA;
 const RADIUS={1:Math.hypot(.5,19/28,6/28),2:Math.hypot(1.015,19/28,6/28)};
 interface Body {tile:EngineTile;node:Node;rigid:RigidBody;collider:BoxCollider;pose:MahjongPilePose;delay:number;age:number;still:number;frozen:boolean;impactSpeed:number;verified?:boolean;}
 /** 原生刚体发牌/休眠；仅已证明洗牌使用受控落位，防止表现推翻规则证明。 */
@@ -33,6 +33,7 @@ export class EngineMahjongTable {
  private readonly dealWoken=new Set<BlockID>();
  private quickDeal=false;
  private verifiedDeal=false;
+ private verifiedDuration=0;
  private limitDealWakes=false;
  private clock=0;private accumulator=0;private moving=false;private paused=false;private opening=false;private preserveLayout=false;private disposed=false;
  private steps=0;private peak=0;private timedFreezes=0;private impacts=0;
@@ -92,8 +93,10 @@ export class EngineMahjongTable {
   // 中文注释：残局重组已有证明层序，按低到高落牌；不能再按外圈顺序打乱它。
   if(verified){
    this.pending=tiles.slice().sort((a,b)=>a.pose.depth-b.pose.depth||a.id.localeCompare(b.id));
+   const delays=cues.map(cue=>cue.delay).sort((a,b)=>a-b);
+   this.verifiedDuration=(delays[delays.length-1]??0)+SHUFFLE_PRESENTATION.settleSeconds;
    this.cues=new Map(this.pending.map((tile,index)=>[tile.id,{id:tile.id,
-    delay:tiles.length<=1?0:index/(tiles.length-1)*SHUFFLE_PRESENTATION.revealSeconds,spin:0,slideX:0,slideY:0}]));
+    delay:delays[index],spin:0,slideX:0,slideY:0}]));
   }else{this.pending=opening?cues.map(c=>byId.get(c.id)!):this.rebuildBirths(tiles);this.cues=new Map(opening?cues.map(c=>[c.id,c]):[]);}
   for(const tile of tiles)tile.apply(tile.pose,false);this.clock=0;this.moving=tiles.length>0;
  }
@@ -105,7 +108,7 @@ export class EngineMahjongTable {
   const poses=new Map(safe.tiles.map(t=>[t.id,t.pose]));
   return ordered.map(t=>({...t,pose:{...poses.get(t.id)!,width:t.pose.width,depth:poses.get(t.id)!.depth+12}}));
  }
- private floorDepth(y:number){return -(y-AREA.top)*Math.tan(TABLE_VIEW_TILT*Math.PI/180)/100;}
+ private floorDepth(y:number){return -(y-TABLE_FLOOR_ORIGIN_Y)*Math.tan(TABLE_VIEW_TILT*Math.PI/180)/100;}
  private staticBox(name:string,x:number,y:number,z:number,size:Vec3,rotation=new Quat()){
   const n=new Node(name);n.active=false;this.root!.addChild(n);n.setWorldPosition(new Vec3(x*UNIT,y*UNIT,z*UNIT));n.setWorldRotation(rotation);
   const body=n.addComponent(RigidBody);body.type=ERigidBodyType.STATIC;body.group=GROUP;
@@ -117,13 +120,17 @@ export class EngineMahjongTable {
   this.staticBox('Floor',p.x-this.normal.x*.60,p.y-this.normal.y*.60,p.z-this.normal.z*.60,new Vec3(12,15,1.2),q);
   const left=this.projector.designToWorld(AREA.left,581),right=this.projector.designToWorld(AREA.right,581),top=this.projector.designToWorld(325,AREA.top),bottom=this.projector.designToWorld(325,AREA.bottom);
   this.staticBox('Left',left.x-.24,p.y,19,new Vec3(.48,15,46));this.staticBox('Right',right.x+.24,p.y,19,new Vec3(.48,15,46));
+  const a=this.projector.designToWorld(AREA.rail.left,AREA.rail.top),b=this.projector.designToWorld(AREA.right,AREA.rail.bottom);
+  this.staticBox('ToolRail',(a.x+b.x)/2,(a.y+b.y)/2,19,new Vec3(b.x-a.x,a.y-b.y,46));
   this.staticBox('Top',p.x,top.y+.24,19,new Vec3(12,.48,46));this.staticBox('Bottom',p.x,bottom.y-.24,19,new Vec3(12,.48,46));
  }
  private dynamicCount(){let count=0;for(const b of this.bodies.values())if(!b.frozen)count++;return count;}
  private spawn(tile:EngineTile, atRest=false){
   const goal=tile.pose,cue=atRest?undefined:this.cues.get(tile.id);
   // 中文注释：参考开场是贴近桌面的短投放。只设出生偏移、轻转与速度，后续完全交给刚体。
-  const angle=goal.angle*.72+(cue?.spin??0)*.40;
+  // 密集外圈保留斜放的出生朝向，避免先衰减角度再被直边碰撞挤成整齐队列。
+  const rim=this.quickDeal&&(goal.x<160||goal.x>510||goal.y<260||goal.y>850);
+  const angle=rim?goal.angle+(cue?.spin??0)*.15:goal.angle*.72+(cue?.spin??0)*.40;
   // 中文注释：侧牌略偏离竖直，减少落在窄边后长时间慢慢倾倒的尾帧。
   const edgeTilt=cue&&this.quickDeal ? 75 : 90;
   const concealedTilt=tile.concealed==='edge'?edgeTilt:tile.concealed==='back'?180:0;
@@ -179,7 +186,7 @@ export class EngineMahjongTable {
  update(dt:number):boolean{
   if(!this.moving||this.paused||this.disposed||!Number.isFinite(dt)||dt<=0)return false;
   if(this.verifiedDeal)return this.updateVerifiedDeal(dt);
-  // 中文注释：发齐后只加快牌桌的收尾步进，继续按原固定步求解和校验接触，不跳过落稳。
+  // 与第一版相同，逐张发牌按真实时间；发齐后仅加快落稳阶段。
   const dealSpeed=this.quickDeal&&this.opening&&!this.pending.length ? 2 : 1;
   this.accumulator+=Math.min(dt*dealSpeed,SUBSTEPS*STEP);let sub=0;
   while(this.accumulator+1e-9>=STEP&&sub++<SUBSTEPS){this.accumulator-=STEP;this.clock+=STEP;this.steps++;
@@ -243,7 +250,7 @@ export class EngineMahjongTable {
    else this.revealed.add(tile.id);
    this.bodies.get(tile.id)!.delay=cue.delay;
   }
-  const finished=this.clock+1e-9>=SHUFFLE_PRESENTATION.maxSeconds;
+  const finished=this.clock+1e-9>=this.verifiedDuration;
   for(const b of this.bodies.values()){
    if(!this.revealed.has(b.tile.id))continue;
    const remaining=finished?0:Math.max(0,1-(this.clock-b.delay)/SHUFFLE_PRESENTATION.settleSeconds);

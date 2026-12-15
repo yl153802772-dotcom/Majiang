@@ -34,7 +34,11 @@ export class BundleManager {
         const task = new Promise<AssetManager.Bundle>((resolve, reject) => {
             const descriptor = this.sources.get(name);
             const done = (error: Error | null, bundle: AssetManager.Bundle) => {
-                if (error) reject(error); else { this.resolved.set(name, bundle); if (descriptor) this.known.set(name, bundle); resolve(bundle); }
+                if (error) {
+                    console.error('[ResourceBundle] load failed', {bundle:name, source:descriptor?.source ?? name,
+                        server:assetManager.downloader.remoteServerAddress, version:descriptor?.version}, error);
+                    reject(error);
+                } else { this.resolved.set(name, bundle); if (descriptor) this.known.set(name, bundle); resolve(bundle); }
             };
             if (descriptor) assetManager.loadBundle(descriptor.source, { version: descriptor.version,
                 xhrTimeout: descriptor.timeoutMs ?? 15000, maxRetryCount: descriptor.retries ?? 0 }, done);

@@ -1,4 +1,4 @@
-import { MahjongGeometry } from '../Domain/MahjongGeometry';
+import { MahjongGeometry, PILE_PLAY_AREA } from '../Domain/MahjongGeometry';
 import type { RawTilePose } from '../Domain/MahjongGeometry';
 /** 中文注释：888-v4的权威形体布局；模型和直接遮挡共用，改摆位须重验规则/回放。 */
 const ARRANGEMENT: readonly (readonly [number, number, number])[] = [
@@ -12,7 +12,7 @@ const ARRANGEMENT: readonly (readonly [number, number, number])[] = [
 ];
 const COUNTS = [1,2,1,2,1,2,2,2,1,1,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2] as const;
 
-export const PILE_TABLE = { left: 16, right: 628, top: 156, bottom: 1004, cardWidth: 86, cameraZ: 40 } as const;
+export const PILE_TABLE = { ...PILE_PLAY_AREA, cardWidth: 86, cameraZ: 40 } as const;
 
 
 const ORDER=[...Array.from({length:12},(_,i)=>i+20),...Array.from({length:10},(_,i)=>i+10),...Array.from({length:10},(_,i)=>i)];

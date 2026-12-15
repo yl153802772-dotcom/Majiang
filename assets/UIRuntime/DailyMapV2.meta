@@ -1,0 +1,14 @@
+{
+  "ver": "1.2.0",
+  "importer": "directory",
+  "imported": true,
+  "uuid": "c571c74f-6e75-4c3f-8357-e29f681035dc",
+  "files": [],
+  "subMetas": {},
+  "userData": {
+    "isBundle": true,
+    "bundleConfigID": "wechat-daily-zip",
+    "bundleName": "game-daily",
+    "priority": 8
+  }
+}

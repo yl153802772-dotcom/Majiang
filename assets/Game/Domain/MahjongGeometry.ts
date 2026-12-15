@@ -1,5 +1,9 @@
 import type { BlockID } from './BlockTypes';
 
+/** 牌桌可用轮廓；发牌、道具、碰撞和输入共同使用，避开页眉/右侧道具/凑副栏。 */
+export const TOOL_RAIL=Object.freeze({left:642,top:300,bottom:724});
+export const PILE_PLAY_AREA=Object.freeze({left:0,right:720,top:112,bottom:1004,rail:TOOL_RAIL});
+
 /** 中文注释：确定性麻将形体：遮挡、渲染与命中共用；不读取引擎或物理轨迹。 */
 export interface MahjongPilePose {
     readonly x: number; readonly y: number; readonly angle: number;
@@ -219,7 +223,11 @@ export function visibleArea(faces:readonly (readonly PilePoint[])[],occluders:re
 }
 
 /** 中文注释：生成和手写运动共用完整实体边界，路线证明前即约束在石头区域，避免开场二次夹紧改变已验证布局。 */
-export function containPilePose(pose:MahjongPilePose,count:number,table:{left:number;right:number;top:number;bottom:number}):MahjongPilePose{
+export function containPilePose(pose:MahjongPilePose,count:number,table:{left:number;right:number;top:number;bottom:number;rail?:typeof TOOL_RAIL}):MahjongPilePose{
  const box=bounds(pose,count);
- return{...pose,x:pose.x+Math.max(0,table.left-box.left)-Math.max(0,box.right-table.right),y:pose.y+Math.max(0,table.top-box.top)-Math.max(0,box.bottom-table.bottom)};
+ const dy=Math.max(0,table.top-box.top)-Math.max(0,box.bottom-table.bottom);
+ // 按整块旋转后的投影避让道具栏，右上、右下仍可铺到屏幕边。
+ const rail=table.rail;
+ const right=rail&&box.bottom+dy>rail.top&&box.top+dy<rail.bottom?Math.min(table.right,rail.left):table.right;
+ return{...pose,x:pose.x+Math.max(0,table.left-box.left)-Math.max(0,box.right-right),y:pose.y+dy};
 }

@@ -1,4 +1,4 @@
-import {containPilePose} from './MahjongGeometry';
+import {containPilePose,PILE_PLAY_AREA} from './MahjongGeometry';
 import type {MahjongPilePose} from './MahjongGeometry';
 export interface ContactTile {readonly id:string;readonly count:1|2;readonly pose:MahjongPilePose;readonly order?:number;}
 export interface ContactWorkspace {boxes:Map<string,{key:string;box:TileBox}>;pairs:Map<string,{a:readonly V[];b:readonly V[];planes:readonly {n:V;r:number}[];dx?:number;dy?:number;window?:readonly [number,number]|null}>;}
@@ -58,7 +58,7 @@ export function supportPlan(input:readonly ContactTile[],keepHeight=false,worksp
   const window=verticalContactWindow(a,b,workspace);if(!window)continue;const gap=Math.max(.25,window[1]+.08);incoming[j].push({index:i,gap});contacts.push({lower:tiles[i].id,upper:tiles[j].id,gap});
  }
  const result:ContactTile[]=[];
- for(let i=0;i<tiles.length;i++){const t=floorTilt*Math.PI/180;let depth=-(tiles[i].pose.y-184)*Math.tan(t)+radius(boxes[i],[0,-Math.sin(t),Math.cos(t)])/Math.cos(t)+.08;if(keepHeight)depth=Math.max(depth,tiles[i].pose.depth);
+ for(let i=0;i<tiles.length;i++){const t=floorTilt*Math.PI/180;let depth=-(tiles[i].pose.y-TABLE_FLOOR_ORIGIN_Y)*Math.tan(t)+radius(boxes[i],[0,-Math.sin(t),Math.cos(t)])/Math.cos(t)+.08;if(keepHeight)depth=Math.max(depth,tiles[i].pose.depth);
   for(const edge of incoming[i])depth=Math.max(depth,result[edge.index].pose.depth+edge.gap);
   result.push({...tiles[i],pose:{...tiles[i].pose,depth}});
  }return{tiles:result,contacts,candidates};
@@ -66,6 +66,8 @@ export function supportPlan(input:readonly ContactTile[],keepHeight=false,worksp
 
 /** 中文注释：牌桌视角倾斜18度，物理支撑平面和渲染旋转共用，避免落平后看不见厚度。 */
 export const TABLE_VIEW_TILT=-18;
+/** 扩展可用边界不移动原支撑平面，所有落地高度共用此原点。 */
+export const TABLE_FLOOR_ORIGIN_Y=184;
 export function tableRotation(angle:number,tilt:number):readonly [number,number,number,number]{
  const r=Math.PI/360,a=TABLE_VIEW_TILT*r,b=angle*r,c=tilt*r;
  const x=Math.sin(a)*Math.cos(b),y=-Math.sin(a)*Math.sin(b),z=Math.cos(a)*Math.sin(b),w=Math.cos(a)*Math.cos(b);
@@ -83,7 +85,7 @@ export function tableAngles(rotation:readonly [number,number,number,number]):{an
  * 悬臂单点支撑将重心移回承托面。有限轮次+空间网格，不接入引擎刚体。
  * 隐藏牌只侧立/倒扣，不因姿态修正泄露牌面。 */
 export function gravityRestPlan(input:readonly ContactTile[],workspace?:ContactWorkspace):SupportPlan {
- const area={left:28,right:622,top:184,bottom:978};
+ const area=PILE_PLAY_AREA;
  let current=input.map(t=>{const a=((t.pose.tilt%360)+360)%360,tilt=a>50&&a<130?90:a>230&&a<310?-90:Math.cos(a*Math.PI/180)<0?180:0;
   return {...t,pose:containPilePose({...t.pose,rotation:tableRotation(t.pose.angle,tilt),tilt},t.count,area)};
  });

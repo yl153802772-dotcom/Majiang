@@ -1,14 +1,15 @@
 import type { BlockDefinition, BlockID } from './BlockTypes';
-import { SUITS, cardKey } from './CardTypes';
+import { remainingClosedUnits } from './ClosedClearing';
+import { NUMBERED_SUITS, isNumberedSuit, cardKey } from './CardTypes';
 import type { Rank, Suit } from './CardTypes';
 import { canSelect } from './BoardRules';
 import { deriveGroupState } from './GameState';
-import { completeCommittedClearingRoute, proveClearingRoute } from './EndgamePlanner';
+import { completeCommittedClearingRoute, proveClearingRoute, proveManualClearingRoute } from './EndgamePlanner';
 import type { SearchControl } from './EndgamePlanner';
 import type { RuleBlock, RulesPosition } from './GameState';
-import { containPilePose, frontCos } from './MahjongGeometry';
+import { containPilePose, frontCos, PILE_PLAY_AREA } from './MahjongGeometry';
 import type { MahjongPilePose } from './MahjongGeometry';
-import { supportPlan, TABLE_COLLIDER_SKIN, TABLE_VIEW_TILT, tableRotation, tileBoxWithSkin, verticalContactWindow } from './MahjongContacts';
+import { supportPlan, TABLE_COLLIDER_SKIN, TABLE_VIEW_TILT, TABLE_FLOOR_ORIGIN_Y, tableRotation, tileBoxWithSkin, verticalContactWindow } from './MahjongContacts';
 
 export type BoardTool = 'magnet' | 'remove' | 'shuffle' | 'flip';
 export interface BoardToolChange {
@@ -19,8 +20,8 @@ export interface BoardToolChange {
 }
 type Concealed = 'back' | 'edge';
 type ConcealedCards = Readonly<Record<string, Concealed>>;
-const AREA = { left: 28, right: 622, top: 184, bottom: 978 };
-const SEATS = [267, 425, 582, 739, 896].flatMap(y => [126, 325, 524].map(x => ({ x, y })));
+const AREA = PILE_PLAY_AREA;
+const SEATS = [195, 374, 553, 732, 911].flatMap(y => [116, 331, 546].map(x => ({ x, y })));
 
 export function concealedOnBoard(position: RulesPosition, block: RuleBlock, concealed?: ConcealedCards): Concealed | undefined {
     if (position.revealedBoardIds?.includes(block.definition.id)) return undefined;
@@ -39,7 +40,7 @@ function placeOne(position: RulesPosition, block: RuleBlock, base: MahjongPilePo
     const placed = tileBoxWithSkin(tile, TABLE_COLLIDER_SKIN);
     const tilt = TABLE_VIEW_TILT * Math.PI / 180;
     const normalY = -Math.sin(tilt), normalZ = Math.cos(tilt);
-    const floor = -(pose.y - AREA.top) * Math.tan(tilt);
+    const floor = -(pose.y - TABLE_FLOOR_ORIGIN_Y) * Math.tan(tilt);
     const radius = placed.half.reduce((total, half, index) => total + half
         * Math.abs(placed.axes[index][1] * normalY + placed.axes[index][2] * normalZ), 0);
     let depth = Math.max(minimumDepth, floor + radius / normalZ + 1);
@@ -237,9 +238,9 @@ function withinStock(position: RulesPosition, definitions: ReadonlyMap<BlockID, 
 
 function recolorBoard(definitions: Map<BlockID, BlockDefinition>, shift: number, reverse: boolean): Map<BlockID, BlockDefinition> {
     const result = new Map<BlockID, BlockDefinition>();
-    const suitOf = (suit: Suit) => SUITS[(SUITS.indexOf(suit) + shift) % SUITS.length];
+    const suitOf = (suit: Suit) => NUMBERED_SUITS[(NUMBERED_SUITS.indexOf(suit) + shift) % NUMBERED_SUITS.length];
     for (const [id, definition] of definitions) {
-        const remap = (card: BlockDefinition['cards'][number]) => ({
+        const remap = (card: BlockDefinition['cards'][number]) => !isNumberedSuit(card.suit) ? { ...card } : ({
             suit: suitOf(card.suit), rank: (reverse ? 10 - card.rank : card.rank) as Rank,
         });
         if (definition.kind === 'single') result.set(id, { ...definition, cards: [remap(definition.cards[0])] });
@@ -261,7 +262,7 @@ function redealCandidate(position: RulesPosition, seed: number, concealed?: Conc
     const partial = position.groups.filter(group => group.definition.blockIds.some(id => !boardIds.has(id)))
         .flatMap(group => group.definition.blockIds).filter(id => boardIds.has(id));
     const originalFaces = new Map(board.map(block => [block.definition.id, block.definition]));
-    for (let attempt = 0; attempt < 8 && bestChanged < board.length; attempt++) {
+    for (let attempt = 0; attempt < (position.closedUnits ? 0 : 8) && bestChanged < board.length; attempt++) {
         control?.checkpoint();
         const permuted = permuteBoardFaces(position, board, random);
         for (const shift of [0, 1, 2]) for (const reverse of [false, true]) {
@@ -269,19 +270,22 @@ function redealCandidate(position: RulesPosition, seed: number, concealed?: Conc
             // 另一半已在底槽/凑副/历史区的组不能被整组换色打散配方。
             for (const id of partial) proposal.set(id, originalFaces.get(id)!);
             const changed = board.filter(b => faceKey(b.definition) !== faceKey(proposal.get(b.definition.id)!)).length;
-            if ((!definitions || changed > bestChanged) && withinStock(position, proposal)) {
+            const safe = !position.closedUnits || remainingClosedUnits({ ...position, blocks: position.blocks.map(b => ({ ...b, definition: proposal.get(b.definition.id) ?? b.definition })) }) !== null;
+            if ((!definitions || changed > bestChanged) && safe && withinStock(position, proposal)) {
                 definitions = proposal;
                 bestChanged = changed;
             }
         }
     }
+    if (!definitions && position.closedUnits) definitions = originalFaces;
     if (!definitions) return null;
     // 先证明配方与当前底槽/凑副可清完，再按路线反向建堆；不是先乱堆再赌搜索。
     const logical = { ...position, blocks: position.blocks.map(block => block.location === 'board' ? {
         ...block, definition: definitions!.get(block.definition.id)!,
         placement: { ...block.placement, pile: undefined, coveredBy: [], blockedBy: [] },
     } : block) };
-    const route = proveClearingRoute(logical, { remaining: 96, visited: 0 }, control);
+    // 暂缓危险将牌也属于手动路线；不借用未来奖励预演，再按正式策略重放。
+    const route = proveManualClearingRoute(logical, { remaining: 96, visited: 0 }, control);
     if (!route) return null;
     const byId = new Map(board.map(block => [block.definition.id, block]));
     const routed = new Set(route);

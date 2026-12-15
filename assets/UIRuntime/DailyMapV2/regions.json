@@ -1,0 +1,1622 @@
+{
+  "version": 2,
+  "reference": {
+    "file": "source/final_reference.png",
+    "sha256": "221a0680c034533444f343ebda39581fac9c9ee13751120eb809eeb9f7e3000f",
+    "width": 1940,
+    "height": 1452
+  },
+  "coordinateSystem": "top-left pixels; x right, y down; no geographic reprojection",
+  "atlas": "china_regions",
+  "hitMap": {
+    "file": "region_ids.bin",
+    "format": "uint8 row-major, 0=ocean; region.index=selection ID",
+    "width": 1940,
+    "height": 1452
+  },
+  "geometry": "Source raster palette component segmentation; bounded six-pixel text/river repair; not a survey-accurate vector boundary. Hong Kong and Macao use explicit callouts; no invented area polygon.",
+  "regions": [
+    {
+      "name": "北京",
+      "id": "beijing",
+      "textFrame": "region_text_beijing",
+      "decorFrame": "region_decor_generic",
+      "index": 1,
+      "interaction": "mask",
+      "anchor": [
+        1218,
+        600
+      ],
+      "pixelCount": 1771,
+      "seedComponents": [
+        2705,
+        2981,
+        3236
+      ],
+      "manualReview": true,
+      "rect": [
+        1192,
+        565,
+        56,
+        62
+      ],
+      "frames": {
+        "normal": "region_beijing_normal",
+        "selected": "region_beijing_selected",
+        "mask": "region_beijing_mask",
+        "selection": "region_beijing_selected"
+      },
+      "labelAnchor": [
+        1218,
+        600
+      ],
+      "callout": [
+        1320,
+        480
+      ],
+      "labelArtwork": "labels/beijing.png",
+      "calloutScreen": [
+        610,
+        478
+      ]
+    },
+    {
+      "name": "天津",
+      "id": "tianjin",
+      "textFrame": "region_text_tianjin",
+      "decorFrame": "region_decor_generic",
+      "index": 2,
+      "interaction": "mask",
+      "anchor": [
+        1248,
+        634
+      ],
+      "pixelCount": 1089,
+      "seedComponents": [
+        3284,
+        3352,
+        3725
+      ],
+      "manualReview": true,
+      "rect": [
+        1229,
+        603,
+        37,
+        55
+      ],
+      "frames": {
+        "normal": "region_tianjin_normal",
+        "selected": "region_tianjin_selected",
+        "mask": "region_tianjin_mask",
+        "selection": "region_tianjin_selected"
+      },
+      "labelAnchor": [
+        1248,
+        634
+      ],
+      "callout": [
+        1500,
+        640
+      ],
+      "labelArtwork": "labels/tianjin.png",
+      "calloutScreen": [
+        685,
+        563
+      ]
+    },
+    {
+      "name": "河北",
+      "id": "hebei",
+      "textFrame": "region_text_hebei",
+      "decorFrame": "region_decor_generic",
+      "index": 3,
+      "interaction": "mask",
+      "anchor": [
+        1210,
+        624
+      ],
+      "pixelCount": 21636,
+      "seedComponents": [
+        2048,
+        3985,
+        3196
+      ],
+      "manualReview": false,
+      "rect": [
+        1140,
+        504,
+        169,
+        257
+      ],
+      "frames": {
+        "normal": "region_hebei_normal",
+        "selected": "region_hebei_selected",
+        "mask": "region_hebei_mask",
+        "selection": "region_hebei_selected"
+      },
+      "labelAnchor": [
+        1210,
+        624
+      ],
+      "callout": null,
+      "labelArtwork": "labels/hebei.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "山西",
+      "id": "shanxi",
+      "textFrame": "region_text_shanxi",
+      "decorFrame": "region_decor_generic",
+      "index": 4,
+      "interaction": "mask",
+      "anchor": [
+        1104,
+        705
+      ],
+      "pixelCount": 17829,
+      "seedComponents": [
+        2930
+      ],
+      "manualReview": false,
+      "rect": [
+        1047,
+        583,
+        119,
+        237
+      ],
+      "frames": {
+        "normal": "region_shanxi_normal",
+        "selected": "region_shanxi_selected",
+        "mask": "region_shanxi_mask",
+        "selection": "region_shanxi_selected"
+      },
+      "labelAnchor": [
+        1104,
+        705
+      ],
+      "callout": null,
+      "labelArtwork": "labels/shanxi.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "内蒙古",
+      "id": "neimenggu",
+      "textFrame": "region_text_neimenggu",
+      "decorFrame": "region_decor_generic",
+      "index": 5,
+      "interaction": "mask",
+      "anchor": [
+        1116,
+        454
+      ],
+      "pixelCount": 130305,
+      "seedComponents": [
+        265,
+        2870,
+        486
+      ],
+      "manualReview": false,
+      "rect": [
+        692,
+        93,
+        730,
+        615
+      ],
+      "frames": {
+        "normal": "region_neimenggu_normal",
+        "selected": "region_neimenggu_selected",
+        "mask": "region_neimenggu_mask",
+        "selection": "region_neimenggu_selected"
+      },
+      "labelAnchor": [
+        995,
+        540
+      ],
+      "callout": null,
+      "labelArtwork": "labels/neimenggu.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "辽宁",
+      "id": "liaoning",
+      "textFrame": "region_text_liaoning",
+      "decorFrame": "region_decor_generic",
+      "index": 6,
+      "interaction": "mask",
+      "anchor": [
+        1378,
+        530
+      ],
+      "pixelCount": 21492,
+      "seedComponents": [
+        1529,
+        1752,
+        1407
+      ],
+      "manualReview": false,
+      "rect": [
+        1282,
+        443,
+        193,
+        189
+      ],
+      "frames": {
+        "normal": "region_liaoning_normal",
+        "selected": "region_liaoning_selected",
+        "mask": "region_liaoning_mask",
+        "selection": "region_liaoning_selected"
+      },
+      "labelAnchor": [
+        1378,
+        530
+      ],
+      "callout": null,
+      "labelArtwork": "labels/liaoning.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "吉林",
+      "id": "jilin",
+      "textFrame": "region_text_jilin",
+      "decorFrame": "region_decor_generic",
+      "index": 7,
+      "interaction": "mask",
+      "anchor": [
+        1473,
+        437
+      ],
+      "pixelCount": 22566,
+      "seedComponents": [
+        1050,
+        1145
+      ],
+      "manualReview": false,
+      "rect": [
+        1341,
+        348,
+        269,
+        199
+      ],
+      "frames": {
+        "normal": "region_jilin_normal",
+        "selected": "region_jilin_selected",
+        "mask": "region_jilin_mask",
+        "selection": "region_jilin_selected"
+      },
+      "labelAnchor": [
+        1473,
+        437
+      ],
+      "callout": null,
+      "labelArtwork": "labels/jilin.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "黑龙江",
+      "id": "heilongjiang",
+      "textFrame": "region_text_heilongjiang",
+      "decorFrame": "region_decor_generic",
+      "index": 8,
+      "interaction": "mask",
+      "anchor": [
+        1488,
+        273
+      ],
+      "pixelCount": 53309,
+      "seedComponents": [
+        262,
+        446
+      ],
+      "manualReview": false,
+      "rect": [
+        1301,
+        79,
+        360,
+        348
+      ],
+      "frames": {
+        "normal": "region_heilongjiang_normal",
+        "selected": "region_heilongjiang_selected",
+        "mask": "region_heilongjiang_mask",
+        "selection": "region_heilongjiang_selected"
+      },
+      "labelAnchor": [
+        1488,
+        273
+      ],
+      "callout": null,
+      "labelArtwork": "labels/heilongjiang.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "上海",
+      "id": "shanghai",
+      "textFrame": "region_text_shanghai",
+      "decorFrame": "region_decor_generic",
+      "index": 9,
+      "interaction": "mask",
+      "anchor": [
+        1398,
+        936
+      ],
+      "pixelCount": 658,
+      "seedComponents": [],
+      "manualReview": true,
+      "rect": [
+        1382,
+        912,
+        32,
+        38
+      ],
+      "frames": {
+        "normal": "region_shanghai_normal",
+        "selected": "region_shanghai_selected",
+        "mask": "region_shanghai_mask",
+        "selection": "region_shanghai_selected"
+      },
+      "labelAnchor": [
+        1398,
+        936
+      ],
+      "callout": [
+        1560,
+        920
+      ],
+      "labelArtwork": "labels/shanghai.png",
+      "calloutScreen": [
+        806,
+        722
+      ]
+    },
+    {
+      "name": "江苏",
+      "id": "jiangsu",
+      "textFrame": "region_text_jiangsu",
+      "decorFrame": "region_decor_generic",
+      "index": 10,
+      "interaction": "mask",
+      "anchor": [
+        1334,
+        867
+      ],
+      "pixelCount": 11755,
+      "seedComponents": [
+        5329,
+        6200,
+        6275,
+        5533
+      ],
+      "manualReview": false,
+      "rect": [
+        1232,
+        790,
+        182,
+        157
+      ],
+      "frames": {
+        "normal": "region_jiangsu_normal",
+        "selected": "region_jiangsu_selected",
+        "mask": "region_jiangsu_mask",
+        "selection": "region_jiangsu_selected"
+      },
+      "labelAnchor": [
+        1334,
+        867
+      ],
+      "callout": null,
+      "labelArtwork": "labels/jiangsu.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "浙江",
+      "id": "zhejiang",
+      "textFrame": "region_text_zhejiang",
+      "decorFrame": "region_decor_generic",
+      "index": 11,
+      "interaction": "mask",
+      "anchor": [
+        1365,
+        1009
+      ],
+      "pixelCount": 11899,
+      "seedComponents": [
+        6862
+      ],
+      "manualReview": false,
+      "rect": [
+        1301,
+        932,
+        126,
+        153
+      ],
+      "frames": {
+        "normal": "region_zhejiang_normal",
+        "selected": "region_zhejiang_selected",
+        "mask": "region_zhejiang_mask",
+        "selection": "region_zhejiang_selected"
+      },
+      "labelAnchor": [
+        1365,
+        1009
+      ],
+      "callout": null,
+      "labelArtwork": "labels/zhejiang.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "安徽",
+      "id": "anhui",
+      "textFrame": "region_text_anhui",
+      "decorFrame": "region_decor_generic",
+      "index": 12,
+      "interaction": "mask",
+      "anchor": [
+        1265,
+        914
+      ],
+      "pixelCount": 16480,
+      "seedComponents": [
+        5800,
+        5483,
+        6828
+      ],
+      "manualReview": false,
+      "rect": [
+        1190,
+        763,
+        153,
+        243
+      ],
+      "frames": {
+        "normal": "region_anhui_normal",
+        "selected": "region_anhui_selected",
+        "mask": "region_anhui_mask",
+        "selection": "region_anhui_selected"
+      },
+      "labelAnchor": [
+        1265,
+        914
+      ],
+      "callout": null,
+      "labelArtwork": "labels/anhui.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "福建",
+      "id": "fujian",
+      "textFrame": "region_text_fujian",
+      "decorFrame": "region_decor_generic",
+      "index": 13,
+      "interaction": "mask",
+      "anchor": [
+        1307,
+        1132
+      ],
+      "pixelCount": 14083,
+      "seedComponents": [
+        9162
+      ],
+      "manualReview": false,
+      "rect": [
+        1239,
+        1047,
+        145,
+        181
+      ],
+      "frames": {
+        "normal": "region_fujian_normal",
+        "selected": "region_fujian_selected",
+        "mask": "region_fujian_mask",
+        "selection": "region_fujian_selected"
+      },
+      "labelAnchor": [
+        1307,
+        1132
+      ],
+      "callout": null,
+      "labelArtwork": "labels/fujian.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "江西",
+      "id": "jiangxi",
+      "textFrame": "region_text_jiangxi",
+      "decorFrame": "region_decor_generic",
+      "index": 14,
+      "interaction": "mask",
+      "anchor": [
+        1227,
+        1079
+      ],
+      "pixelCount": 19092,
+      "seedComponents": [
+        8001
+      ],
+      "manualReview": false,
+      "rect": [
+        1156,
+        984,
+        160,
+        215
+      ],
+      "frames": {
+        "normal": "region_jiangxi_normal",
+        "selected": "region_jiangxi_selected",
+        "mask": "region_jiangxi_mask",
+        "selection": "region_jiangxi_selected"
+      },
+      "labelAnchor": [
+        1227,
+        1079
+      ],
+      "callout": null,
+      "labelArtwork": "labels/jiangxi.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "山东",
+      "id": "shandong",
+      "textFrame": "region_text_shandong",
+      "decorFrame": "region_decor_generic",
+      "index": 15,
+      "interaction": "mask",
+      "anchor": [
+        1281,
+        740
+      ],
+      "pixelCount": 18519,
+      "seedComponents": [
+        4185,
+        4102,
+        5142
+      ],
+      "manualReview": false,
+      "rect": [
+        1184,
+        668,
+        225,
+        151
+      ],
+      "frames": {
+        "normal": "region_shandong_normal",
+        "selected": "region_shandong_selected",
+        "mask": "region_shandong_mask",
+        "selection": "region_shandong_selected"
+      },
+      "labelAnchor": [
+        1281,
+        740
+      ],
+      "callout": null,
+      "labelArtwork": "labels/shandong.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "河南",
+      "id": "henan",
+      "textFrame": "region_text_henan",
+      "decorFrame": "region_decor_generic",
+      "index": 16,
+      "interaction": "mask",
+      "anchor": [
+        1148,
+        845
+      ],
+      "pixelCount": 18728,
+      "seedComponents": [
+        5388,
+        4927,
+        6198
+      ],
+      "manualReview": false,
+      "rect": [
+        1051,
+        750,
+        190,
+        187
+      ],
+      "frames": {
+        "normal": "region_henan_normal",
+        "selected": "region_henan_selected",
+        "mask": "region_henan_mask",
+        "selection": "region_henan_selected"
+      },
+      "labelAnchor": [
+        1148,
+        845
+      ],
+      "callout": null,
+      "labelArtwork": "labels/henan.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "湖北",
+      "id": "hubei",
+      "textFrame": "region_text_hubei",
+      "decorFrame": "region_decor_generic",
+      "index": 17,
+      "interaction": "mask",
+      "anchor": [
+        1110,
+        957
+      ],
+      "pixelCount": 21095,
+      "seedComponents": [
+        6066,
+        6210,
+        7213,
+        7555,
+        5864
+      ],
+      "manualReview": false,
+      "rect": [
+        989,
+        872,
+        247,
+        158
+      ],
+      "frames": {
+        "normal": "region_hubei_normal",
+        "selected": "region_hubei_selected",
+        "mask": "region_hubei_mask",
+        "selection": "region_hubei_selected"
+      },
+      "labelAnchor": [
+        1110,
+        957
+      ],
+      "callout": null,
+      "labelArtwork": "labels/hubei.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "湖南",
+      "id": "hunan",
+      "textFrame": "region_text_hunan",
+      "decorFrame": "region_decor_generic",
+      "index": 18,
+      "interaction": "mask",
+      "anchor": [
+        1096,
+        1085
+      ],
+      "pixelCount": 24112,
+      "seedComponents": [
+        8097
+      ],
+      "manualReview": false,
+      "rect": [
+        1003,
+        991,
+        177,
+        206
+      ],
+      "frames": {
+        "normal": "region_hunan_normal",
+        "selected": "region_hunan_selected",
+        "mask": "region_hunan_mask",
+        "selection": "region_hunan_selected"
+      },
+      "labelAnchor": [
+        1096,
+        1085
+      ],
+      "callout": null,
+      "labelArtwork": "labels/hunan.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "广东",
+      "id": "guangdong",
+      "textFrame": "region_text_guangdong",
+      "decorFrame": "region_decor_generic",
+      "index": 19,
+      "interaction": "mask",
+      "anchor": [
+        1156,
+        1245
+      ],
+      "pixelCount": 20222,
+      "seedComponents": [
+        11300,
+        12973
+      ],
+      "manualReview": false,
+      "rect": [
+        1027,
+        1162,
+        255,
+        202
+      ],
+      "frames": {
+        "normal": "region_guangdong_normal",
+        "selected": "region_guangdong_selected",
+        "mask": "region_guangdong_mask",
+        "selection": "region_guangdong_selected"
+      },
+      "labelAnchor": [
+        1156,
+        1245
+      ],
+      "callout": null,
+      "labelArtwork": "labels/guangdong.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "广西",
+      "id": "guangxi",
+      "textFrame": "region_text_guangxi",
+      "decorFrame": "region_decor_generic",
+      "index": 20,
+      "interaction": "mask",
+      "anchor": [
+        997,
+        1227
+      ],
+      "pixelCount": 27001,
+      "seedComponents": [
+        11609,
+        10761
+      ],
+      "manualReview": false,
+      "rect": [
+        853,
+        1133,
+        257,
+        182
+      ],
+      "frames": {
+        "normal": "region_guangxi_normal",
+        "selected": "region_guangxi_selected",
+        "mask": "region_guangxi_mask",
+        "selection": "region_guangxi_selected"
+      },
+      "labelAnchor": [
+        997,
+        1227
+      ],
+      "callout": null,
+      "labelArtwork": "labels/guangxi.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "海南",
+      "id": "hainan",
+      "textFrame": "region_text_hainan",
+      "decorFrame": "region_decor_generic",
+      "index": 21,
+      "interaction": "mask",
+      "anchor": [
+        1032,
+        1398
+      ],
+      "pixelCount": 4391,
+      "seedComponents": [
+        15373
+      ],
+      "manualReview": false,
+      "rect": [
+        990,
+        1364,
+        92,
+        72
+      ],
+      "frames": {
+        "normal": "region_hainan_normal",
+        "selected": "region_hainan_selected",
+        "mask": "region_hainan_mask",
+        "selection": "region_hainan_selected"
+      },
+      "labelAnchor": [
+        1032,
+        1398
+      ],
+      "callout": null,
+      "labelArtwork": "labels/hainan.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "重庆",
+      "id": "chongqing",
+      "textFrame": "region_text_chongqing",
+      "decorFrame": "region_decor_chongqing",
+      "index": 22,
+      "interaction": "mask",
+      "anchor": [
+        972,
+        991
+      ],
+      "pixelCount": 9172,
+      "seedComponents": [
+        7339,
+        6426,
+        7794
+      ],
+      "manualReview": false,
+      "rect": [
+        896,
+        909,
+        149,
+        155
+      ],
+      "frames": {
+        "normal": "region_chongqing_normal",
+        "selected": "region_chongqing_selected",
+        "mask": "region_chongqing_mask",
+        "selection": "region_chongqing_selected"
+      },
+      "labelAnchor": [
+        972,
+        991
+      ],
+      "callout": null,
+      "labelArtwork": "labels/chongqing.png",
+      "calloutScreen": [
+        385,
+        680
+      ]
+    },
+    {
+      "name": "四川",
+      "id": "sichuan",
+      "textFrame": "region_text_sichuan",
+      "decorFrame": "region_decor_generic",
+      "index": 23,
+      "interaction": "mask",
+      "anchor": [
+        807,
+        962
+      ],
+      "pixelCount": 55352,
+      "seedComponents": [
+        5485,
+        5634,
+        6062,
+        8850
+      ],
+      "manualReview": false,
+      "rect": [
+        650,
+        812,
+        344,
+        323
+      ],
+      "frames": {
+        "normal": "region_sichuan_normal",
+        "selected": "region_sichuan_selected",
+        "mask": "region_sichuan_mask",
+        "selection": "region_sichuan_selected"
+      },
+      "labelAnchor": [
+        807,
+        962
+      ],
+      "callout": null,
+      "labelArtwork": "labels/sichuan.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "贵州",
+      "id": "guizhou",
+      "textFrame": "region_text_guizhou",
+      "decorFrame": "region_decor_generic",
+      "index": 24,
+      "interaction": "mask",
+      "anchor": [
+        936,
+        1114
+      ],
+      "pixelCount": 19962,
+      "seedComponents": [
+        8649
+      ],
+      "manualReview": false,
+      "rect": [
+        830,
+        1025,
+        195,
+        168
+      ],
+      "frames": {
+        "normal": "region_guizhou_normal",
+        "selected": "region_guizhou_selected",
+        "mask": "region_guizhou_mask",
+        "selection": "region_guizhou_selected"
+      },
+      "labelAnchor": [
+        936,
+        1114
+      ],
+      "callout": null,
+      "labelArtwork": "labels/guizhou.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "云南",
+      "id": "yunnan",
+      "textFrame": "region_text_yunnan",
+      "decorFrame": "region_decor_generic",
+      "index": 25,
+      "interaction": "mask",
+      "anchor": [
+        750,
+        1174
+      ],
+      "pixelCount": 45416,
+      "seedComponents": [
+        9637,
+        9687,
+        10544,
+        9474,
+        8645,
+        8431,
+        9011
+      ],
+      "manualReview": false,
+      "rect": [
+        613,
+        1012,
+        297,
+        306
+      ],
+      "frames": {
+        "normal": "region_yunnan_normal",
+        "selected": "region_yunnan_selected",
+        "mask": "region_yunnan_mask",
+        "selection": "region_yunnan_selected"
+      },
+      "labelAnchor": [
+        750,
+        1174
+      ],
+      "callout": null,
+      "labelArtwork": "labels/yunnan.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "西藏",
+      "id": "xizang",
+      "textFrame": "region_text_xizang",
+      "decorFrame": "region_decor_generic",
+      "index": 26,
+      "interaction": "mask",
+      "anchor": [
+        370,
+        865
+      ],
+      "pixelCount": 139836,
+      "seedComponents": [
+        3980,
+        5734,
+        5871
+      ],
+      "manualReview": false,
+      "rect": [
+        68,
+        657,
+        624,
+        413
+      ],
+      "frames": {
+        "normal": "region_xizang_normal",
+        "selected": "region_xizang_selected",
+        "mask": "region_xizang_mask",
+        "selection": "region_xizang_selected"
+      },
+      "labelAnchor": [
+        370,
+        865
+      ],
+      "callout": null,
+      "labelArtwork": "labels/xizang.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "陕西",
+      "id": "shaanxi",
+      "textFrame": "region_text_shaanxi",
+      "decorFrame": "region_decor_generic",
+      "index": 27,
+      "interaction": "mask",
+      "anchor": [
+        1004,
+        798
+      ],
+      "pixelCount": 23345,
+      "seedComponents": [
+        3595
+      ],
+      "manualReview": false,
+      "rect": [
+        908,
+        629,
+        165,
+        302
+      ],
+      "frames": {
+        "normal": "region_shaanxi_normal",
+        "selected": "region_shaanxi_selected",
+        "mask": "region_shaanxi_mask",
+        "selection": "region_shaanxi_selected"
+      },
+      "labelAnchor": [
+        1004,
+        798
+      ],
+      "callout": null,
+      "labelArtwork": "labels/shaanxi.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "甘肃",
+      "id": "gansu",
+      "textFrame": "region_text_gansu",
+      "decorFrame": "region_decor_generic",
+      "index": 28,
+      "interaction": "mask",
+      "anchor": [
+        771,
+        681
+      ],
+      "pixelCount": 49285,
+      "seedComponents": [
+        1864,
+        4661,
+        5516
+      ],
+      "manualReview": false,
+      "rect": [
+        536,
+        479,
+        464,
+        413
+      ],
+      "frames": {
+        "normal": "region_gansu_normal",
+        "selected": "region_gansu_selected",
+        "mask": "region_gansu_mask",
+        "selection": "region_gansu_selected"
+      },
+      "labelAnchor": [
+        771,
+        681
+      ],
+      "callout": null,
+      "labelArtwork": "labels/gansu.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "青海",
+      "id": "qinghai",
+      "textFrame": "region_text_qinghai",
+      "decorFrame": "region_decor_generic",
+      "index": 29,
+      "interaction": "mask",
+      "anchor": [
+        623,
+        749
+      ],
+      "pixelCount": 78885,
+      "seedComponents": [
+        3214,
+        4926
+      ],
+      "manualReview": false,
+      "rect": [
+        422,
+        604,
+        408,
+        300
+      ],
+      "frames": {
+        "normal": "region_qinghai_normal",
+        "selected": "region_qinghai_selected",
+        "mask": "region_qinghai_mask",
+        "selection": "region_qinghai_selected"
+      },
+      "labelAnchor": [
+        623,
+        749
+      ],
+      "callout": null,
+      "labelArtwork": "labels/qinghai.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "宁夏",
+      "id": "ningxia",
+      "textFrame": "region_text_ningxia",
+      "decorFrame": "region_decor_generic",
+      "index": 30,
+      "interaction": "mask",
+      "anchor": [
+        927,
+        716
+      ],
+      "pixelCount": 5696,
+      "seedComponents": [
+        4152,
+        3700
+      ],
+      "manualReview": false,
+      "rect": [
+        881,
+        635,
+        90,
+        157
+      ],
+      "frames": {
+        "normal": "region_ningxia_normal",
+        "selected": "region_ningxia_selected",
+        "mask": "region_ningxia_mask",
+        "selection": "region_ningxia_selected"
+      },
+      "labelAnchor": [
+        927,
+        716
+      ],
+      "callout": null,
+      "labelArtwork": "labels/ningxia.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "新疆",
+      "id": "xinjiang",
+      "textFrame": "region_text_xinjiang",
+      "decorFrame": "region_decor_generic",
+      "index": 31,
+      "interaction": "mask",
+      "anchor": [
+        348,
+        483
+      ],
+      "pixelCount": 190024,
+      "seedComponents": [
+        436
+      ],
+      "manualReview": false,
+      "rect": [
+        14,
+        197,
+        660,
+        512
+      ],
+      "frames": {
+        "normal": "region_xinjiang_normal",
+        "selected": "region_xinjiang_selected",
+        "mask": "region_xinjiang_mask",
+        "selection": "region_xinjiang_selected"
+      },
+      "labelAnchor": [
+        348,
+        483
+      ],
+      "callout": null,
+      "labelArtwork": "labels/xinjiang.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "台湾",
+      "id": "taiwan",
+      "textFrame": "region_text_taiwan",
+      "decorFrame": "region_decor_generic",
+      "index": 32,
+      "interaction": "mask",
+      "anchor": [
+        1416,
+        1208
+      ],
+      "pixelCount": 4818,
+      "seedComponents": [
+        11041
+      ],
+      "manualReview": false,
+      "rect": [
+        1386,
+        1147,
+        61,
+        131
+      ],
+      "frames": {
+        "normal": "region_taiwan_normal",
+        "selected": "region_taiwan_selected",
+        "mask": "region_taiwan_mask",
+        "selection": "region_taiwan_selected"
+      },
+      "labelAnchor": [
+        1416,
+        1208
+      ],
+      "callout": null,
+      "labelArtwork": "labels/taiwan.png",
+      "calloutScreen": null
+    },
+    {
+      "name": "香港",
+      "id": "hongkong",
+      "textFrame": "region_text_hongkong",
+      "decorFrame": "region_decor_generic",
+      "index": 33,
+      "interaction": "callout",
+      "anchor": [
+        1190,
+        1290
+      ],
+      "pixelCount": 0,
+      "seedComponents": [],
+      "manualReview": true,
+      "rect": null,
+      "frames": null,
+      "labelAnchor": [
+        1190,
+        1290
+      ],
+      "callout": [
+        1320,
+        1330
+      ],
+      "labelArtwork": "labels/hongkong.png",
+      "calloutScreen": [
+        649,
+        939
+      ]
+    },
+    {
+      "name": "澳门",
+      "id": "macau",
+      "textFrame": "region_text_macau",
+      "decorFrame": "region_decor_generic",
+      "index": 34,
+      "interaction": "callout",
+      "anchor": [
+        1157,
+        1303
+      ],
+      "pixelCount": 0,
+      "seedComponents": [],
+      "manualReview": true,
+      "rect": null,
+      "frames": null,
+      "labelAnchor": [
+        1157,
+        1303
+      ],
+      "callout": [
+        1320,
+        1420
+      ],
+      "labelArtwork": "labels/macau.png",
+      "calloutScreen": [
+        646,
+        995
+      ]
+    }
+  ],
+  "frames": {
+    "region_beijing_selected": {
+      "x": 842,
+      "y": 524,
+      "width": 56,
+      "height": 62
+    },
+    "region_tianjin_selected": {
+      "x": 906,
+      "y": 524,
+      "width": 37,
+      "height": 55
+    },
+    "region_hebei_selected": {
+      "x": 476,
+      "y": 1458,
+      "width": 169,
+      "height": 257
+    },
+    "region_shanxi_selected": {
+      "x": 649,
+      "y": 941,
+      "width": 119,
+      "height": 237
+    },
+    "region_neimenggu_selected": {
+      "x": 4,
+      "y": 4,
+      "width": 730,
+      "height": 615
+    },
+    "region_liaoning_selected": {
+      "x": 1731,
+      "y": 627,
+      "width": 193,
+      "height": 189
+    },
+    "region_jilin_selected": {
+      "x": 476,
+      "y": 1251,
+      "width": 269,
+      "height": 199
+    },
+    "region_heilongjiang_selected": {
+      "x": 4,
+      "y": 1356,
+      "width": 360,
+      "height": 348
+    },
+    "region_shanghai_selected": {
+      "x": 951,
+      "y": 524,
+      "width": 32,
+      "height": 38
+    },
+    "region_jiangsu_selected": {
+      "x": 781,
+      "y": 1073,
+      "width": 182,
+      "height": 157
+    },
+    "region_zhejiang_selected": {
+      "x": 781,
+      "y": 1590,
+      "width": 126,
+      "height": 153
+    },
+    "region_anhui_selected": {
+      "x": 781,
+      "y": 627,
+      "width": 153,
+      "height": 243
+    },
+    "region_fujian_selected": {
+      "x": 781,
+      "y": 1238,
+      "width": 145,
+      "height": 181
+    },
+    "region_jiangxi_selected": {
+      "x": 1175,
+      "y": 627,
+      "width": 160,
+      "height": 215
+    },
+    "region_shandong_selected": {
+      "x": 942,
+      "y": 627,
+      "width": 225,
+      "height": 151
+    },
+    "region_henan_selected": {
+      "x": 781,
+      "y": 878,
+      "width": 190,
+      "height": 187
+    },
+    "region_hubei_selected": {
+      "x": 1675,
+      "y": 425,
+      "width": 247,
+      "height": 158
+    },
+    "region_hunan_selected": {
+      "x": 1343,
+      "y": 627,
+      "width": 177,
+      "height": 206
+    },
+    "region_guangdong_selected": {
+      "x": 476,
+      "y": 1723,
+      "width": 255,
+      "height": 202
+    },
+    "region_guangxi_selected": {
+      "x": 1410,
+      "y": 425,
+      "width": 257,
+      "height": 182
+    },
+    "region_hainan_selected": {
+      "x": 742,
+      "y": 524,
+      "width": 92,
+      "height": 72
+    },
+    "region_chongqing_selected": {
+      "x": 781,
+      "y": 1427,
+      "width": 149,
+      "height": 155
+    },
+    "region_sichuan_selected": {
+      "x": 4,
+      "y": 1712,
+      "width": 344,
+      "height": 323
+    },
+    "region_guizhou_selected": {
+      "x": 1528,
+      "y": 627,
+      "width": 195,
+      "height": 168
+    },
+    "region_yunnan_selected": {
+      "x": 476,
+      "y": 627,
+      "width": 297,
+      "height": 306
+    },
+    "region_xizang_selected": {
+      "x": 1410,
+      "y": 4,
+      "width": 624,
+      "height": 413
+    },
+    "region_shaanxi_selected": {
+      "x": 476,
+      "y": 941,
+      "width": 165,
+      "height": 302
+    },
+    "region_gansu_selected": {
+      "x": 4,
+      "y": 627,
+      "width": 464,
+      "height": 413
+    },
+    "region_qinghai_selected": {
+      "x": 4,
+      "y": 1048,
+      "width": 408,
+      "height": 300
+    },
+    "region_ningxia_selected": {
+      "x": 1930,
+      "y": 425,
+      "width": 90,
+      "height": 157
+    },
+    "region_xinjiang_selected": {
+      "x": 742,
+      "y": 4,
+      "width": 660,
+      "height": 512
+    },
+    "region_taiwan_selected": {
+      "x": 372,
+      "y": 1356,
+      "width": 61,
+      "height": 131
+    }
+  },
+  "layout": {
+    "design": [
+      941,
+      1672
+    ],
+    "map": [
+      6,
+      250,
+      1028.2,
+      769.5600000000001
+    ],
+    "clip": [
+      0,
+      250,
+      941,
+      805
+    ],
+    "sourceVisibleRect": [
+      0,
+      0,
+      1680,
+      1452
+    ],
+    "inset": [
+      806,
+      886,
+      121,
+      164
+    ],
+    "defaultRegion": "chongqing",
+    "protectedOutsideMap": true
+  },
+  "uiSlices": {
+    "header": {
+      "rect": [
+        30,
+        55,
+        886,
+        195
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "back_button": {
+      "rect": [
+        32,
+        65,
+        91,
+        90
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "help_button": {
+      "rect": [
+        828,
+        70,
+        84,
+        87
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "zoom_in": {
+      "rect": [
+        852,
+        491,
+        77,
+        78
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "zoom_out": {
+      "rect": [
+        852,
+        564,
+        77,
+        78
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "region_list": {
+      "rect": [
+        324,
+        1056,
+        293,
+        59
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "selection_panel": {
+      "rect": [
+        11,
+        1168,
+        918,
+        416
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "start_button": {
+      "rect": [
+        289,
+        1405,
+        495,
+        154
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "mascot": {
+      "rect": [
+        0,
+        1363,
+        292,
+        275
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "title_badge": {
+      "rect": [
+        348,
+        1266,
+        557,
+        112
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "region_illustration": {
+      "rect": [
+        46,
+        1219,
+        297,
+        163
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    }
+  }
+}

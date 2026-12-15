@@ -1,0 +1,841 @@
+{
+  "version": 1,
+  "atlas": "titles_ui",
+  "regions": [
+    {
+      "name": "北京",
+      "id": "beijing",
+      "textFrame": "region_text_beijing",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "天津",
+      "id": "tianjin",
+      "textFrame": "region_text_tianjin",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "河北",
+      "id": "hebei",
+      "textFrame": "region_text_hebei",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "山西",
+      "id": "shanxi",
+      "textFrame": "region_text_shanxi",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "内蒙古",
+      "id": "neimenggu",
+      "textFrame": "region_text_neimenggu",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "辽宁",
+      "id": "liaoning",
+      "textFrame": "region_text_liaoning",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "吉林",
+      "id": "jilin",
+      "textFrame": "region_text_jilin",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "黑龙江",
+      "id": "heilongjiang",
+      "textFrame": "region_text_heilongjiang",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "上海",
+      "id": "shanghai",
+      "textFrame": "region_text_shanghai",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "江苏",
+      "id": "jiangsu",
+      "textFrame": "region_text_jiangsu",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "浙江",
+      "id": "zhejiang",
+      "textFrame": "region_text_zhejiang",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "安徽",
+      "id": "anhui",
+      "textFrame": "region_text_anhui",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "福建",
+      "id": "fujian",
+      "textFrame": "region_text_fujian",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "江西",
+      "id": "jiangxi",
+      "textFrame": "region_text_jiangxi",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "山东",
+      "id": "shandong",
+      "textFrame": "region_text_shandong",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "河南",
+      "id": "henan",
+      "textFrame": "region_text_henan",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "湖北",
+      "id": "hubei",
+      "textFrame": "region_text_hubei",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "湖南",
+      "id": "hunan",
+      "textFrame": "region_text_hunan",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "广东",
+      "id": "guangdong",
+      "textFrame": "region_text_guangdong",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "广西",
+      "id": "guangxi",
+      "textFrame": "region_text_guangxi",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "海南",
+      "id": "hainan",
+      "textFrame": "region_text_hainan",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "重庆",
+      "id": "chongqing",
+      "textFrame": "region_text_chongqing",
+      "decorFrame": "region_decor_chongqing"
+    },
+    {
+      "name": "四川",
+      "id": "sichuan",
+      "textFrame": "region_text_sichuan",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "贵州",
+      "id": "guizhou",
+      "textFrame": "region_text_guizhou",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "云南",
+      "id": "yunnan",
+      "textFrame": "region_text_yunnan",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "西藏",
+      "id": "xizang",
+      "textFrame": "region_text_xizang",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "陕西",
+      "id": "shaanxi",
+      "textFrame": "region_text_shaanxi",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "甘肃",
+      "id": "gansu",
+      "textFrame": "region_text_gansu",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "青海",
+      "id": "qinghai",
+      "textFrame": "region_text_qinghai",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "宁夏",
+      "id": "ningxia",
+      "textFrame": "region_text_ningxia",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "新疆",
+      "id": "xinjiang",
+      "textFrame": "region_text_xinjiang",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "台湾",
+      "id": "taiwan",
+      "textFrame": "region_text_taiwan",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "香港",
+      "id": "hongkong",
+      "textFrame": "region_text_hongkong",
+      "decorFrame": "region_decor_generic"
+    },
+    {
+      "name": "澳门",
+      "id": "macau",
+      "textFrame": "region_text_macau",
+      "decorFrame": "region_decor_generic"
+    }
+  ],
+  "daily": [
+    {
+      "level": 1,
+      "name": "踏云新秀",
+      "background": "daily_bg_01",
+      "text": "daily_title_01"
+    },
+    {
+      "level": 2,
+      "name": "逐云能手",
+      "background": "daily_bg_02",
+      "text": "daily_title_02"
+    },
+    {
+      "level": 3,
+      "name": "破关巧手",
+      "background": "daily_bg_03",
+      "text": "daily_title_03"
+    },
+    {
+      "level": 4,
+      "name": "云阶达人",
+      "background": "daily_bg_04",
+      "text": "daily_title_04"
+    },
+    {
+      "level": 5,
+      "name": "凌云高手",
+      "background": "daily_bg_05",
+      "text": "daily_title_05"
+    },
+    {
+      "level": 6,
+      "name": "云海名家",
+      "background": "daily_bg_06",
+      "text": "daily_title_06"
+    },
+    {
+      "level": 7,
+      "name": "御云大师",
+      "background": "daily_bg_07",
+      "text": "daily_title_07"
+    },
+    {
+      "level": 8,
+      "name": "天阙名宿",
+      "background": "daily_bg_08",
+      "text": "daily_title_08"
+    },
+    {
+      "level": 9,
+      "name": "云巅宗师",
+      "background": "daily_bg_09",
+      "text": "daily_title_09"
+    },
+    {
+      "level": 10,
+      "name": "九霄传奇",
+      "background": "daily_bg_10",
+      "text": "daily_title_10"
+    }
+  ],
+  "arena": [
+    {
+      "level": 1,
+      "name": "初级擂手",
+      "background": "arena_grade_decor_01",
+      "text": "arena_title_01"
+    },
+    {
+      "level": 2,
+      "name": "进阶擂手",
+      "background": "arena_grade_decor_02",
+      "text": "arena_title_02"
+    },
+    {
+      "level": 3,
+      "name": "吃碰能手",
+      "background": "arena_grade_decor_03",
+      "text": "arena_title_03"
+    },
+    {
+      "level": 4,
+      "name": "攻擂高手",
+      "background": "arena_grade_decor_04",
+      "text": "arena_title_04"
+    },
+    {
+      "level": 5,
+      "name": "守擂名家",
+      "background": "arena_grade_decor_05",
+      "text": "arena_title_05"
+    },
+    {
+      "level": 6,
+      "name": "擂台大师",
+      "background": "arena_grade_decor_06",
+      "text": "arena_title_06"
+    },
+    {
+      "level": 7,
+      "name": "云端宗师",
+      "background": "arena_grade_decor_07",
+      "text": "arena_title_07"
+    },
+    {
+      "level": 8,
+      "name": "巅峰雀圣",
+      "background": "arena_grade_decor_08",
+      "text": "arena_title_08"
+    }
+  ],
+  "layouts": {
+    "daily": {
+      "size": [
+        660,
+        160
+      ],
+      "layers": [
+        {
+          "slot": "background",
+          "rect": [
+            0,
+            0,
+            660,
+            160
+          ]
+        },
+        {
+          "slot": "regionText",
+          "rect": [
+            185,
+            40,
+            138,
+            80
+          ]
+        },
+        {
+          "slot": "separator",
+          "frame": "title_separator_dot",
+          "rect": [
+            333,
+            67,
+            22,
+            24
+          ]
+        },
+        {
+          "slot": "titleText",
+          "rect": [
+            365,
+            40,
+            255,
+            80
+          ]
+        }
+      ]
+    },
+    "arena": {
+      "size": [
+        320,
+        280
+      ],
+      "layers": [
+        {
+          "slot": "background",
+          "rect": [
+            0,
+            0,
+            320,
+            280
+          ]
+        },
+        {
+          "slot": "titleText",
+          "rect": [
+            0,
+            0,
+            320,
+            280
+          ]
+        }
+      ]
+    }
+  },
+  "frames": {
+    "arena_badge_base": {
+      "x": 4,
+      "y": 4,
+      "width": 320,
+      "height": 280
+    },
+    "arena_grade_decor_01": {
+      "x": 332,
+      "y": 4,
+      "width": 320,
+      "height": 280
+    },
+    "arena_grade_decor_02": {
+      "x": 660,
+      "y": 4,
+      "width": 320,
+      "height": 280
+    },
+    "arena_grade_decor_03": {
+      "x": 988,
+      "y": 4,
+      "width": 320,
+      "height": 280
+    },
+    "arena_grade_decor_04": {
+      "x": 1316,
+      "y": 4,
+      "width": 320,
+      "height": 280
+    },
+    "arena_grade_decor_05": {
+      "x": 1644,
+      "y": 4,
+      "width": 320,
+      "height": 280
+    },
+    "arena_grade_decor_06": {
+      "x": 4,
+      "y": 292,
+      "width": 320,
+      "height": 280
+    },
+    "arena_grade_decor_07": {
+      "x": 332,
+      "y": 292,
+      "width": 320,
+      "height": 280
+    },
+    "arena_grade_decor_08": {
+      "x": 660,
+      "y": 292,
+      "width": 320,
+      "height": 280
+    },
+    "arena_title_01": {
+      "x": 988,
+      "y": 292,
+      "width": 320,
+      "height": 280
+    },
+    "arena_title_02": {
+      "x": 1316,
+      "y": 292,
+      "width": 320,
+      "height": 280
+    },
+    "arena_title_03": {
+      "x": 1644,
+      "y": 292,
+      "width": 320,
+      "height": 280
+    },
+    "arena_title_04": {
+      "x": 4,
+      "y": 580,
+      "width": 320,
+      "height": 280
+    },
+    "arena_title_05": {
+      "x": 332,
+      "y": 580,
+      "width": 320,
+      "height": 280
+    },
+    "arena_title_06": {
+      "x": 660,
+      "y": 580,
+      "width": 320,
+      "height": 280
+    },
+    "arena_title_07": {
+      "x": 988,
+      "y": 580,
+      "width": 320,
+      "height": 280
+    },
+    "arena_title_08": {
+      "x": 1316,
+      "y": 580,
+      "width": 320,
+      "height": 280
+    },
+    "daily_bg_01": {
+      "x": 4,
+      "y": 868,
+      "width": 660,
+      "height": 160
+    },
+    "daily_bg_02": {
+      "x": 672,
+      "y": 868,
+      "width": 660,
+      "height": 160
+    },
+    "daily_bg_03": {
+      "x": 1340,
+      "y": 868,
+      "width": 660,
+      "height": 160
+    },
+    "daily_bg_04": {
+      "x": 4,
+      "y": 1036,
+      "width": 660,
+      "height": 160
+    },
+    "daily_bg_05": {
+      "x": 672,
+      "y": 1036,
+      "width": 660,
+      "height": 160
+    },
+    "daily_bg_06": {
+      "x": 1340,
+      "y": 1036,
+      "width": 660,
+      "height": 160
+    },
+    "daily_bg_07": {
+      "x": 4,
+      "y": 1204,
+      "width": 660,
+      "height": 160
+    },
+    "daily_bg_08": {
+      "x": 672,
+      "y": 1204,
+      "width": 660,
+      "height": 160
+    },
+    "daily_bg_09": {
+      "x": 1340,
+      "y": 1204,
+      "width": 660,
+      "height": 160
+    },
+    "daily_bg_10": {
+      "x": 4,
+      "y": 1372,
+      "width": 660,
+      "height": 160
+    },
+    "region_decor_chongqing": {
+      "x": 672,
+      "y": 1372,
+      "width": 173,
+      "height": 104
+    },
+    "region_decor_generic": {
+      "x": 853,
+      "y": 1372,
+      "width": 173,
+      "height": 104
+    },
+    "daily_title_01": {
+      "x": 1034,
+      "y": 1372,
+      "width": 255,
+      "height": 80
+    },
+    "daily_title_02": {
+      "x": 1297,
+      "y": 1372,
+      "width": 255,
+      "height": 80
+    },
+    "daily_title_03": {
+      "x": 1560,
+      "y": 1372,
+      "width": 255,
+      "height": 80
+    },
+    "daily_title_04": {
+      "x": 4,
+      "y": 1540,
+      "width": 255,
+      "height": 80
+    },
+    "daily_title_05": {
+      "x": 267,
+      "y": 1540,
+      "width": 255,
+      "height": 80
+    },
+    "daily_title_06": {
+      "x": 530,
+      "y": 1540,
+      "width": 255,
+      "height": 80
+    },
+    "daily_title_07": {
+      "x": 793,
+      "y": 1540,
+      "width": 255,
+      "height": 80
+    },
+    "daily_title_08": {
+      "x": 1056,
+      "y": 1540,
+      "width": 255,
+      "height": 80
+    },
+    "daily_title_09": {
+      "x": 1319,
+      "y": 1540,
+      "width": 255,
+      "height": 80
+    },
+    "daily_title_10": {
+      "x": 1582,
+      "y": 1540,
+      "width": 255,
+      "height": 80
+    },
+    "region_text_anhui": {
+      "x": 1845,
+      "y": 1540,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_beijing": {
+      "x": 4,
+      "y": 1628,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_chongqing": {
+      "x": 150,
+      "y": 1628,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_fujian": {
+      "x": 296,
+      "y": 1628,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_gansu": {
+      "x": 442,
+      "y": 1628,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_guangdong": {
+      "x": 588,
+      "y": 1628,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_guangxi": {
+      "x": 734,
+      "y": 1628,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_guizhou": {
+      "x": 880,
+      "y": 1628,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_hainan": {
+      "x": 1026,
+      "y": 1628,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_hebei": {
+      "x": 1172,
+      "y": 1628,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_heilongjiang": {
+      "x": 1318,
+      "y": 1628,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_henan": {
+      "x": 1464,
+      "y": 1628,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_hongkong": {
+      "x": 1610,
+      "y": 1628,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_hubei": {
+      "x": 1756,
+      "y": 1628,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_hunan": {
+      "x": 1902,
+      "y": 1628,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_jiangsu": {
+      "x": 4,
+      "y": 1716,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_jiangxi": {
+      "x": 150,
+      "y": 1716,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_jilin": {
+      "x": 296,
+      "y": 1716,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_liaoning": {
+      "x": 442,
+      "y": 1716,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_macau": {
+      "x": 588,
+      "y": 1716,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_neimenggu": {
+      "x": 734,
+      "y": 1716,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_ningxia": {
+      "x": 880,
+      "y": 1716,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_qinghai": {
+      "x": 1026,
+      "y": 1716,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_shaanxi": {
+      "x": 1172,
+      "y": 1716,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_shandong": {
+      "x": 1318,
+      "y": 1716,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_shanghai": {
+      "x": 1464,
+      "y": 1716,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_shanxi": {
+      "x": 1610,
+      "y": 1716,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_sichuan": {
+      "x": 1756,
+      "y": 1716,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_taiwan": {
+      "x": 1902,
+      "y": 1716,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_tianjin": {
+      "x": 4,
+      "y": 1804,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_xinjiang": {
+      "x": 150,
+      "y": 1804,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_xizang": {
+      "x": 296,
+      "y": 1804,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_yunnan": {
+      "x": 442,
+      "y": 1804,
+      "width": 138,
+      "height": 80
+    },
+    "region_text_zhejiang": {
+      "x": 588,
+      "y": 1804,
+      "width": 138,
+      "height": 80
+    },
+    "title_separator_dot": {
+      "x": 734,
+      "y": 1804,
+      "width": 22,
+      "height": 24
+    }
+  }
+}

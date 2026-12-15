@@ -1,10 +1,11 @@
+import { closedClearingUnits } from './ClosedClearing';
 /**
  * 固定关静态校验。
  * 只读取配置并返回全部问题，不修改配置、不抛业务异常、不依赖引擎。
  * 空数组是唯一有效结果；发现多个问题时逐条列出。
  */
 
-import { cardsEqual, isCard, isRank, isSuit } from './CardTypes';
+import { cardsEqual, isCard, isRank, isSuit, isNumberedSuit, GENERATION_DECK_TILES } from './CardTypes';
 import type { Card } from './CardTypes';
 import { isBlockId, isGroupId } from './BlockTypes';
 import type { BlockDefinition, BlockID, GroupID } from './BlockTypes';
@@ -43,6 +44,7 @@ function readCards(value: unknown): readonly Card[] | null {
 function classifySingleWithPair(single: Card, first: Card, second: Card): GroupCategory | null {
     if (single.suit !== first.suit || first.suit !== second.suit) return null;
     if (!cardsEqual(first, second)) {
+        if (!isNumberedSuit(single.suit)) return null;
         const ranks = [single.rank, first.rank, second.rank].sort((a, b) => a - b);
         return ranks[0] + 1 === ranks[1] && ranks[1] + 1 === ranks[2] ? 'chi' : null;
     }
@@ -115,6 +117,8 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
         add('level-content-version', 'contentVersion', '888 关 contentVersion 必须形如 888-v<正整数>。');
     }
 
+    if (level.closedUnits !== undefined && typeof level.closedUnits !== 'boolean') add('closed-policy', 'closedUnits', '强可解策略必须为布尔值。');
+    if (level.closedUnits && !level.ensureSolvableAfterWin) add('closed-policy', 'ensureSolvableAfterWin', '强可解牌池必须启用胡牌整组收尾策略。');
     if (level.ensureSolvableAfterWin !== undefined && typeof level.ensureSolvableAfterWin !== 'boolean') add('level-repair-policy', 'ensureSolvableAfterWin', '残局校验开关必须为布尔值。');
     const blocks = Array.isArray(level.blocks) ? level.blocks : [];
     const groups = Array.isArray(level.groups) ? level.groups : [];
@@ -161,7 +165,7 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
             }
             const candidate = card as { readonly suit?: unknown; readonly rank?: unknown };
             if (!isSuit(candidate.suit)) {
-                add('card-suit', `${cardPath}.suit`, '花色必须是 wan/tong/tiao。');
+                add('card-suit', `${cardPath}.suit`, '未知牌类。');
             }
             if (!isRank(candidate.rank)) {
                 add('card-rank', `${cardPath}.rank`, '点数必须是 1～9 的整数。');
@@ -169,6 +173,8 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
             if (isCard(card)) {
                 const key = card.suit + ':' + card.rank;
                 cardCounts.set(key, (cardCounts.get(key) ?? 0) + 1);
+            } else if (isSuit(candidate.suit) && isRank(candidate.rank)) {
+                add('card-special-rank', cardPath, '风/花牌编号为1～4，箭牌编号为1～3。');
             }
         }
 
@@ -186,7 +192,7 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
             add('block-pair-not-identical', `${blockPath}.cards`, '同牌双块的两张牌必须完全相同。');
         }
         if ((kind === 'sequencePair' || kind === 'gapPair') && valid !== null && valid.length === 2) {
-            if (valid[0].suit !== valid[1].suit) {
+            if (!isNumberedSuit(valid[0].suit) || valid[0].suit !== valid[1].suit) {
                 add('block-sequence-suit', `${blockPath}.cards`, '顺子双块的两张牌必须同花色。');
             } else if (valid[0].rank + (kind==='gapPair'?2:1) !== valid[1].rank) {
                 add('block-sequence-order', `${blockPath}.cards`, '顺子双块必须是 1-2 至 8-9 的升序连续牌。');
@@ -366,8 +372,13 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
 
     if(level.id!=='888'){
         const g=level.generation;
-        if(!g||!Number.isSafeInteger(g.levelNumber)||g.levelNumber<1||level.id!=='level-'+g.levelNumber||!Number.isInteger(g.seed)||!Number.isInteger(g.difficulty)||g.difficulty<0||g.difficulty>4||!Number.isInteger(g.tileCount)||g.tileCount<3||g.tileCount>324||(g.tutorial?g.levelNumber!==1||g.tileCount!==14:g.tileCount%3!==0)||![1,2,3].includes(g.deckCount)||g.deckCount!==Math.ceil(g.tileCount/108))add('generation-policy','generation','生成关元数据不合法。');
-        if(g?.tutorial&&(groups.length!==5||blocks.length!==10||groups.filter(group=>blockById.has(group.blockIds[0])&&blockById.has(group.blockIds[1])&&classifyGroup(blockById.get(group.blockIds[0])!,blockById.get(group.blockIds[1])!)==='pair').length!==1||Object.keys(level.concealedBlocks??{}).length))add('tutorial-hand','generation','教学关须为四副加两单块将，14张明牌。');
+        // 190张由三张组和四张杠组成，普通关也须通过下方的完整库存和闭合结构校验。
+        const validCount=g&&(g.tutorial?g.levelNumber===1&&g.tileCount===(level.closedUnits?16:14)
+            :g.challenge==='daily'?g.tileCount===190:g.tileCount%3===0||level.closedUnits===true&&g.tileCount===190);
+        if(!g||!Number.isSafeInteger(g.levelNumber)||g.levelNumber<1||level.id!=='level-'+g.levelNumber||!Number.isInteger(g.seed)||!Number.isInteger(g.difficulty)||g.difficulty<0||g.difficulty>4||!Number.isInteger(g.tileCount)||g.tileCount<3||g.tileCount>324||g.challenge!==undefined&&(g.challenge!=='daily'||g.tutorial||g.levelNumber!==2||g.tileCount!==190)||!validCount||![1,2,3].includes(g.deckCount)||g.deckCount!==Math.ceil(g.tileCount/GENERATION_DECK_TILES))add('generation-policy','generation','生成关元数据不合法。');
+        if(g?.tutorial&&(groups.length!==5||blocks.length!==10||
+            (!level.closedUnits&&groups.filter(group=>blockById.has(group.blockIds[0])&&blockById.has(group.blockIds[1])&&classifyGroup(blockById.get(group.blockIds[0])!,blockById.get(group.blockIds[1])!)==='pair').length!==1)||Object.keys(level.concealedBlocks??{}).length))add('tutorial-hand','generation','教学关须为四副与将牌收尾，全部明牌。');
+        if(level.closedUnits&&closedClearingUnits(blocks)===null)add('closed-structure','blocks','任意合法消除后仍可配完的结构证书不成立。');
         if(g&&totalTileCount!==g.tileCount)add('generation-inventory','blocks','实体张数不符合生成库存。');
         if(blocks.length>324||groups.length>162)add('generation-cap','blocks','生成关超过实体上限。');
     }

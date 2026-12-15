@@ -1,3 +1,4 @@
+import { AdManager } from './AdManager';
 import { Node } from 'cc';
 import { ModuleHost } from '../Kernel/ModuleHost';
 import type { Module } from '../Kernel/Contracts';
@@ -32,6 +33,7 @@ export class App {
         host.register('resources', { init: () => ResManager.Instance.init({ concurrency: options.resourceConcurrency, maxIdle: options.idleResources }),
             dispose: () => ResManager.Instance.dispose() });
         host.register('timers', TimerManager.Instance);
+        host.register('ads', { dispose: () => AdManager.Instance.dispose() });
         if (options.platformRuntime !== false) host.register('platform-runtime', PlatformRuntime.Instance);
         host.register('config', { dependencies: ['resources'], dispose: () => ConfigManager.Instance.dispose() });
         host.register('presentation', { dependencies: ['resources', 'timers'], dispose: () => {

@@ -3,6 +3,7 @@
  * 重开只重建 Round 表现，不重建 GameSession 或 App。
  */
 
+import { PILE_PLAY_AREA } from '../Domain/MahjongGeometry';
 import { FAN_RULES } from '../Domain/GameState';
 import type { Fan } from '../Domain/GameState';
 import { AudioClip, isValid, BlockInputEvents, Camera, Color, Graphics, Layers, Node, UITransform, screen, sys, view, game } from 'cc';
@@ -170,12 +171,27 @@ export class GameRoot {
             this.lifetime.add(() => this.boardView.dispose());
             const hitRect = options.inputRect ?? { x: 0, y: 280, width: 720, height: 620 };
             this.inputNode = createUiNode(this.contentRoot, 'BoardInput', hitRect.width, hitRect.height);
-            const hitGraphics = this.inputNode.addComponent(Graphics);
-            hitGraphics.fillColor = new Color(0, 0, 0, 1);
-            hitGraphics.rect(-hitRect.width / 2, -hitRect.height / 2, hitRect.width, hitRect.height);
-            hitGraphics.fill();
-            // A transparent render surface still participates in UI hit dispatch.
-            this.inputNode.addComponent(BlockInputEvents);
+            // 只为可落牌的区域注册触摸。三个矩形共用同一手势，右侧道具保留独立点击区。
+            const { rail, left, top, right, bottom } = PILE_PLAY_AREA;
+            const surface = (name: string, x: number, y: number, width: number, height: number): Node => {
+                const node = createUiNode(this.inputNode, name, width, height);
+                node.setPosition(x + width / 2 - hitRect.width / 2, hitRect.height / 2 - y - height / 2, 0);
+                return node;
+            };
+            const targets = options.boardArt && hitRect.x === left && hitRect.y === top
+                && hitRect.width === right - left && hitRect.height === bottom - top ? [
+                surface('MainArea', 0, 0, rail.left - left, bottom - top),
+                surface('AboveTools', rail.left - left, 0, right - rail.left, rail.top - top),
+                surface('BelowTools', rail.left - left, rail.bottom - top, right - rail.left, bottom - rail.bottom),
+            ] : [this.inputNode];
+            for (const node of targets) {
+                const { width, height } = node.getComponent(UITransform)!;
+                const hitGraphics = node.addComponent(Graphics);
+                hitGraphics.fillColor = new Color(0, 0, 0, 1);
+                hitGraphics.rect(-width / 2, -height / 2, width, height);
+                hitGraphics.fill();
+                node.addComponent(BlockInputEvents);
+            }
             placeAtDesign(this.projector, this.inputNode, hitRect.x + hitRect.width / 2, hitRect.y + hitRect.height / 2);
             const views = options.createViews?.(this.contentRoot, this.projector, () => this.restart());
             this.hud = views?.hud ?? new HudView(this.contentRoot, this.projector, () => this.restart());
@@ -209,7 +225,7 @@ export class GameRoot {
             });
             this.lifetime.add(() => this.input.detach());
             this.input.setEnabled(false);
-            this.input.attach(this.inputNode);
+            this.input.attach(targets[0], ...targets.slice(1));
             this.lifetime.add(() => this.touchPerformance.dispose());
         } catch (error) {
             this.touchPerformance.dispose();
@@ -776,6 +792,10 @@ export class GameRoot {
         this.resultTimer = null;
     }
     private presentResult(snapshot: GameSnapshot): void {
+        if(snapshot.mode==='daily'&&snapshot.phase==='Won'){
+            if(this.presentedVictory===snapshot.sessionId)return;
+            if(this.onVictory?.(snapshot)){this.presentedVictory=snapshot.sessionId;return;}
+        }
         if(snapshot.mode==='arena'&&snapshot.phase==='Won') {
             if(this.presentedVictory===snapshot.sessionId)return;
             if(this.finishArena('cleared'))return;

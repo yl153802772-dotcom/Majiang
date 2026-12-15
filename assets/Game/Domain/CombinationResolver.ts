@@ -4,7 +4,7 @@
  * 将牌支持两个相同单块，也支持一个同牌双块独立成将。
  */
 
-import { cardKey, cardsEqual } from './CardTypes';
+import { cardKey, cardsEqual, isNumberedSuit } from './CardTypes';
 import type { Card } from './CardTypes';
 import type { BlockID } from './BlockTypes';
 import type {
@@ -27,7 +27,7 @@ export function matchSingleWithPair(single: Card, pair: readonly Card[]): { read
         if (!cardsEqual(single, pair[0])) return null;
         return { kind: 'peng', cards: [copyCard(single), copyCard(pair[0]), copyCard(pair[1])] };
     }
-    if (single.suit !== pair[0].suit || pair[0].suit !== pair[1].suit) return null;
+    if (!isNumberedSuit(single.suit) || single.suit !== pair[0].suit || pair[0].suit !== pair[1].suit) return null;
     const ranks = [single.rank, pair[0].rank, pair[1].rank].sort((a, b) => a - b);
     if (ranks[0] + 1 !== ranks[1] || ranks[1] + 1 !== ranks[2]) return null;
     const ordered = [single, pair[0], pair[1]].slice().sort((a, b) => a.rank - b.rank);
@@ -47,7 +47,7 @@ function buildTwoBlockCandidate(
     let cards: readonly Card[] | null = null;
 
     if (firstCards.length === 1 && secondCards.length === 1) {
-        if (position.phase === 'Tenpai' && cardsEqual(firstCards[0], secondCards[0])) {
+        if (!position.closedUnits && position.phase === 'Tenpai' && cardsEqual(firstCards[0], secondCards[0])) {
             kind = 'pair';
             cards = [copyCard(firstCards[0]), copyCard(secondCards[0])];
         }

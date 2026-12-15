@@ -2,6 +2,7 @@ import { BlockInputEvents, Button, Color, Label, Layers, Node, Prefab, Sprite, S
 import { ResManager } from '../Framework/Core/ResManager';
 import type { ViewportService } from '../Framework/Core/ViewportService';
 import { LifecycleScope } from '../Framework/Kernel/LifecycleScope';
+import { loadTitleArtwork } from '../Game/Presentation/UI/TitleArtwork';
 import { ArenaPage } from './ArenaPage';
 import type { ArenaAction, ArenaLobbyData, ArenaMatchResult } from './ArenaPage';
 import type {BoardTool} from '../Game/Domain/BoardTools';
@@ -81,8 +82,8 @@ export class ArenaOverlay {
         const token = ++this.generation;
         const next = this.scope.child();
         try {
-            const handle=await ResManager.Instance.acquire('Prefabs/Pages/'+names[page], Prefab,
-                { bundle:'game-arena', scope:next, timeoutMs:30000 });
+            const [handle,titleArtwork]=await Promise.all([ResManager.Instance.acquire('Prefabs/Pages/'+names[page], Prefab,
+                { bundle:'game-arena', scope:next, timeoutMs:30000 }),page==='lobby'?loadTitleArtwork(next):Promise.resolve(null)]);
             if (this.closed || token !== this.generation || !next.isActive) { next.dispose(); return; }
             const node = instantiate(handle.value);
             node.active = false;
@@ -104,6 +105,7 @@ export class ArenaOverlay {
             this.pageScope = next;
             this.page = page;
             this.view = node.getComponent(ArenaPage) ?? undefined;
+            if(titleArtwork)this.view?.bindTitleArtwork(titleArtwork);
             this.resize();
             if(page==='ranking'){this.rankingPage=0;this.addRankingPager(node,next);}
             this.lastData = '';

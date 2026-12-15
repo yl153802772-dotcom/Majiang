@@ -243,7 +243,7 @@ export function applyCombination(position: RulesPosition, candidate: MatchCandid
     return { next, combination: legal, counted, winningHand };
 }
 
-/** 已作将双块与原组伙伴共同组成真实碰/杠时整组收尾，不能仅凭同组关系删牌。 */
+/** 新关按当前牌面补将；旧关保留原组兼容。双块不拆，伙伴只能与将构成真实碰/杠。 */
 export function selectPairCleanupTargets(
     position: RulesPosition,
     pair: PairRecord,
@@ -252,6 +252,17 @@ export function selectPairCleanupTargets(
     const source = position.blocks.find(block => block.definition.id === pair.blockIds[0]);
     if (!source || source.location !== 'pair' || source.definition.kind !== 'identicalPair'
         || !source.definition.cards.every(card => cardsEqual(card, pair.cards[0]))) return [];
+    if (position.closedUnits) {
+        const partners = position.blocks.filter(b => (b.location === 'board' || b.location === 'buffer')
+            && b.definition.cards.every(c => cardsEqual(c, pair.cards[0])));
+        // 优先一张补碰；其次整块补杠。同尺寸优先腾出底槽，最后用ID保证回放稳定。
+        partners.sort((a, b) => a.definition.cards.length - b.definition.cards.length
+            || Number(b.location === 'buffer') - Number(a.location === 'buffer')
+            || a.definition.id.localeCompare(b.definition.id));
+        const partner = partners[0];
+        return partner ? [{ sourceGroupId: source.definition.groupId, blockId: partner.definition.id,
+            previousLocation: partner.location as 'board' | 'buffer', cards: Array.from(partner.definition.cards, copyCard) }] : [];
+    }
     const group = position.groups.find(entry => entry.definition.id === source.definition.groupId);
     const partnerId = group?.definition.blockIds.find(id => id !== source.definition.id);
     const partner = position.blocks.find(block => block.definition.id === partnerId);

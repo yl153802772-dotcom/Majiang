@@ -10,6 +10,7 @@ import { calculateFan, isUltimateUnit, selectUltimateTargets } from './UltimateR
 import { canVirtualInsert, evaluateTerminal } from './TerminalRules';
 import { applyFaceRepairs, applySingleFaceRepair, findBufferedKongRepairs, rankBalancedFaceRepairs, rankSingleFaceRepairs } from './TailRepartition';
 import type { FaceRepair } from './TailRepartition';
+import { remainingClosedUnits } from './ClosedClearing';
 export type { FaceRepair } from './TailRepartition';
 
 /** 调用方可注入可取消的工作预算；规则层不读取系统时间。 */
@@ -17,6 +18,9 @@ export interface SearchControl { readonly checkpoint: () => void }
 
 export function settleUltimate(position: RulesPosition, targets: readonly UltimateTarget[], cleanup: readonly PairCleanupRecord[]): RulesPosition {
     if (cleanup.length > 1) throw new Error('将牌整组收尾不能重复清除伙伴');
+    if (position.closedUnits && position.blocks.some(b => b.location === 'pair') && cleanup.length !== 1) {
+        throw new Error('新规则的双块将必须与一个完整伙伴收尾');
+    }
     const used = new Set<BlockID>();
     for (const target of targets) {
         const actual = target.blocks.map(block => position.blocks.find(b => b.definition.id === block.definition.id));
@@ -30,8 +34,9 @@ export function settleUltimate(position: RulesPosition, targets: readonly Ultima
         const source = position.blocks.find(b => b.location === 'pair' && b.definition.kind === 'identicalPair'
             && b.definition.groupId === entry.sourceGroupId && group?.definition.blockIds.includes(b.definition.id));
         const partner = position.blocks.find(b => b.definition.id === entry.blockId);
-        if (!source || !partner || used.has(entry.blockId) || partner.definition.groupId !== entry.sourceGroupId
-            || !group?.definition.blockIds.includes(entry.blockId) || partner.location !== entry.previousLocation
+        if (!source || !partner || used.has(entry.blockId)
+            || (!position.closedUnits && (partner.definition.groupId !== entry.sourceGroupId || !group?.definition.blockIds.includes(entry.blockId)))
+            || partner.location !== entry.previousLocation
             || (partner.location !== 'board' && partner.location !== 'buffer')
             || entry.cards.length !== partner.definition.cards.length
             || entry.cards.some((card, index) => !cardsEqual(card, partner.definition.cards[index]))
@@ -86,15 +91,15 @@ function settleManualState(position: RulesPosition, newest: BlockID | null, cont
         const steps = [step];
         const waiting: RulesPosition[] = [];
         // 不安全将牌可以暂缓，保留底槽牌继续取牌或做正常组合；证明器必须覆盖同一规则。
-        if (candidate.kind === 'pair') {
+        if (!state.closedUnits && candidate.kind === 'pair') {
             const meld = chooseCandidate(state, newest, undefined, () => false);
             if (meld) steps.push(applyCombination(state, meld, () => false));
             else waiting.push(state);
-        } else if (step.winningHand) steps.push(applyCombination(state, candidate, () => false));
+        } else if (!state.closedUnits && step.winningHand) steps.push(applyCombination(state, candidate, () => false));
         return waiting.concat(steps.flatMap(result => {
             if (!result.winningHand) return settle(result.next, null);
             const cleanup = selectPairCleanupTargets(result.next, result.winningHand.pair);
-            const options = cleanup.length ? [cleanup, []] : [[]];
+            const options = state.closedUnits ? [cleanup] : cleanup.length ? [cleanup, []] : [[]];
             return options.flatMap(entries => settle(settleUltimate(result.next, [], entries), null));
         }));
     };
@@ -117,10 +122,10 @@ function settleForSearch(position: RulesPosition, newest: BlockID | null, record
             const targets = selectUltimateTargets(next, calculateFan(step.winningHand).power);
             const cleanup = selectPairCleanupTargets(next, step.winningHand.pair);
             // 洗牌证书复验必须走正式提交策略；内部搜索仍用纯规则，避免规划器递归调用自身。
-            const plan = committedPolicy ? planEndgame(next, targets, cleanup, true, control)
+            const plan = committedPolicy || next.closedUnits ? planEndgame(next, targets, cleanup, true, control)
                 ?? planEndgame(next, [], cleanup, true, control) : null;
-            next = settleUltimate(next, committedPolicy ? plan?.targets ?? [] : targets,
-                committedPolicy ? plan?.cleanup ?? [] : cleanup);
+            next = settleUltimate(next, committedPolicy || next.closedUnits ? plan?.targets ?? [] : targets,
+                committedPolicy || next.closedUnits ? plan?.cleanup ?? [] : cleanup);
         }
     }
     const terminal = evaluateTerminal(next,false,committedPolicy ? (state, pair) => isSafeWinningPair(state, pair, control) : undefined).terminal;
@@ -204,6 +209,8 @@ interface ResidualPlan {
 }
 
 export interface EndgamePlan extends ResidualPlan {
+    /** 代数结构证书，不伪装成受遮挡/容量约束的点击路线。 */
+    readonly structureProof?: readonly (readonly [BlockID, BlockID])[];
     readonly targets: readonly UltimateTarget[];
     readonly cleanup: readonly PairCleanupRecord[];
     readonly retained: readonly BlockID[];
@@ -238,21 +245,30 @@ const pairSafety = new WeakMap<RulesPosition['blocks'], WeakMap<RulesPosition['g
 export function isSafeWinningPair(position: RulesPosition, candidate: MatchCandidate, control?: SearchControl): boolean {
     control?.checkpoint();
     if (candidate.kind !== 'pair') return true;
+    if (position.closedUnits) return candidate.pairKind === 'doubleBlock'
+        && position.blocks.some(b => (b.location === 'board' || b.location === 'buffer')
+            && !candidate.blockIds.includes(b.definition.id)
+            && b.definition.cards.every(c => cardsEqual(c, candidate.cards[0])));
     const key = JSON.stringify([candidate.blockIds, position.phase, position.bufferCapacity ?? 7,
         position.bufferIds, position.melds, position.logicalLocks]);
     const cached = pairSafety.get(position.blocks)?.get(position.groups)?.get(key);
     if (cached !== undefined) return cached;
-    const exhausted = {};
-    let work = 1024;
-    const bounded = { checkpoint: () => { control?.checkpoint(); if (--work < 0) throw exhausted; } };
     let safe = false;
-    try {
-        const step = applyCombination(position, candidate);
-        const cleanup = step.winningHand ? selectPairCleanupTargets(step.next, step.winningHand.pair) : [];
-        safe = !!step.winningHand && planEndgame(step.next, [], cleanup, true, bounded) !== null;
-    } catch (error) {
-        if (error !== exhausted) throw error;
-        // 预算内未证明就暂缓，不能把“搜索未完成”当成可以消耗将牌。
+    const step = applyCombination(position, candidate);
+    const cleanup = step.winningHand ? selectPairCleanupTargets(step.next, step.winningHand.pair) : [];
+    // 先证明不额外删伙伴的路线。两条合法分支各自有界，不能让第一条困难分支
+    // 耗尽总预算，导致后面的简单清桌路线根本没有机会验证。
+    for (const entries of cleanup.length ? [[], cleanup] : [[]]) {
+        const exhausted = {};
+        let work = 1024;
+        const bounded = { checkpoint: () => { control?.checkpoint(); if (--work < 0) throw exhausted; } };
+        try {
+            safe = !!step.winningHand && planEndgame(step.next, [], entries, false, bounded) !== null;
+        } catch (error) {
+            if (error !== exhausted) throw error;
+            // 未证明不等于无解；保留将牌，在后续状态变化后重新验证。
+        }
+        if (safe) break;
     }
     let byGroups = pairSafety.get(position.blocks);
     if (!byGroups) { byGroups = new WeakMap(); pairSafety.set(position.blocks, byGroups); }
@@ -359,6 +375,7 @@ function proveBufferedKong(position: RulesPosition, budget: SearchBudget, contro
 
 /** 普通残局优先原位调整一张牌；空桌双联牌收尾可连续交换，均保持库存。 */
 export function planResidualRepair(position: RulesPosition, control?: SearchControl): ResidualPlan | null {
+    if (position.closedUnits) return null;
     if (!remainingBlocks(position).length) return null;
     const original = { remaining: 96, visited: 0 };
     // 暂缓不安全将后可能仍有完整手动路线；不能因旧的将牌优先搜索失败就改牌。
@@ -369,11 +386,44 @@ export function planResidualRepair(position: RulesPosition, control?: SearchCont
 }
 
 export function planEndgame(position: RulesPosition, targets: readonly UltimateTarget[], cleanup: readonly PairCleanupRecord[], allowFewerTargets: boolean, control?: SearchControl): EndgamePlan | null {
+    if (position.closedUnits) return planClosedEndgame(position, targets, cleanup, control);
     const exhausted = {};
     let work = 4096;
     const bounded = { checkpoint: () => { control?.checkpoint(); if (--work < 0) throw exhausted; } };
     try { return planEndgameWithinBudget(position, targets, cleanup, allowFewerTargets, bounded); }
     catch (error) { if (error === exhausted) return null; throw error; }
+}
+
+/** 新关的胡牌不再因搜索超时暂缓。补将是必需整组，奖励只取不重叠的真实单位。 */
+function planClosedEndgame(position: RulesPosition, targets: readonly UltimateTarget[], cleanup: readonly PairCleanupRecord[], control?: SearchControl): EndgamePlan {
+    control?.checkpoint();
+    if (cleanup.length !== 1) throw Error('Closed Hu requires exactly one whole companion');
+    const source = position.blocks.find(b => b.location === 'pair');
+    const m = position.melds;
+    if (!source || source.definition.kind !== 'identicalPair' || m.length !== 4) throw Error('Closed Hu requires four melds and a double-block eye');
+    const fan = calculateFan({ melds: [m[0], m[1], m[2], m[3]], pair: {
+        pairKind: 'doubleBlock', blockIds: [source.definition.id], cards: [source.definition.cards[0], source.definition.cards[1]],
+    } });
+    const base = settleUltimate(position, [], cleanup);
+    const units = remainingClosedUnits(base);
+    if (!units) throw Error('Closed Hu companion broke clearing structure');
+    const byId = new Map(base.blocks.map(b => [b.definition.id, b]));
+    const candidates: UltimateTarget[] = Array.from(targets).filter(t => t.blocks.every(b => byId.get(b.definition.id)?.location === 'board'));
+    for (const ids of units) {
+        const a = byId.get(ids[0])!, b = byId.get(ids[1])!;
+        if (a.location === 'board' && b.location === 'board') candidates.push({ groupId: a.definition.groupId,
+            layer: Math.max(a.placement.layer, b.placement.layer), blocks: [a, b] });
+    }
+    const chosen: UltimateTarget[] = [], used = new Set<BlockID>([cleanup[0].blockId]);
+    // 平胡只补将；高番另按原番型威力给奖励，补将不占奖励名额。
+    for (const target of candidates) {
+        if (chosen.length >= (fan.fan === 'pinghu' ? 0 : fan.power)) break;
+        if (target.blocks.some(b => used.has(b.definition.id))) continue;
+        chosen.push(target); target.blocks.forEach(b => used.add(b.definition.id));
+    }
+    const next = settleUltimate(position, chosen, cleanup), proof = remainingClosedUnits(next);
+    if (!proof) throw Error('Closed Hu bonus broke clearing structure');
+    return { next, targets: chosen, cleanup, changes: [], route: [], visited: 0, retained: [], structureProof: proof };
 }
 
 function planEndgameWithinBudget(position: RulesPosition, targets: readonly UltimateTarget[], cleanup: readonly PairCleanupRecord[], allowFewerTargets: boolean, control: SearchControl): EndgamePlan | null {

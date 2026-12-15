@@ -1,10 +1,10 @@
-import {containPilePose} from '../../Domain/MahjongGeometry';
+import {containPilePose,PILE_PLAY_AREA} from '../../Domain/MahjongGeometry';
 import type {MahjongPilePose} from '../../Domain/MahjongGeometry';
 import {supportPlan,gravityRestPlan,contactWorkspace,tableRotation,TABLE_VIEW_TILT} from '../../Domain/MahjongContacts';
 import type {BlockID} from '../../Domain/BlockTypes';
 import {PerimeterMahjongDeal} from './MahjongEntrance';
 import type {MahjongDealPattern,MahjongDealCue} from './MahjongEntrance';
-export const STONE_AREA=Object.freeze({left:28,right:622,top:184,bottom:978});
+export const STONE_AREA=PILE_PLAY_AREA;
 export interface RigidTile {preserveLayout?:boolean;id:BlockID;count:1|2;pose:MahjongPilePose;apply:(pose:MahjongPilePose,visible?:boolean)=>void;}
 interface Body {rank:number;tile:RigidTile;target:MahjongPilePose;pose:MahjongPilePose;home:MahjongPilePose;cue:MahjongDealCue;released:boolean;velocity:number;age:number;sleep:boolean;impacts:number;rock:number;}
 /** 中文注释：手写受限碰撞/支撑；开场沿外圈逐张发牌，不启用全场引擎刚体。 */

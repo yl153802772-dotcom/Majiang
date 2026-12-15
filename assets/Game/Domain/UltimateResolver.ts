@@ -3,7 +3,7 @@
  * 只读取传入手牌/局面，不修改输入，不依赖会话、UI 或随机。
  */
 
-import { cardsEqual, isCard } from './CardTypes';
+import { cardsEqual, isCard, isNumberedSuit } from './CardTypes';
 import type { Card } from './CardTypes';
 import type { BlockDefinition, BlockID } from './BlockTypes';
 import type { Placement } from './LevelDefinition';
@@ -109,13 +109,13 @@ export function calculateFan(hand: WinningHand): FanResult {
 
     const cards = allCards(hand);
     const suit = cards[0].suit;
-    const allSameSuit = cards.every(card => card.suit === suit);
+    const allSameSuit = isNumberedSuit(suit) && cards.every(card => card.suit === suit);
     const allPungs = hand.melds.every(meld => meld.kind === 'peng' || meld.kind === 'kong');
     if (hand.melds.every(meld => meld.kind === 'kong')) return { fan: 'sigang', power: 5 };
     if (allSameSuit && allPungs) return { fan: 'qingpeng', power: 5 };
     if (allSameSuit) return { fan: 'qingyise', power: 5 };
 
-    const terminal = (card: Card): boolean => card.rank === 1 || card.rank === 9;
+    const terminal = (card: Card): boolean => !isNumberedSuit(card.suit) || card.rank === 1 || card.rank === 9;
     if (hand.melds.some(meld => meld.kind === 'chi') &&
         hand.melds.every(meld => meld.cards.some(terminal)) && hand.pair.cards.every(terminal)) {
         return { fan: 'quandaiyao', power: 3 };
@@ -132,7 +132,7 @@ export function calculateFan(hand: WinningHand): FanResult {
         return { fan: 'yitiaolong', power: 3 };
     }
     if (allPungs) return { fan: 'pengpenghu', power: 2 };
-    if (cards.every(card => card.rank >= 2 && card.rank <= 8)) return { fan: 'duanyaojiu', power: 2 };
+    if (cards.every(card => isNumberedSuit(card.suit) && card.rank >= 2 && card.rank <= 8)) return { fan: 'duanyaojiu', power: 2 };
 
     return { fan: 'pinghu', power: 1 };
 }

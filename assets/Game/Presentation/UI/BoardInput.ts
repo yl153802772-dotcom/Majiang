@@ -66,7 +66,7 @@ export class BoardInput {
     private readonly onSample?: (sample: TouchSample) => void;
     private readonly clock: () => number;
     private readonly hitTestOverride?:BoardInputOptions['hitTest'];
-    private node: TouchTargetLike | null = null;
+    private nodes: TouchTargetLike[] = [];
     private enabled = true;
     private activeId: number | null = null;
     private startDesign: ContentPoint | null = null;
@@ -89,24 +89,28 @@ export class BoardInput {
         this.hitTestOverride=options.hitTest;
     }
 
-    attach(node: TouchTargetLike): void {
-        if (this.node === node) return;
+    attach(node: TouchTargetLike, ...extra: TouchTargetLike[]): void {
+        const targets = [node, ...extra];
+        if (this.nodes.length === targets.length && targets.every((target, i) => target === this.nodes[i])) return;
         this.detach();
-        this.node = node;
-        node.on('touch-start', this.startHandler);
-        node.on('touch-move', this.moveHandler);
-        node.on('touch-end', this.endHandler);
-        node.on('touch-cancel', this.cancelHandler);
+        this.nodes = targets;
+        for (const target of targets) {
+            target.on('touch-start', this.startHandler);
+            target.on('touch-move', this.moveHandler);
+            target.on('touch-end', this.endHandler);
+            target.on('touch-cancel', this.cancelHandler);
+        }
     }
 
     detach(): void {
-        if (!this.node || this.node.isValid === false) { this.node = null; return; }
-        if (typeof this.node.off !== 'function') { this.node = null; return; }
-        this.node.off('touch-start', this.startHandler);
-        this.node.off('touch-move', this.moveHandler);
-        this.node.off('touch-end', this.endHandler);
-        this.node.off('touch-cancel', this.cancelHandler);
-        this.node = null;
+        for (const target of this.nodes) {
+            if (target.isValid === false || typeof target.off !== 'function') continue;
+            target.off('touch-start', this.startHandler);
+            target.off('touch-move', this.moveHandler);
+            target.off('touch-end', this.endHandler);
+            target.off('touch-cancel', this.cancelHandler);
+        }
+        this.nodes = [];
         this.cancelGesture();
     }
 

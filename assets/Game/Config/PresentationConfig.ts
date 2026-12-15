@@ -49,8 +49,8 @@ export const TIMING = {
     resultPanelDelayMs: 1500,
 } as const;
 
-/** 洗牌为已验证的摆位：短时间批量铺桌，避免大牌量重复漫长开局。 */
-export const SHUFFLE_PRESENTATION = { revealSeconds: 0.25, settleSeconds: 0.15, maxSeconds: 0.4 } as const;
+/** 首版逐块重发节奏由 PerimeterMahjongDeal 决定；每块保留原生版0.65秒落稳观感。 */
+export const SHUFFLE_PRESENTATION = { settleSeconds: 0.65 } as const;
 
 /** 轻 3D 视觉替身的硬预算；超限时按架构约定降级，不影响规则。 */
 export const PHYSICS_BUDGET = {

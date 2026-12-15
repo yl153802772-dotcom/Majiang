@@ -2,7 +2,7 @@
   "ver": "1.0.27",
   "importer": "image",
   "imported": true,
-  "uuid": "a54bf461-0c7f-4c91-8883-53c368395a9d",
+  "uuid": "9d8d0305-c3f9-4198-b111-e7abaa89243c",
   "files": [
     ".json",
     ".png"
@@ -10,8 +10,8 @@
   "subMetas": {
     "6c48a": {
       "importer": "texture",
-      "uuid": "a54bf461-0c7f-4c91-8883-53c368395a9d@6c48a",
-      "displayName": "glyphs_alpha",
+      "uuid": "9d8d0305-c3f9-4198-b111-e7abaa89243c@6c48a",
+      "displayName": "titles_ui",
       "id": "6c48a",
       "name": "texture",
       "userData": {
@@ -22,7 +22,7 @@
         "mipfilter": "none",
         "anisotropy": 0,
         "isUuid": true,
-        "imageUuidOrDatabaseUri": "a54bf461-0c7f-4c91-8883-53c368395a9d",
+        "imageUuidOrDatabaseUri": "9d8d0305-c3f9-4198-b111-e7abaa89243c",
         "visible": false
       },
       "ver": "1.0.22",
@@ -37,6 +37,6 @@
     "type": "texture",
     "fixAlphaTransparencyArtifacts": false,
     "hasAlpha": true,
-    "redirect": "a54bf461-0c7f-4c91-8883-53c368395a9d@6c48a"
+    "redirect": "9d8d0305-c3f9-4198-b111-e7abaa89243c@6c48a"
   }
 }

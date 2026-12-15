@@ -4,5 +4,7 @@ import type { CapabilityResult } from './Platform/PlatformManager';
 export class AdManager {
     private static instance = new AdManager();
     static get Instance(): AdManager { return this.instance; }
+    prepare(ids: readonly string[]): void { PlatformManager.Instance.adapter.prepareRewardAds?.(ids); }
+    dispose(): void { PlatformManager.Instance.adapter.disposeRewardAds?.(); }
     showRewardAd(adUnitId: string): Promise<CapabilityResult> { return PlatformManager.Instance.adapter.showRewardAd(adUnitId); }
 }

@@ -59,7 +59,7 @@ function safePairHint(position: RulesPosition, candidate: MatchCandidate): boole
 }
 
 export interface SessionOptions {
-    readonly mode?: 'normal' | 'arena';
+    readonly mode?: 'normal' | 'arena' | 'daily';
     readonly roundId?: string;
     readonly level: LevelDefinition;
     readonly nextSessionId: () => string;
@@ -189,6 +189,7 @@ function cloneLevel(level: LevelDefinition): LevelDefinition {
         contentVersion: level.contentVersion,
         generation:level.generation?{...level.generation,profile:level.generation.profile?{...level.generation.profile}:undefined}:undefined,
         ensureSolvableAfterWin: level.ensureSolvableAfterWin,
+        closedUnits: level.closedUnits,
         concealedBlocks: level.concealedBlocks ? {...level.concealedBlocks} : undefined,
         blocks: level.blocks.map(copyDefinition),
         groups: level.groups.map(group => ({
@@ -204,6 +205,7 @@ function createInitialPosition(level: LevelDefinition): RulesPosition {
     for (const placement of level.placements) placementByBlock.set(placement.blockId, placement);
     return {
         phase: 'Collecting',
+        closedUnits: level.closedUnits,
         bufferCapacity: 6,
         ...(level.generation?{inventory:{blockIds:level.blocks.map(b=>b.id),groupIds:level.groups.map(g=>g.id),totalTiles:level.generation.tileCount,maxCopies:level.generation.deckCount*4}}:{}),
         blocks: level.blocks.map(definition => {
@@ -304,7 +306,7 @@ export class GameSession {
     private level: LevelDefinition;
     private readonly nextLevelFactory?:SessionOptions['nextLevel'];
     private remainingMs: number;
-    private context: {mode:'normal'|'arena';roundId:string;roundSeconds:number};
+    private context: {mode:'normal'|'arena'|'daily';roundId:string;roundSeconds:number};
     private arenaScore:ArenaScore|null=null;
     private arenaOutcome:ArenaOutcome|null=null;
     private elapsedMs=0;
@@ -328,6 +330,8 @@ export class GameSession {
         if (!options || typeof options !== 'object') throw new Error('GameSession requires options');
         if (typeof options.nextSessionId !== 'function') throw new Error('GameSession requires nextSessionId');
         const issues = validateLevel(options.level);
+        if(options.mode==='daily'&&(options.level.generation?.challenge!=='daily'||options.level.generation.tileCount!==190))throw Error('Daily requires certified 190 tiles');
+        if(options.mode!=='daily'&&options.level.generation?.challenge==='daily')throw Error('Daily level mode mismatch');
         if(options.mode==='arena'&&options.level.generation?.tileCount!==180)throw new Error('Arena requires 180 tiles');
         if (issues.length > 0) {
             throw new Error('Invalid level: ' + issues.map(issue => issue.code + '@' + issue.path).join(', '));
@@ -378,9 +382,11 @@ export class GameSession {
         }
         this.busy = true;
         try {
-            if (command.kind === 'restart') return this.restart(command.sessionId);
+            if (command.kind === 'restart') return this.context.mode==='daily'?this.reject('busy'):this.restart(command.sessionId);
             if (command.kind === 'start-round') {
-                if (!['normal', 'arena'].includes(command.mode) || !command.roundId) return this.reject('busy');
+                if (!['normal', 'arena', 'daily'].includes(command.mode) || !command.roundId) return this.reject('busy');
+                if(command.mode==='daily'&&(command.level.generation?.challenge!=='daily'||command.level.generation.tileCount!==190))return this.reject('busy');
+                if(command.mode!=='daily'&&command.level.generation?.challenge==='daily')return this.reject('busy');
                 if (command.mode === 'arena' && command.level.generation?.tileCount !== 180) return this.reject('busy');
                 return this.restart(command.sessionId, command.level, {mode:command.mode,roundId:command.roundId,roundSeconds:roundSecondsForLevel(command.level,command.mode)});
             }
@@ -389,7 +395,7 @@ export class GameSession {
             if(command.kind==='advance-time')return this.advanceTime(command.elapsedMs,command.comboElapsedMs);
             if(command.kind==='finish-arena')return this.finishArena(command.reason);
             if(command.kind==='next-level'){
-                if(this.context.mode==='arena'||this.position.phase!=='Won'||!this.nextLevelFactory)return this.reject('busy');
+                if(this.context.mode!=='normal'||this.position.phase!=='Won'||!this.nextLevelFactory)return this.reject('busy');
                 const level=this.nextLevelFactory(this.level,{seconds:this.elapsedMs/1000,moves:this.moveCount});
                 return this.restart(command.sessionId,level);
             }
@@ -674,7 +680,7 @@ export class GameSession {
             const candidate = chooseCandidate(working, pendingNewBlock, pendingNewBlock ? magnetBase : undefined, acceptPair);
             pendingNewBlock = null;
             if (!candidate) {
-                if (this.level.generation && !repairChecked) {
+                if (this.level.generation && !working.closedUnits && !repairChecked) {
                     repairChecked = true;
                     const pending = evaluateTerminal(working, true, acceptPair);
                     const remaining = working.blocks.reduce((total, block) =>
@@ -733,7 +739,7 @@ export class GameSession {
                 working = applyFaceRepairs(settleUltimate(working, targets, pairCleanup), plan?.changes ?? []);
                 notePhase(working.phase);
                 pushEvent('ultimate-resolved', ultimate);
-                if (plan) pushEvent('endgame-planned', { changes: plan.changes, route: plan.route, visited: plan.visited, retained: plan.retained });
+                if (plan && !plan.structureProof) pushEvent('endgame-planned', { changes: plan.changes, route: plan.route, visited: plan.visited, retained: plan.retained });
             }
         }
 
@@ -920,6 +926,8 @@ export class GameSession {
             groups,
             terminal: evaluation.terminal === null ? null : copyTerminal(evaluation.terminal),
             stalled: evaluation.stalled,
+            deferredWinningPair: position.phase === 'Tenpai' && !evaluation.terminal
+                && enumerateCandidates(position).some(candidate => candidate.kind === 'pair'),
             audit: {
                 totalTileCount: position.blocks.reduce((total, block) => total + (block.retired?0:block.definition.cards.length), 0),
                 blocks: auditBlocks,

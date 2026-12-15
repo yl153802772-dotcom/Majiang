@@ -44,7 +44,7 @@ export interface ReplaySummary {
     readonly arenaScore:ArenaScore|null;
     readonly arenaOutcome:ArenaOutcome|null;
     readonly elapsedSeconds:number;
-    readonly mode: 'normal' | 'arena';
+    readonly mode: 'normal' | 'arena' | 'daily';
     readonly roundId: string;
     readonly levelId:string;
     readonly contentVersion:string;

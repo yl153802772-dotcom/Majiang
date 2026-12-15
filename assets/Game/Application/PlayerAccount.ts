@@ -4,6 +4,9 @@ import type {ArenaToolInventory,ArenaRewardReceipt,ArenaRewardSettlement} from '
 import type { BoardTool } from '../Domain/BoardTools';
 import { ENERGY_POLICY } from '../Domain/EnergyPolicy';
 
+import { initialArenaTitleProgress, freezeArenaTitleProgress, validateArenaTitleProgress, settleArenaTitle } from '../Domain/ArenaTitleProgress';
+import type { ArenaTitleProgress } from '../Domain/ArenaTitleProgress';
+
 const INTERVAL = ENERGY_POLICY.recoveryMs;
 const LEGACY_INTERVAL = 15 * 60 * 1000;
 export const MAX_STARS = 5;
@@ -41,6 +44,7 @@ export interface PlayerAccountState {
     readonly arenaStarts: number;
     readonly arenaWins: number;
     readonly arenaPoints:number;
+    readonly arenaTitle:ArenaTitleProgress;
     readonly arenaChallengeSettlements:Readonly<Record<string,{readonly points:number;readonly outcome:'won'|'lost'}>>;
     readonly toolInventory:ArenaToolInventory;
     readonly globalToolInventory:ArenaToolInventory;
@@ -55,7 +59,7 @@ function validBalance(b: RevivalBalance): boolean {
     return !!b && Number.isSafeInteger(b.stars) && b.stars >= 0 && Number.isSafeInteger(b.energy) && b.energy >= 0 && b.energy <= ENERGY_POLICY.max;
 }
 function freeze(state: PlayerAccountState): PlayerAccountState {
-    return Object.freeze({ ...state, balance: Object.freeze({ ...state.balance }),
+    return Object.freeze({ ...state, arenaTitle:freezeArenaTitleProgress(state.arenaTitle), balance: Object.freeze({ ...state.balance }),
         toolInventory:Object.freeze({...state.toolInventory}),globalToolInventory:Object.freeze({...state.globalToolInventory}),arenaDefenseRewards:Object.freeze(Object.fromEntries(Object.entries(state.arenaDefenseRewards).map(([id,reward])=>[id,Object.freeze({...reward})]))),
         arenaChallengeSettlements:Object.freeze(Object.fromEntries(Object.entries(state.arenaChallengeSettlements).map(([id,receipt])=>[id,Object.freeze({...receipt})]))),
         activeArena: state.activeArena ? Object.freeze({ ...state.activeArena }) : null,
@@ -94,7 +98,7 @@ export class PlayerAccount {
         if(raw?.energyRecoveryIntervalMs!==undefined&&raw.energyRecoveryIntervalMs!==INTERVAL)throw Error('Invalid energy policy');
         let next: PlayerAccountState = raw?.version === 2 ? {...raw,energyRecoveryIntervalMs:INTERVAL,arenaIntroPlayed:raw.arenaIntroPlayed??((raw.arenaStarts??0)>(raw.activeArena?.status==='loading'?1:0)),dailyNormalMeldDay:raw.dailyNormalMeldDay??null,rewardedNormalLevel:raw.rewardedNormalLevel??completedNormalLevel,arenaPoints:raw.arenaPoints??0,arenaChallengeSettlements:raw.arenaChallengeSettlements??{},toolInventory:raw.toolInventory??emptyArenaToolInventory(),globalToolInventory:raw.globalToolInventory??emptyArenaToolInventory(),dailyGlobalToolDay:raw.dailyGlobalToolDay??null,dailyGlobalToolClaims:raw.dailyGlobalToolClaims??0,pendingToolUse:raw.pendingToolUse??null,arenaDefenseRewards:raw.arenaDefenseRewards??{}} as PlayerAccountState : {
             version: 2, balance, energyRecoveryAt: balance.energy < ENERGY_POLICY.max ? now + INTERVAL : null,energyRecoveryIntervalMs:INTERVAL,
-            arenaIntroPlayed:false,dailyNormalMeldDay:null,rewardedNormalLevel:completedNormalLevel,arenaStarts: 0, arenaWins: 0, arenaPoints:0,arenaChallengeSettlements:{},toolInventory:emptyArenaToolInventory(),globalToolInventory:emptyArenaToolInventory(),dailyGlobalToolDay:null,dailyGlobalToolClaims:0,pendingToolUse:null,arenaDefenseRewards:{}, activeArena: null,
+            arenaIntroPlayed:false,dailyNormalMeldDay:null,rewardedNormalLevel:completedNormalLevel,arenaStarts: 0, arenaWins: 0, arenaPoints:0,arenaTitle:initialArenaTitleProgress(),arenaChallengeSettlements:{},toolInventory:emptyArenaToolInventory(),globalToolInventory:emptyArenaToolInventory(),dailyGlobalToolDay:null,dailyGlobalToolClaims:0,pendingToolUse:null,arenaDefenseRewards:{}, activeArena: null,
         };
         if(next.balance.stars>MAX_STARS)next={...next,balance:{...next.balance,stars:MAX_STARS}};
         if(raw?.version===2&&raw.energyRecoveryIntervalMs===undefined){
@@ -122,6 +126,10 @@ export class PlayerAccount {
         }
         if(!next.arenaChallengeSettlements||typeof next.arenaChallengeSettlements!=='object'||Object.entries(next.arenaChallengeSettlements).some(([id,receipt])=>
             !/^arena-\d+$/.test(id)||!receipt||!Number.isSafeInteger(receipt.points)||receipt.points<0||!['won','lost'].includes(receipt.outcome)))throw Error('Invalid challenge settlements');
+        // 旧胜场包含超时首摆，累计积分也不是单局最高分，不据此补发称号。
+        // 仅保留已有挑战回执里可确认的最高分作为比较基线，旧统计/库存不清零。
+        if(raw?.arenaTitle===undefined)next={...next,arenaTitle:initialArenaTitleProgress(Object.values(next.arenaChallengeSettlements).reduce((best,r)=>Math.max(best,r.points),0))};
+        validateArenaTitleProgress(next.arenaTitle,next.arenaStarts);
         const ticket = next.activeArena;
         if (ticket && (typeof ticket.id !== 'string' || !/^arena-\d+$/.test(ticket.id) || !Number.isInteger(ticket.seed) || !['loading', 'playing'].includes(ticket.status)
             ||ticket.payment!==undefined&&!['entry','retry-resources','retry-ad'].includes(ticket.payment))) throw new Error('Invalid arena ticket');
@@ -221,6 +229,15 @@ export class PlayerAccount {
         checkClock(now);
         return this.update(state => state.activeArena?.id === id && state.activeArena.status === 'loading'
             ? { ...refundEntry(state,state.activeArena,now), activeArena: null } : null);
+    }
+    /** 由正式GameSnapshot终局调用，先落盘称号，再允许关闭本地票据/提交云端结果。 */
+    recordArenaTitleResult(id:string,points:number,cleared:boolean):Promise<boolean>{
+        return this.update(state=>{
+            const title=settleArenaTitle(state.arenaTitle,id,points,cleared);
+            if(!title)return null;
+            if(state.activeArena?.id!==id||state.activeArena.status!=='playing')throw Error('Arena title round not playing');
+            return{...state,arenaTitle:title};
+        });
     }
     finishArena(id: string, won: boolean,points=0,awardPointsOnLoss=false): Promise<boolean> {
         if(!Number.isSafeInteger(points)||points<0)return Promise.reject(Error('Invalid arena points'));

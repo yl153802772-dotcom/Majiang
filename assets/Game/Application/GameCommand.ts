@@ -14,7 +14,7 @@ export interface BoardPoseFrame {
 
 export type GameCommand =
     | {readonly kind:'finish-arena';readonly sessionId:string;readonly reason:ArenaFinishReason}
-    | {readonly kind:'start-round';readonly sessionId:string;readonly level:LevelDefinition;readonly mode:'normal'|'arena';readonly roundId:string}
+    | {readonly kind:'start-round';readonly sessionId:string;readonly level:LevelDefinition;readonly mode:'normal'|'arena'|'daily';readonly roundId:string}
     | {readonly kind:'expand-buffer';readonly sessionId:string;readonly expectedCapacity:number}
     | {readonly kind:'revive';readonly sessionId:string;readonly failureRevision:number}
     | {readonly kind:'advance-time';readonly sessionId:string;readonly elapsedMs:number;readonly comboElapsedMs?:number}

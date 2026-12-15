@@ -3,7 +3,7 @@ import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
 import { ResManager } from '../../../Framework/Core/ResManager';
 import { MahjongModels } from '../Table3D/MahjongModels';
 import type { MahjongArt } from '../Table3D/MahjongModels';
-import { SUITS, RANKS } from '../../Domain/CardTypes';
+import { ALL_CARDS } from '../../Domain/CardTypes';
 import { HudTileFaces } from './MahjongUiTile';
 import { MahjongComboFx } from './MahjongComboFx';
 import { MahjongFxEventBridge } from './MahjongFxEventBridge';
@@ -15,9 +15,10 @@ export async function mountMahjongComboFx(parent: Node, art: MahjongArt, owner: 
         const handle = await ResManager.Instance.acquire('Prefabs/MahjongComboFx', Prefab,
             { bundle: 'game-vfx', scope, timeoutMs: 15000 });
         if (!scope.isActive || !parent.isValid) throw new Error('[COMBO-FX] Mount owner closed');
-        const faces = new HudTileFaces(art.faces, !!art.variants);
+        const faces = new HudTileFaces(art.faces, !!art.variants,art.uiStyle!=='legacy38'&&art.faceStyle==='delivered42',art.faceRects);
         scope.add(() => faces.dispose());
-        const rendered=await renderModelCards(parent,art,scope);
+        // 美术完整2D牌面直接用于特效，不重复叠牌壳，也不以RT烘焙替换交付的居中画布。
+        const rendered=art.uiStyle==='legacy38'||art.faceStyle==='delivered42'?new Map<string,SpriteFrame>():await renderModelCards(parent,art,scope);
         if(!scope.isActive||!parent.isValid)throw new Error('[COMBO-FX] Model owner closed');
         const node = instantiate(handle.value);
         const fx = node.getComponent(MahjongComboFx);
@@ -47,7 +48,7 @@ async function renderModelCards(parent:Node,art:MahjongArt,scope:LifecycleScope)
     const camera=cameraNode.addComponent(Camera);camera.projection=Camera.ProjectionType.ORTHO;camera.orthoHeight=512;camera.near=.01;camera.far=2000;
     camera.clearFlags=Camera.ClearFlag.SOLID_COLOR;camera.clearColor=new Color(0,0,0,0);camera.visibility=layer;camera.priority=5;camera.targetTexture=target;
     const assignLayer=(n:Node):void=>{n.layer=layer;for(const c of n.children)assignLayer(c);};
-    SUITS.flatMap(suit=>RANKS.map(rank=>({suit,rank}))).forEach((card,index)=>{
+    ALL_CARDS.forEach((card,index)=>{
         const col=index%8,row=Math.floor(index/8),tile=models.createCard(root,card);
         // 上表面向镜头倾斜，蓝底与圆角厚度保留；视角一致，字面不逐牌压暗。
         const wrapper=new Node('FxPortrait'+index);root.addChild(wrapper);tile.root.parent=wrapper;
@@ -65,7 +66,7 @@ async function renderModelCards(parent:Node,art:MahjongArt,scope:LifecycleScope)
             const pixels=target.readPixels();
             if(!pixels||pixels.length!==1024*1024*4)throw new Error('render target readback unavailable');
             // 中文注释：每一格至少有可见牌身；缺任一格即退回原生牌，避免透明模型遮掉底牌。
-            for(let index=0;index<27;index++){
+            for(let index=0;index<ALL_CARDS.length;index++){
                 const col=index%8,row=Math.floor(index/8);let visible=0;
                 for(let y=1024-(row+1)*cellH+32;y<1024-row*cellH-32;y+=8)
                     for(let x=col*cellW+24;x<col*cellW+cellW-24;x+=8)
@@ -77,7 +78,7 @@ async function renderModelCards(parent:Node,art:MahjongArt,scope:LifecycleScope)
             const upright=new Uint8Array(pixels.length),stride=1024*4;
             for(let y=0;y<1024;y++)upright.set(pixels.subarray(y*stride,(y+1)*stride),(1023-y)*stride);
             texture.uploadData(upright);
-            SUITS.flatMap(suit=>RANKS.map(rank=>({suit,rank}))).forEach((card,index)=>{
+            ALL_CARDS.forEach((card,index)=>{
                 const frame=new SpriteFrame(),col=index%8,row=Math.floor(index/8);
                 frame.reset({texture:texture!,rect:new Rect(col*cellW,row*cellH,cellW,cellH),originalSize:new Size(cellW,cellH)});
                 frame.packable=false;frames.set(card.suit+':'+card.rank,frame);

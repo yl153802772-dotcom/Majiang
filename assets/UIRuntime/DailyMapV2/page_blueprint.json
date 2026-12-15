@@ -1,0 +1,319 @@
+{
+  "version": 2,
+  "designResolution": [
+    941,
+    1672
+  ],
+  "visualReference": "source/style_approved.png",
+  "geometryReference": "source/final_reference.png",
+  "defaultRegion": "chongqing",
+  "map": {
+    "nativeSize": [
+      1940,
+      1452
+    ],
+    "scale": 0.53,
+    "topLeft": [
+      6,
+      250
+    ],
+    "clip": [
+      0,
+      250,
+      941,
+      805
+    ],
+    "visibleSourceRect": [
+      0,
+      0,
+      1680,
+      1452
+    ],
+    "inset": [
+      806,
+      886,
+      121,
+      164
+    ]
+  },
+  "nodes": [
+    {
+      "name": "PageBackdrop",
+      "rect": [
+        0,
+        0,
+        941,
+        1672
+      ],
+      "sprite": "page_base_locked.png"
+    },
+    {
+      "name": "MapViewport",
+      "rect": [
+        0,
+        250,
+        941,
+        805
+      ],
+      "mask": "GRAPHICS_RECT",
+      "children": [
+        {
+          "name": "MapContent",
+          "nativeSize": [
+            1940,
+            1452
+          ],
+          "scale": 0.53,
+          "positionInViewport": [
+            49.6,
+            17.72
+          ],
+          "component": "ChinaMapView.ts",
+          "children": [
+            "MapMaterial",
+            "SelectedProvince",
+            "ProvinceNameSprites",
+            "GeoCallouts",
+            "SelectedPin"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "MaritimeInset",
+      "rect": [
+        806,
+        886,
+        121,
+        164
+      ],
+      "sprites": [
+        "ui/inset_frame.png",
+        "ui/inset_geography.png"
+      ],
+      "independentOfMapZoom": true
+    },
+    {
+      "name": "ProtectedUI",
+      "rect": [
+        0,
+        0,
+        941,
+        1672
+      ],
+      "sprite": "ui_protected_overlay.png"
+    },
+    {
+      "name": "RegionVariableRepair",
+      "rect": [
+        0,
+        0,
+        941,
+        1672
+      ],
+      "sprite": "ui_variable_erase.png",
+      "visible": "regionId !== chongqing"
+    },
+    {
+      "name": "SelectedRegionName",
+      "rect": [
+        645,
+        1207,
+        155,
+        44
+      ],
+      "sprite": "labels/{regionId}.png",
+      "visible": "regionId !== chongqing"
+    },
+    {
+      "name": "BadgeRegionName",
+      "rect": [
+        491,
+        1295,
+        120,
+        58
+      ],
+      "sprite": "labels/{regionId}.png",
+      "visible": "regionId !== chongqing"
+    },
+    {
+      "name": "BackButton",
+      "rect": [
+        33,
+        66,
+        90,
+        90
+      ],
+      "event": "navigate-back"
+    },
+    {
+      "name": "HelpButton",
+      "rect": [
+        827,
+        69,
+        87,
+        88
+      ],
+      "event": "show-help"
+    },
+    {
+      "name": "ZoomIn",
+      "rect": [
+        853,
+        491,
+        76,
+        78
+      ],
+      "event": "zoom-in"
+    },
+    {
+      "name": "ZoomOut",
+      "rect": [
+        853,
+        565,
+        76,
+        78
+      ],
+      "event": "zoom-out"
+    },
+    {
+      "name": "RegionList",
+      "rect": [
+        325,
+        1056,
+        293,
+        59
+      ],
+      "event": "open-region-list"
+    },
+    {
+      "name": "ChallengeButton",
+      "rect": [
+        289,
+        1405,
+        495,
+        154
+      ],
+      "event": "challenge-requested"
+    },
+    {
+      "name": "RegionListModal",
+      "defaultVisible": false,
+      "items": 34,
+      "minTouchTarget": "44×44 logical pixels"
+    }
+  ],
+  "events": {
+    "region-selected": {
+      "regionId": "string",
+      "regionName": "string",
+      "anchor": "[sourceX,sourceY]",
+      "interaction": "mask | callout"
+    },
+    "challenge-requested": {
+      "regionId": "string",
+      "regionName": "string"
+    }
+  },
+  "slices": {
+    "header": {
+      "rect": [
+        30,
+        55,
+        886,
+        195
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "back_button": {
+      "rect": [
+        32,
+        65,
+        91,
+        90
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "help_button": {
+      "rect": [
+        828,
+        70,
+        84,
+        87
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "zoom_in": {
+      "rect": [
+        852,
+        491,
+        77,
+        78
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "zoom_out": {
+      "rect": [
+        852,
+        564,
+        77,
+        78
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "region_list": {
+      "rect": [
+        324,
+        1056,
+        293,
+        59
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "selection_panel": {
+      "rect": [
+        11,
+        1168,
+        918,
+        416
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "start_button": {
+      "rect": [
+        289,
+        1405,
+        495,
+        154
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "mascot": {
+      "rect": [
+        0,
+        1363,
+        292,
+        275
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "title_badge": {
+      "rect": [
+        348,
+        1266,
+        557,
+        112
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    },
+    "region_illustration": {
+      "rect": [
+        46,
+        1219,
+        297,
+        163
+      ],
+      "kind": "exact reference crop, not alpha-matted standalone foreground; preview backing already includes this element"
+    }
+  }
+}

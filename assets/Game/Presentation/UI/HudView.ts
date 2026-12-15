@@ -4,6 +4,7 @@
  */
 
 import { isValid, Color, Graphics, Label, Layers, Node, UITransform } from 'cc';
+import { specialCardName } from '../../Domain/CardTypes';
 import type { Card } from '../../Domain/CardTypes';
 import type { GameSnapshot } from '../../Application/GameSnapshot';
 import { COLORS, UI_LAYOUT } from '../../Config/PresentationConfig';
@@ -84,7 +85,7 @@ export function suitGlyph(card: Card): string {
 }
 
 export function cardText(card: Card): string {
-    return String(card.rank) + suitGlyph(card);
+    return specialCardName(card) ?? String(card.rank) + suitGlyph(card);
 }
 
 export function cardColor(card: Card): Color {
@@ -127,6 +128,7 @@ export function createTextButton(
 function phaseText(snapshot: GameSnapshot): string {
     if (snapshot.phase === 'Won') return '通关';
     if (snapshot.phase === 'Lost') return '失败';
+    if (snapshot.deferredWinningPair) return '将牌暂缓：请先消除其他组合';
     if (snapshot.phase === 'Tenpai') return '听牌：等待将牌';
     return '凑副';
 }

@@ -1,18 +1,27 @@
-import { isValid, Color, Material, Mesh, MeshRenderer, Node, Prefab, Texture2D, gfx, instantiate, primitives, utils, Vec3, Vec4, sys } from 'cc';
+import { isValid, Color, Material, Mesh, MeshRenderer, Node, Prefab, Texture2D, SpriteAtlas, gfx, instantiate, primitives, utils, Vec3, Vec4, sys } from 'cc';
 import { ResManager } from '../../../Framework/Core/ResManager';
 import { SubpackageLoader } from '../../../Framework/Core/Platform/SubpackageLoader';
 import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
-import { cardKey, RANKS, SUITS } from '../../Domain/CardTypes';
+import { cardKey, RANKS, NUMBERED_SUITS, ALL_CARDS, SPECIAL_CARDS } from '../../Domain/CardTypes';
 import type { Card } from '../../Domain/CardTypes';
 import { JOINED_FACE_OFFSET } from '../../Domain/MahjongGeometry';
 import { COLORS } from '../../Config/PresentationConfig';
-import { MAHJONG_MODEL, MAHJONG_FACE_BOUNDS, MAHJONG_V2_RECTS, neutralFrontUV } from './MahjongVisualLayout';
+import { MAHJONG_MODEL, MAHJONG_FACE_BOUNDS, MAHJONG_ALL_RECTS, neutralFrontUV } from './MahjongVisualLayout';
+import { MAHJONG_CARD_ART_IDS, MAHJONG_ART42_RECTS, face42Geometry } from './MahjongFaceLayout';
+import type { MahjongFaceRect } from './MahjongFaceLayout';
 
 export interface MahjongArt {
     readonly variants?: ReadonlyMap<string, Prefab>;
     readonly bamboo9: Prefab;
     readonly white: Prefab;
     readonly faces: ReadonlyMap<string, Texture2D>;
+    readonly atlasHeight?: number;
+    readonly glyphTexture?: Texture2D;
+    readonly faceStyle?: 'delivered42'|'legacy38';
+    /** 桌面3D、底槽、凑副和特效共用同一图集及牌值矩形，不能混用不同画法。 */
+    readonly uiStyle?: 'legacy38';
+    readonly faceRects?: ReadonlyMap<string,MahjongFaceRect>;
+    readonly glyphRects?: ReadonlyMap<string,MahjongFaceRect>;
 }
 
 /** 圆角接触阴影只用低面数共享网格和顶点Alpha，无额外阴影相机/贴图或逐帧生成。 */
@@ -33,6 +42,25 @@ function contactShadowGeometry(){
     return{positions,colors,indices};
 }
 
+/** 读取plist导入结果；换肤可重排图集，但保留语义帧名、完整画布与中心锚点。 */
+function readFaceAtlas(atlas:SpriteAtlas,legacy=false) {
+    const byId=new Map<string,MahjongFaceRect>();let texture:Texture2D|undefined;
+    const width=legacy?256:128,height=legacy?352:160;
+    for(const id of legacy?Object.values(MAHJONG_CARD_ART_IDS):Object.keys(MAHJONG_ART42_RECTS)){
+        const frame=atlas.getSpriteFrame(id)??atlas.getSpriteFrame(id+'.png');
+        if(!frame||frame.rotated||frame.rect.width!==width||frame.rect.height!==height||
+            frame.originalSize.width!==width||frame.originalSize.height!==height||frame.offset.x!==0||frame.offset.y!==0)
+            throw new Error('Mahjong skin requires centered untrimmed '+width+'x'+height+' frame: '+id);
+        const t=frame.texture,r=frame.rect;
+        if(!(t instanceof Texture2D)||r.x<0||r.y<0||r.x+r.width>t.width||r.y+r.height>t.height||texture&&texture!==t)
+            throw new Error('Mahjong skin texture mismatch: '+id);
+        texture=t;byId.set(id,{x:r.x,y:r.y,w:r.width,h:r.height});
+    }
+    const rects=new Map<string,MahjongFaceRect>();
+    for(const key of Object.keys(MAHJONG_CARD_ART_IDS))rects.set(key,byId.get(MAHJONG_CARD_ART_IDS[key])!);
+    return {texture:texture!,rects};
+}
+
 /** 中文注释：资源模块就绪后统一加载；失败/迟到由现有scope取消，不能悄悄退回占位图。 */
 export async function loadMahjongArt(scope: LifecycleScope): Promise<MahjongArt> {
     // 微信本地原生贴图必须等分包下载完成；仅加载 Bundle 清单时模拟器可能尚未挂载 native 目录。
@@ -41,18 +69,21 @@ export async function loadMahjongArt(scope: LifecycleScope): Promise<MahjongArt>
         scope.add(() => loader.dispose());
         await loader.load('game-3d', { scope, timeoutMs: 30000 });
     }
-    const descriptors = SUITS.flatMap(suit => RANKS.map(rank => ({ suit, rank })));
-    const names = {wan:'characters',tong:'dots',tiao:'bamboo'};
+    const descriptors = NUMBERED_SUITS.flatMap(suit => RANKS.map(rank => ({ suit, rank })));
+    const names: Readonly<Record<string,string>> = {wan:'characters',tong:'dots',tiao:'bamboo'};
     const [variants, white, atlas] = await Promise.all([
         Promise.all(descriptors.map(async card=>{
             const h=await ResManager.Instance.acquire('prefabs/'+names[card.suit]+'_'+card.rank,Prefab,{bundle:'game-3d',scope,timeoutMs:15000});
             return [cardKey(card),h.value] as const;
         })),
         ResManager.Instance.acquire('prefabs/white',Prefab,{bundle:'game-3d',scope,timeoutMs:15000}),
-        ResManager.Instance.acquire('textures/atlases/glyphs_alpha/texture',Texture2D,{bundle:'game-3d',scope,timeoutMs:15000}),
+        ResManager.Instance.acquire('textures/atlases/legacy_faces',SpriteAtlas,{bundle:'game-3d',scope,timeoutMs:15000}),
     ]);
+    const faceAtlas=readFaceAtlas(atlas.value,true);
     const models=new Map(variants);
-    return {variants:models,bamboo9:models.get('tiao:9')!,white:white.value,faces:new Map(descriptors.map(c=>[cardKey(c),atlas.value]))};
+    for(const card of SPECIAL_CARDS)models.set(cardKey(card),white.value);
+    return {variants:models,bamboo9:models.get('tiao:9')!,white:white.value,atlasHeight:faceAtlas.texture.height,uiStyle:'legacy38',faceRects:faceAtlas.rects,glyphRects:faceAtlas.rects,
+        glyphTexture:faceAtlas.texture,faceStyle:'legacy38',faces:new Map(ALL_CARDS.map(c=>[cardKey(c),faceAtlas.texture]))};
 }
 
 /** 共用模型/材质由场景owner持有；节点移除后帧末释放，资源句柄提前关闭也不会悬空。 */
@@ -81,7 +112,7 @@ export class MahjongModels {
     constructor(readonly art: MahjongArt) {
         try {
             // 独立retain原Prefab及纹理，直到实例销毁后的帧末；不克隆源材质/网格到每张牌。
-            for (const asset of Array.from(new Set([art.bamboo9, art.white, ...Array.from(art.variants?.values()??[]), ...Array.from(art.faces.values())]))) {
+            for (const asset of Array.from(new Set([art.bamboo9, art.white, ...Array.from(art.variants?.values()??[]), ...Array.from(art.faces.values()), ...(art.glyphTexture?[art.glyphTexture]:[])]))) {
                 const before = asset.refCount;
                 try { asset.addRef(); } catch (error) { if (asset.refCount > before) asset.decRef(); throw error; }
                 this.lifetime.add(() => asset.decRef());
@@ -110,7 +141,7 @@ export class MahjongModels {
                 this.blankFrontMesh=this.splitSurface(this.neutralMesh,true);
                 this.uniformFaceMaterial=this.trackMaterial(new Material());
                 this.uniformFaceMaterial.initialize({effectName:'builtin-unlit',defines:{USE_TEXTURE:true,USE_ALPHA_TEST:true,USE_INSTANCING:true}});
-                this.uniformFaceMaterial.setProperty('mainTexture',art.faces.values().next().value!);
+                this.uniformFaceMaterial.setProperty('mainTexture',art.glyphTexture??art.faces.values().next().value!);
                 this.uniformFaceMaterial.setProperty('mainColor',new Color(255,255,255,255));
                 this.uniformFaceMaterial.setProperty('alphaThreshold',.05);
             }
@@ -167,9 +198,10 @@ export class MahjongModels {
     }
     /** 透明字面贴在不透明牌壳上；所有牌同一共享unlit字面材质，不逐牌调色。 */
     private alphaFace(mesh:Mesh,key:string):Mesh {
-        const p=Array.from(mesh.readAttribute(0,gfx.AttributeName.ATTR_POSITION)!),n=Array.from(mesh.readAttribute(0,gfx.AttributeName.ATTR_NORMAL)!),all=Array.from(mesh.readIndices(0)!),indices:number[]=[],uv:number[]=[],r=MAHJONG_V2_RECTS[key];
+        if(this.art.faceStyle==='delivered42')return this.trackMesh(utils.MeshUtils.createMesh(face42Geometry(key,this.art.glyphRects,this.art.glyphTexture!.width,this.art.glyphTexture!.height)));
+        const p=Array.from(mesh.readAttribute(0,gfx.AttributeName.ATTR_POSITION)!),n=Array.from(mesh.readAttribute(0,gfx.AttributeName.ATTR_NORMAL)!),all=Array.from(mesh.readIndices(0)!),indices:number[]=[],uv:number[]=[],r=this.art.glyphRects?.get(key)??MAHJONG_ALL_RECTS[key];
         for(let i=0;i<all.length;i+=3)if(all.slice(i,i+3).every(j=>p[j*3+1]>.01199))indices.push(all[i],all[i+1],all[i+2]);
-        for(let i=0;i<p.length;i+=3){uv.push((r.x+(p[i]/.028+.5)*r.w)/2048,(r.y+(p[i+2]/.038+.5)*r.h)/1536);p[i+1]+=.00003;}
+        for(let i=0;i<p.length;i+=3){uv.push((r.x+(p[i]/.028+.5)*r.w)/(this.art.glyphTexture?.width??2048),(r.y+(p[i+2]/.038+.5)*r.h)/(this.art.glyphTexture?.height??this.art.atlasHeight??1536));p[i+1]+=.00003;}
         return this.trackMesh(utils.MeshUtils.createMesh({positions:p,normals:n,uvs:uv,indices}));
     }
 

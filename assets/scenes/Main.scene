@@ -376,7 +376,7 @@
       "__id__": 1
     },
     "_children": [],
-    "_active": true,
+    "_active": false,
     "_components": [],
     "_prefab": null,
     "_lpos": {
@@ -723,7 +723,7 @@
         "__id__": 259
       }
     ],
-    "_active": true,
+    "_active": false,
     "_components": [
       {
         "__id__": 258
@@ -778,7 +778,7 @@
         "__id__": 130
       }
     ],
-    "_active": true,
+    "_active": false,
     "_components": [
       {
         "__id__": 31
