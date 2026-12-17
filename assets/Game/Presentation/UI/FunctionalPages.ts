@@ -155,6 +155,8 @@ export class FunctionalPages {
     private readonly layer: Node;
     private readonly safe: Node;
     private readonly backdrop: Node;
+    private lobbyMascot?: SpriteFrame;
+    private lobbyLoading?: { node: Node; background: Node; content: Node };
     private home?: FunctionalPage;
     private arena?: ArenaOverlay;
     private arenaCleanup?: () => void;
@@ -192,7 +194,8 @@ export class FunctionalPages {
     private dailyBackground?:Node;
     private daily:DailyChallengeService;
     private dailyTitleHost?:Node;
-    private dailyTitleView?:Promise<TitleArtworkView|null>;
+    private dailyTitleScope?:LifecycleScope;
+    private dailyTitleView?:Promise<TitleArtworkView>;
     private dailyTitleRequest=0;
     private dailyEntryIcon?:Node;
     private dailyEntryCue?:Node;
@@ -313,11 +316,17 @@ export class FunctionalPages {
             }
         };
         const loadPreferences=step(load());
-        let home: FunctionalPage, backdrop: Awaited<ReturnType<typeof ResManager.Instance.acquire<SpriteFrame>>>;
+        type SpriteHandle = Awaited<ReturnType<typeof ResManager.Instance.acquire<SpriteFrame>>>;
+        let home: FunctionalPage, art: [SpriteHandle, SpriteHandle | undefined];
+        const loadHomeSprite = (name: string): Promise<SpriteHandle> => ResManager.Instance.acquire(
+            'Textures/' + name + '/spriteFrame', SpriteFrame, { bundle, scope: this.scope, timeoutMs: 15000 });
         try {
-            [home, backdrop] = await Promise.all([
+            [home, art] = await Promise.all([
                 step(this.mount('home', this.scope)),
-                step(ResManager.Instance.acquire('Textures/sky_home/spriteFrame', SpriteFrame, { bundle, scope: this.scope, timeoutMs: 15000 })),
+                step(Promise.all([loadHomeSprite('sky_home'), loadHomeSprite('lobby_loading_mascot').catch(error => {
+                    if (this.scope.isActive) console.warn('[LobbyLoading] mascot unavailable', error);
+                    return undefined;
+                })])),
                 loadPreferences,
                 step(loadPreferences.then(()=>this.account.init(Date.now(),Math.max(this.completed,this.host.normalLevel()-1))).then(()=>this.revival.init()).catch(error => console.error('[Revival] wallet unavailable', error))),
             ]);
@@ -330,12 +339,10 @@ export class FunctionalPages {
         const titleHost=createUiNode(home.node.getChildByName('Content')!,'DailyTitle',280,68);titleHost.setPosition(0,-50,0);titleHost.active=false;this.dailyTitleHost=titleHost;
         for(const name of ['Btn_daily','Btn_arena']){const n=home.node.getChildByPath('Content/'+name)!;n.setPosition(n.position.x,-178,0);}
         for(const name of ['Btn_start','LevelPlate','Level']){const n=home.node.getChildByPath('Content/'+name)!;n.setPosition(n.position.x,n.position.y-25,0);}
-        this.dailyTitleView=loadTitleArtwork(this.scope).then(art=>{if(!this.scope.isActive)return null;const view=new TitleArtworkView(titleHost,art);
-            this.scope.add(()=>view.dispose());return view;
-        }).catch(error=>{if(this.scope.isActive)console.warn('[DailyTitle] artwork unavailable',error);return null;});
         const sprite = this.backdrop.addComponent(Sprite);
         sprite.sizeMode = Sprite.SizeMode.CUSTOM;
-        sprite.spriteFrame = backdrop.value;
+        sprite.spriteFrame = art[0].value;
+        this.lobbyMascot = art[1]?.value;
         this.scope.add(() => { if (isValid(sprite, true)) sprite.spriteFrame = null; });
         for (const name of ['EnergyPlate', 'EnergyIcon', 'EnergyCount', 'Btn_energy_add']) {
             home.node.getChildByPath('Content/' + name)!.active = false;
@@ -374,13 +381,16 @@ export class FunctionalPages {
         this.setDailyChallengeUnlocked(dailyUnlocked);
         this.home.setText('Content/Btn_daily/Subtitle',dailyUnlocked?this.dailyFreeCaption():'通关3关解锁');
         this.refreshDailyToolButton();
-        void this.refreshDailyTitle(dailyUnlocked);
         this.backdrop.active = this.home.node.active = this.layer.active = true;
+        void this.refreshDailyTitle(dailyUnlocked);
     }
 
     private refreshDailyTitle(unlocked:boolean):Promise<void>{
-        const host=this.dailyTitleHost;if(!host)return Promise.resolve();
-        if(!unlocked){host.active=false;this.dailyTitleRequest++;return Promise.resolve();}
+        if(!unlocked){
+            this.dailyTitleRequest++;
+            this.clearHomeTitle();
+            return Promise.resolve();
+        }
         if(this.dailyHomePending)return this.dailyHomePending;
         this.dailyHomeRefreshAt=Date.now()+30000;const request=++this.dailyTitleRequest;
         this.dailyHomePending=(async()=>{
@@ -388,16 +398,43 @@ export class FunctionalPages {
                 // 免费次数不等待称号图集，避免首次资源加载时按钮一直显示占位符。
                 const data=await this.daily.readHome();this.dailyHomeDay=data.day;this.dailyHomeRemaining=data.remaining;
                 if(!this.scope.isActive||request!==this.dailyTitleRequest||!this.home?.node.active)return;
-                this.home.setText('Content/Btn_daily/Subtitle',this.dailyFreeCaption());host.active=false;
-                if(data.region&&data.titleLevel){
-                    const title=await this.dailyTitleView;
-                    if(title&&this.scope.isActive&&request===this.dailyTitleRequest&&this.home?.node.active){title.show({kind:'daily',regionId:data.region,titleLevel:data.titleLevel},280);host.active=true;}
-                }
+                this.home.setText('Content/Btn_daily/Subtitle',this.dailyFreeCaption());
+                if(data.region&&data.titleLevel)void this.showHomeTitle(data.region,data.titleLevel,request);
+                else this.clearHomeTitle();
             }catch(error){if(this.scope.isActive){console.warn('[DailyTitle] cloud home data unavailable',error);
                 if(request===this.dailyTitleRequest&&this.home?.node.active)this.home.setText('Content/Btn_daily/Subtitle',this.dailyFreeCaption(true));}}
             finally{this.dailyHomePending=undefined;}
         })();
         return this.dailyHomePending;
+    }
+    private async showHomeTitle(regionId:string,titleLevel:number,request:number):Promise<void>{
+        const host=this.dailyTitleHost;
+        if(!host)return;
+        const scope=this.dailyTitleScope??=this.scope.child();
+        this.dailyTitleView??=loadTitleArtwork(scope).then(art=>{
+            scope.assertActive();
+            const view=new TitleArtworkView(host,art);
+            scope.add(()=>view.dispose());
+            return view;
+        });
+        try{
+            const view=await this.dailyTitleView;
+            if(!scope.isActive||request!==this.dailyTitleRequest||!this.home?.node.active)return;
+            view.show({kind:'daily',regionId,titleLevel},280);
+            host.active=true;
+        }catch(error){
+            if(scope.isActive){
+                this.clearHomeTitle();
+                console.warn('[DailyTitle] artwork unavailable',error);
+            }
+        }
+    }
+    private clearHomeTitle():void{
+        if(this.dailyTitleHost)this.dailyTitleHost.active=false;
+        const scope=this.dailyTitleScope;
+        this.dailyTitleScope=undefined;
+        this.dailyTitleView=undefined;
+        scope?.dispose();
     }
     private dailyFreeCaption(failed=false):string{
         const day=Math.floor((Date.now()+8*3600000)/86400000),known:number[]=[];
@@ -574,27 +611,35 @@ export class FunctionalPages {
     }
 
     private async openDailyLobby():Promise<void>{
-        if(this.dailyLobby||!this.homePause||!this.home||!this.scope.isActive)return;
+        if(this.dailyLobby||this.lobbyLoading||!this.homePause||!this.home||!this.scope.isActive)return;
         if(this.dailyOpening)return;
         if(Math.max(this.completed,this.host.normalLevel()-1)<3){this.host.showToast('成功通关普通模式3关后解锁每日挑战');return;}
-        this.dailyOpening=true;let regionId:string|null;
-        try{regionId=(await this.daily.init()).region;}catch(error){this.host.showToast(error instanceof Error?error.message:'每日云进度读取失败，请重试');return;}finally{this.dailyOpening=false;}
-        if(!this.scope.isActive||!this.homePause||this.dailyLobby)return;
-        const lobby=new DailyChallengeLobby(this.safe,this.scope,{
-            regionId,titleLevel:this.daily.state!.titleLevel??1,progress:this.daily.state!,
-            toast:message=>this.host.showToast(message),
-            onRanking:()=>{void this.openDailyRanking();},
-            onBack:()=>{if(this.dailyEntering){lobby.notify('正在核对入场状态，请稍候');return;}if(this.dailyLobby===lobby)this.showHome();},
-            onConfirmRegion:async id=>{await this.daily.select(id);lobby.setProgress(this.daily.state!);},
-            onChallenge:()=>{void this.enterDaily();},
-        });
-        this.dailyLobby=lobby;this.home.node.active=this.backdrop.active=false;
-        if(!this.dailyBackground){
-            const bg=createUiNode(this.layer,'DailyFullScreenBackground',941,1672);bg.setSiblingIndex(this.safe.getSiblingIndex());this.dailyBackground=bg;
+        this.dailyOpening=true;
+        const closeLoading = this.beginLobbyLoading('正在前往全国挑战');
+        try {
+            let regionId:string|null;
+            try{regionId=(await this.daily.init()).region;}
+            catch(error){if(this.scope.isActive)this.host.showToast(error instanceof Error?error.message:'每日云进度读取失败，请重试');return;}
+            if(!this.scope.isActive||!this.homePause||this.dailyLobby)return;
+            const lobby=new DailyChallengeLobby(this.safe,this.scope,{
+                regionId,titleLevel:this.daily.state!.titleLevel??1,progress:this.daily.state!,
+                toast:message=>this.host.showToast(message),
+                onRanking:()=>{void this.openDailyRanking();},
+                onBack:()=>{if(this.dailyEntering){lobby.notify('正在核对入场状态，请稍候');return;}if(this.dailyLobby===lobby)this.showHome();},
+                onConfirmRegion:async id=>{await this.daily.select(id);lobby.setProgress(this.daily.state!);},
+                onChallenge:()=>{void this.enterDaily();},
+            });
+            this.dailyLobby=lobby;this.home.node.active=this.backdrop.active=false;
+            if(!this.dailyBackground){
+                const bg=createUiNode(this.layer,'DailyFullScreenBackground',941,1672);bg.setSiblingIndex(this.safe.getSiblingIndex());this.dailyBackground=bg;
+            }
+            this.dailyBackground.active=true;this.resize();
+            try{await lobby.load();if(this.scope.isActive&&this.dailyLobby===lobby){this.clearHomeTitle();this.resize();lobby.setEntryState(3-this.daily.state!.used,this.daily.state!.wins);}}
+            catch(error){if(this.scope.isActive&&this.dailyLobby===lobby){console.error('[DailyLobby] load failed',error);this.showHome();this.host.showToast('地图加载失败，请重试');}}
+        } finally {
+            this.dailyOpening = false;
+            closeLoading();
         }
-        this.dailyBackground.active=true;this.resize();
-        try{await lobby.load();if(this.scope.isActive&&this.dailyLobby===lobby){this.resize();lobby.setEntryState(3-this.daily.state!.used,this.daily.state!.wins);}}
-        catch(error){if(this.scope.isActive&&this.dailyLobby===lobby){console.error('[DailyLobby] load failed',error);this.showHome();this.host.showToast('地图加载失败，请重试');}}
     }
 
     private async openDailyRanking():Promise<void>{
@@ -624,8 +669,9 @@ export class FunctionalPages {
             }
             if(!this.scope.isActive)return;this.activeDaily=ticket;
             this.dailyRanking?.dispose();this.dailyRanking=undefined;
-        this.dailyLobby?.dispose();this.dailyLobby=undefined;if(this.dailyBackground)this.dailyBackground.active=false;
+            this.dailyLobby?.dispose();this.dailyLobby=undefined;if(this.dailyBackground)this.dailyBackground.active=false;
             this.closeModal();this.home!.node.active=this.backdrop.active=this.layer.active=false;
+            this.clearHomeTitle();
             this.host.setTableVisible(true);GameAudio.Instance.setScene(GameAudioCue.ArenaBgm);
             const release=this.homePause;this.homePause=undefined;release?.();
         }catch(error){
@@ -827,6 +873,40 @@ export class FunctionalPages {
         FriendLeaderboard.Instance.recordWin(level, seconds);
     }
 
+    /** 使用首页已就绪的本地美术覆盖实际等待，目标页就绪后同帧撤掉并恢复交互。 */
+    private beginLobbyLoading(caption: string): () => void {
+        const node = createUiNode(this.layer, 'LobbyLoading', 720, 1280);
+        node.addComponent(BlockInputEvents);
+        const frame = this.backdrop.getComponent(Sprite)!.spriteFrame!;
+        const { width, height } = frame.originalSize;
+        const background = createUiNode(node, 'Sky', width, height);
+        const sky = background.addComponent(Sprite);
+        sky.sizeMode = Sprite.SizeMode.CUSTOM;
+        sky.spriteFrame = frame;
+        const content = createUiNode(node, 'LoadingContent', 720, 1280);
+        if (this.lobbyMascot) {
+            const size = this.lobbyMascot.originalSize;
+            const mascotNode = createUiNode(content, 'CloudMascot', 252, 252 * size.height / size.width);
+            mascotNode.setPosition(0, 42, 0);
+            const mascot = mascotNode.addComponent(Sprite);
+            mascot.sizeMode = Sprite.SizeMode.CUSTOM;
+            mascot.trim = false;
+            mascot.spriteFrame = this.lobbyMascot;
+        }
+        const plate = createUiNode(content, 'CaptionPlate', 362, 58);
+        plate.setPosition(0, this.lobbyMascot ? -143 : 0, 0);
+        drawPanel(plate.addComponent(Graphics), 362, 58, '#F4FBFF', '#9CD7FA', 29);
+        const label = createLabelNode(plate, 'Caption', caption, 28, hexColor('#173C6A'), 338, 48);
+        label.isBold = true;
+        this.lobbyLoading = { node, background, content };
+        this.resize();
+        return () => {
+            if (this.lobbyLoading?.node !== node) return;
+            this.lobbyLoading = undefined;
+            this.destroy(node);
+        };
+    }
+
     private resize(): void {
         const state = this.host.viewport.snapshot;
         const width = state.physicalWidth / view.getScaleX(), height = state.physicalHeight / view.getScaleY();
@@ -834,6 +914,14 @@ export class FunctionalPages {
         this.host.viewport.applyContent(this.safe);
         const scale = Math.max(width / 900, height / 1600);
         this.backdrop.setScale(scale, scale, 1);
+        if (this.lobbyLoading) {
+            const { node, background, content } = this.lobbyLoading;
+            node.getComponent(UITransform)!.setContentSize(width, height);
+            const size = background.getComponent(UITransform)!;
+            const cover = Math.max(width / size.width, height / size.height);
+            background.setScale(cover, cover, 1);
+            this.host.viewport.applyContent(content);
+        }
         if(this.dailyBackground){this.dailyBackground.setScale(1,1,1);this.dailyBackground.getComponent(UITransform)!.setContentSize(width,height);
             this.dailyLobby?.fitBackground(this.dailyBackground,width,height);}
         const safeScale = this.safe.scale.x;
@@ -1070,6 +1158,7 @@ export class FunctionalPages {
             this.host.setTableVisible(true);
             GameAudio.Instance.setScene(GameAudioCue.GameBgm);
             this.backdrop.active = home.node.active = this.layer.active = false;
+            this.clearHomeTitle();
             const release = this.homePause;
             this.homePause = undefined;
             release?.();
@@ -1151,7 +1240,7 @@ export class FunctionalPages {
                 status.string='正在检查好友榜授权…';
                 modal.page.setText('Content/OwnTitle','我的好友排名');
                 modal.page.setText('Content/OwnRank','查询中');
-                modal.page.setText('Content/OwnScore','按最高关卡与同关用时排序');
+                modal.page.setText('Content/OwnScore','最高关卡\n同关比用时');
                 void (async()=>{
                     if(this.friendPermissionDenied){
                         const allowed=await FriendLeaderboard.Instance.openSettings();
@@ -1167,7 +1256,7 @@ export class FunctionalPages {
                         :result==='unsupported'?'好友榜仅在微信小游戏中可用'
                         :result==='privacy-required'?'好友榜授权暂不可用，请稍后重试'
                         :result==='failed'?'好友榜暂不可用，请稍后重试':'';
-                    modal.page?.setText('Content/OwnRank',result==='shown'?'见上方榜单':'—');
+                    modal.page?.setText('Content/OwnRank',result==='shown'?'见榜单':'—');
                 })().catch(error=>{console.warn('[FriendLeaderboard] open failed',error);if(this.modal===modal)status.string='好友榜暂不可用，请稍后重试';});
             } else {
                 FriendLeaderboard.Instance.hide();
@@ -1178,7 +1267,8 @@ export class FunctionalPages {
     };
 
     private openArena(page: 'lobby' | 'victory' = 'lobby'): void {
-        if (this.arena || !this.homePause || !this.home || !this.scope.isActive) return;
+        if (this.arena || this.lobbyLoading || !this.homePause || !this.home || !this.scope.isActive) return;
+        const closeLoading = page === 'lobby' ? this.beginLobbyLoading('正在前往擂台赛') : undefined;
         GameAudio.Instance.setScene(GameAudioCue.HomeBgm);
         this.home.node.active = false;
         this.backdrop.active = false;
@@ -1198,15 +1288,15 @@ export class FunctionalPages {
         });
         this.arena = arena;
         this.arenaCleanup=this.scope.add(() => arena.dispose());
-        void arena.show(page);
+        void arena.show(page).then(()=>{
+            if(this.arena===arena&&!this.home?.node.active)this.clearHomeTitle();
+        }).finally(closeLoading);
         void this.refreshArenaCloud();
     }
     private warmArenaPages(): void {
         this.releaseArenaPageWarmup();
         const scope = this.scope.child();
         this.arenaPageWarmup = scope;
-        // 称号图集与大厅页一起留在擂台流程作用域，返回大厅时不重新下载/上传纹理。
-        void loadTitleArtwork(scope).catch(error=>{if(scope.isActive)console.warn('[ArenaUI] title prefetch failed',error);});
         // 中文注释：整段擂台流程保留大厅页，并在牌局中准备胜利页，避免结算和返回时重载远程 Bundle。
         for (const page of ['ArenaLobbyPage', 'ArenaVictoryPage']) {
             void ResManager.Instance.acquire('Prefabs/Pages/' + page, Prefab,
@@ -1382,6 +1472,7 @@ export class FunctionalPages {
             this.arenaResult=null;
             this.closeModal();this.disposeArena();
             this.home!.node.active=this.backdrop.active=this.layer.active=false;
+            this.clearHomeTitle();
             this.host.setTableVisible(true);this.updateWalletDisplay();
             GameAudio.Instance.setScene(GameAudioCue.ArenaBgm);
             const release=this.homePause;this.homePause=undefined;release?.();

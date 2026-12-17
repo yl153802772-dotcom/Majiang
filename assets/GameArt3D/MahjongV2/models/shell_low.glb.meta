@@ -1,0 +1,75 @@
+{
+  "ver": "2.3.14",
+  "importer": "gltf",
+  "imported": true,
+  "uuid": "e13e786f-ee90-4e49-9010-b7713cbba91b",
+  "files": [],
+  "subMetas": {
+    "657b2": {
+      "importer": "gltf-mesh",
+      "uuid": "e13e786f-ee90-4e49-9010-b7713cbba91b@657b2",
+      "displayName": "",
+      "id": "657b2",
+      "name": "shell_low.mesh",
+      "userData": {
+        "gltfIndex": 0,
+        "triangleCount": 256
+      },
+      "ver": "1.1.1",
+      "imported": true,
+      "files": [
+        ".bin",
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "4695b": {
+      "importer": "gltf-scene",
+      "uuid": "e13e786f-ee90-4e49-9010-b7713cbba91b@4695b",
+      "displayName": "",
+      "id": "4695b",
+      "name": "shell_low.prefab",
+      "userData": {
+        "gltfIndex": 0
+      },
+      "ver": "1.0.14",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    }
+  },
+  "userData": {
+    "imageMetas": [],
+    "lods": {
+      "enable": false,
+      "hasBuiltinLOD": false,
+      "options": [
+        {
+          "screenRatio": 0.25,
+          "faceCount": 1
+        },
+        {
+          "screenRatio": 0.125,
+          "faceCount": 0.25
+        },
+        {
+          "screenRatio": 0.01,
+          "faceCount": 0.1
+        }
+      ]
+    },
+    "assetFinder": {
+      "meshes": [
+        "e13e786f-ee90-4e49-9010-b7713cbba91b@657b2"
+      ],
+      "skeletons": [],
+      "textures": [],
+      "materials": [],
+      "scenes": [
+        "e13e786f-ee90-4e49-9010-b7713cbba91b@4695b"
+      ]
+    }
+  }
+}

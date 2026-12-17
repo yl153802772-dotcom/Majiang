@@ -69,7 +69,12 @@ export class MahjongBlockView {
             card.root.setPosition(this.cards.length === 2 ? (this.pose?projector.designToWorldScale((i===0?-1:1)*this.pose.width*0.515):projector.logicalToWorldScale((i === 0 ? -1 : 1) * MAHJONG_MODEL.doubleOffset)) : 0, 0, 0);
             // 字面是实体模型的一部分，暗牌标记不能关闭渲染；是否可见由真实姿态和深度遮挡决定。
             // 否则侧立/倒扣牌被碰翻后，会露出没有字的白色正面。
-            if(card.faceBody){card.faceBody.mesh=card.faceMesh;card.faceBody.enabled=true;}
+            if (card.faceBody) {
+                if (card.faceBody.mesh !== card.faceMesh) {
+                    card.faceBody.mesh = card.faceMesh;
+                }
+                card.faceBody.enabled = true;
+            }
             card.faceBodies?.forEach(face=>face.enabled=true);
             for(const child of card.root.children)if(child.name.startsWith('FaceDecal-'))child.active=true;
             card.body.setSharedMaterial(this.models.normalMaterial, 0);
@@ -78,7 +83,9 @@ export class MahjongBlockView {
             card.edgeNode.active = entry.selectable && (!this.pile || hint);
             if (this.pile) {
                 // 提示只贴平整正面，沿真实姿态遮挡；不放大牌体，不覆盖侧面和背面。
-                card.edge.mesh = card.faceMesh;
+                if (card.edge.mesh !== card.faceMesh) {
+                    card.edge.mesh = card.faceMesh;
+                }
                 card.edgeNode.setScale(1, 1, 1);
                 card.edgeNode.setPosition(0, -MAHJONG_MODEL.thickness / 2 + .00018, 0);
                 card.edge.setSharedMaterial(this.models.hintMaterial, 0);

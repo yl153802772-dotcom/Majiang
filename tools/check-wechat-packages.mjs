@@ -12,7 +12,7 @@ const bundleConfig = directory => {
 const limits = { main: 4_000_000, total: 30_000_000 };
 const requiredPaths = {
     'game-home': ['Prefabs/Pages/HomePage', 'Prefabs/Pages/FailurePage', 'Textures/sky_home/spriteFrame'],
-    'game-3d': ['prefabs/white', 'prefabs/characters_1', 'textures/atlases/glyphs_alpha/texture'],
+    'game-3d': ['prefabs/white', 'prefabs/characters_1', 'textures/atlases/glyphs_38/texture', 'textures/atlases/legacy_faces'],
     'game-vfx': ['Prefabs/MahjongComboFx', 'Textures/combo_atlas_v6/texture'],
     'game-result-success': [0, 1, 2].map(index => 'success_' + index + '/texture'),
     'game-result-failure': [0, 1, 2].map(index => 'failure_' + index + '/texture'),
@@ -37,12 +37,17 @@ assert.ok(settingsFile, '引擎资源配置缺失');
 const settings = read('src/' + settingsFile);
 assert.equal(settings.engine.platform, 'wechatgame');
 const remoteBundles = settings.assets.remoteBundles;
-assert.deepEqual([...remoteBundles].sort(), ['game-arena', 'game-audio'], '擂台与音频应使用独立远程 Bundle');
+assert.deepEqual([...remoteBundles].sort(), ['game-arena', 'game-audio', 'game-daily'], '擂台、音频与每日地图应使用独立远程 Bundle');
+assert.ok(!packages.has('game-daily'), '地图不能重复进入微信分包');
 assert.ok(!packages.has('game-arena'), '远程擂台不能重复进入微信分包');
 assert.ok(!packages.has('game-audio'), '远程音频不能重复进入微信分包');
 assert.ok(read('project.config.json').packOptions?.ignore?.some(rule => rule.type === 'folder' && rule.value === 'remote'), '远程资源必须从微信上传包排除');
 const arena = bundleConfig('remote/game-arena');
 const audio = bundleConfig('remote/game-audio');
+const daily = bundleConfig('remote/game-daily');
+assert.deepEqual(daily.deps, [], '地图Bundle不应跨包引用');
+const dailyPaths=new Set(Object.values(daily.paths).map(([p])=>p));
+for(const p of ['regions','region_ids','china_regions','map_material/spriteFrame','page_base_locked/spriteFrame','ui_protected_overlay/spriteFrame','ui_variable_erase/spriteFrame','labels/chongqing/spriteFrame','ui/selected_pin/spriteFrame'])assert.ok(dailyPaths.has(p),'每日地图资源缺失 '+p);
 assert.deepEqual(audio.deps, [], '音频 Bundle 有跨包依赖');
 const audioPaths = new Set(Object.values(audio.paths).map(([assetPath]) => assetPath));
 for (const id of ['home_bgm', 'game_bgm', 'arena_bgm', 'ui_click', 'tile_deal_land_01',
@@ -53,6 +58,7 @@ for (const id of ['home_bgm', 'game_bgm', 'arena_bgm', 'ui_click', 'tile_deal_la
 }
 const arenaPaths = new Set(Object.values(arena.paths).map(([assetPath]) => assetPath));
 for (const page of ['Lobby', 'Ranking', 'Victory', 'Create']) assert.ok(arenaPaths.has('Prefabs/Pages/Arena' + page + 'Page'));
+assert.ok(arenaPaths.has('TitleUI/titles_ui'), '远程擂台Bundle缺少称号图集/映射');
 for (const glyph of ['0','1','2','3','4','5','6','7','8','9','plus','fen']) assert.ok(arenaPaths.has('Textures/Calibrated/font/glyph_' + glyph + '/spriteFrame'), '动态金字丢失 ' + glyph);
 const preloaded = new Set(settings.assets.preloadBundles.map(entry => entry.bundle));
 for (const [name, expected] of Object.entries(requiredPaths)) {

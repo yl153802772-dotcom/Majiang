@@ -63,7 +63,7 @@ export class SkyWhiteGameView {
     private readonly bufferCount: Label;
     private readonly meldCount: Label;
     private readonly blocks: Array<{ node: Node; labels: Label[]; tiles: MahjongUiTile[] }> = [];
-    private readonly melds: Array<{ node: Node; labels: Label[]; tiles: MahjongUiTile[]; index: Label }> = [];
+    private readonly melds: Array<{ node: Node; labels: Label[]; tiles: MahjongUiTile[]; index: Node; paper: Node | null }> = [];
     private readonly faces: HudTileFaces | null;
     private readonly slotLocks: {node: Node; button: Button}[] = [];
     private readonly toolBadges: Array<{tool:BoardTool;video:Node;arena:Node;arenaText:Label;global:Node;globalText:Label}> = [];
@@ -77,7 +77,11 @@ export class SkyWhiteGameView {
         this.root = createUiNode(parent, 'GameHudMessages', 720, 1280);
         this.faces = null;
         try {
-            if (art) { this.faces=new HudTileFaces(art.faces,!!art.variants,art.uiStyle!=='legacy38'&&art.faceStyle==='delivered42',art.faceRects); this.scope.add(()=>this.faces!.dispose()); }
+            if (art) {
+                this.faces = new HudTileFaces(art.faces, !!art.variants,
+                    art.uiStyle !== 'legacy38' && art.faceStyle === 'delivered42', art.faceRects, art.uiCards);
+                this.scope.add(() => this.faces!.dispose());
+            }
             this.remaining = label(hud, 'TopHud/Remaining_Value');
             this.level = label(hud, 'TopHud/Level_Text');
             // 倒计时、星星钱包和擂台积分分别绑定各自数据，不共用数值字段。
@@ -85,10 +89,12 @@ export class SkyWhiteGameView {
             label(hud, 'TopHud/Star_Value').string = '0';
             this.arenaScorePlate=createUiNode(child(hud,'TopHud'),'ArenaScorePlate',248,44);
             this.arenaScorePlate.setPosition(0,-48,0);
-            drawPanel(this.arenaScorePlate.addComponent(Graphics),248,44,'#F5FBFF','#8FCDF1',22);
-            const accent=createUiNode(this.arenaScorePlate,'GoldRim',236,34);
-            const rim=accent.addComponent(Graphics);rim.strokeColor=hexColor('#E6C987');rim.lineWidth=1;rim.roundRect(-118,-17,236,34,17);rim.stroke();
-            createLabelNode(this.arenaScorePlate,'ArenaScoreTitle','本局积分',18,hexColor('#214C80'),100,36).node.setPosition(-54,0,0);
+            if (!this.applyStaticArt(this.arenaScorePlate, 'arena_score_face')) {
+                drawPanel(this.arenaScorePlate.addComponent(Graphics),248,44,'#F5FBFF','#8FCDF1',22);
+                const accent=createUiNode(this.arenaScorePlate,'GoldRim',236,34);
+                const rim=accent.addComponent(Graphics);rim.strokeColor=hexColor('#E6C987');rim.lineWidth=1;rim.roundRect(-118,-17,236,34,17);rim.stroke();
+                createLabelNode(this.arenaScorePlate,'ArenaScoreTitle','本局积分',18,hexColor('#214C80'),100,36).node.setPosition(-54,0,0);
+            }
             this.arenaScoreValue=createLabelNode(this.arenaScorePlate,'ArenaScoreValue','0',26,hexColor('#B7802F'),106,38);
             this.arenaScoreValue.node.setPosition(54,0,0);this.arenaScoreValue.isBold=true;
             this.arenaScorePlate.active=false;
@@ -104,8 +110,10 @@ export class SkyWhiteGameView {
                 const button=bindings.addButton,node=button.node,sprite=node.getComponent(Sprite),wasEnabled=sprite?.enabled;
                 if(sprite)sprite.enabled=false;
                 const face=createUiNode(node,'HuHelpFace',78,78);
-                drawPanel(face.addComponent(Graphics),78,78,'#2F99EC','#D8F4FF',39);
-                createLabelNode(face,'Question','?',50,hexColor('#FFFFFF'),72,72);
+                if (!this.applyStaticArt(face, 'help_face')) {
+                    drawPanel(face.addComponent(Graphics),78,78,'#2F99EC','#D8F4FF',39);
+                    createLabelNode(face,'Question','?',50,hexColor('#FFFFFF'),72,72);
+                }
                 button.interactable=!!pages;
                 const click=():void=>{if(!this.disposed)pages?.huRules();};
                 node.on(Button.EventType.CLICK,click);
@@ -119,8 +127,10 @@ export class SkyWhiteGameView {
                 button.interactable = !!pages;
                 if (!pages) continue;
                 const video=createUiNode(node,'VideoBadge',32,32);video.setPosition(21,29,0);
-                drawPanel(video.addComponent(Graphics),32,32,'#2588D8','#FCE9AB',16);
-                createLabelNode(video,'Play','▶',17,hexColor('#FFFFFF'),27,25);
+                if (!this.applyStaticArt(video, 'video_badge')) {
+                    drawPanel(video.addComponent(Graphics),32,32,'#2588D8','#FCE9AB',16);
+                    createLabelNode(video,'Play','▶',17,hexColor('#FFFFFF'),27,25);
+                }
                 const arena=createUiNode(node,'ArenaStockBadge',42,26);arena.setPosition(17,29,0);
                 drawPanel(arena.addComponent(Graphics),42,26,'#FFF4D1','#D9A955',13);
                 const arenaText=createLabelNode(arena,'ArenaStockCount','',17,hexColor('#174C83'),38,25);
@@ -146,8 +156,10 @@ export class SkyWhiteGameView {
                     node.active = false; node.removeFromParent(); node.destroy();
                 });
                 node.setPosition(47.5 + (index - 3.5) * 91, -40, 0);
-                drawPanel(node.addComponent(Graphics), 86, 112, '#B5D9F1', '#EDF9FF', 15);
-                createLabelNode(node, 'Label', '▶\n解锁', 23, hexColor('#174C83'), 82, 100);
+                if (!this.applyStaticArt(node, 'unlock_face')) {
+                    drawPanel(node.addComponent(Graphics), 86, 112, '#B5D9F1', '#EDF9FF', 15);
+                    createLabelNode(node, 'Label', '▶\n解锁', 23, hexColor('#174C83'), 82, 100);
+                }
                 const button = node.addComponent(Button);
                 button.transition = Button.Transition.NONE;
                 node.on(Button.EventType.CLICK, () => pages?.expandBuffer());
@@ -155,8 +167,10 @@ export class SkyWhiteGameView {
             }
             for (const node of bindings.meldSlots) {
                 const slot = node.getComponent(SkyWhiteMeldSlotBindings);
-                if (!slot?.index || (art ? slot.tiles.length !== 4 : slot.cards.length !== 4)) throw new Error('Meld slot prefab bindings incomplete');
-                this.melds.push({ node, index: slot.index, labels: art ? [] : slot.cards, tiles:art ? slot.tiles : [] });
+                if (!slot || (art ? slot.tiles.length !== 4 : slot.cards.length !== 4)) throw new Error('Meld slot prefab bindings incomplete');
+                const index = slot.index?.node ?? child(node, 'Index');
+                const paper = slot.index ? node.getChildByName('IndexPaper') : null;
+                this.melds.push({ node, index, paper, labels: art ? [] : slot.cards, tiles:art ? slot.tiles : [] });
             }
             this.phase = this.text('Phase', '', 315, 966, 20, 600, 30);
             this.toast = this.text('Toast', '', 325, 192, 22, 600, 40);
@@ -260,6 +274,16 @@ export class SkyWhiteGameView {
             lock.button.interactable = !!this.pages && !snapshot.terminal && snapshot.bufferCapacity === i + 6;
         });
     }
+    private applyStaticArt(node: Node, name: string): boolean {
+        const frame = this.hud.getChildByPath('StaticHudArt/' + name)?.getComponent(Sprite)?.spriteFrame;
+        if (!frame) return false;
+        const sprite = node.addComponent(Sprite);
+        sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+        sprite.trim = false;
+        sprite.spriteFrame = frame;
+        return true;
+    }
+
     refreshToolBadges():void {
         if(this.disposed)return;
         for(const badge of this.toolBadges){
@@ -292,9 +316,8 @@ export class SkyWhiteGameView {
     }
     renderMeld(snapshot: GameSnapshot): void {
         this.melds.forEach((panel, i) => {
-            const meld = snapshot.melds[i]; panel.index.node.active = !meld;
-            const paper = panel.node.getChildByName('IndexPaper');
-            if (paper) paper.active = !meld;
+            const meld = snapshot.melds[i]; panel.index.active = !meld;
+            if (panel.paper) panel.paper.active = !meld;
             panel.tiles.forEach((view,n)=>{
                 const count=meld?.cards.length??3,step=count===4?36:44;
                 view.setCard(meld?.cards[n]??null,this.faces!,count===4?33:40,count===4?54:62);

@@ -15,6 +15,8 @@ const {generateLevel}=require('../assets/Game/Config/GeneratedLevel.ts');
 const {GameSession}=require('../assets/Game/Application/GameSession.ts');
 const {validateLevel}=require('../assets/Game/Domain/LevelValidator.ts');
 const {isCard,cardKey}=require('../assets/Game/Domain/CardTypes.ts');
+const {MAHJONG_ALL_RECTS}=require('../assets/Game/Presentation/Table3D/MahjongVisualLayout.ts');
+const {bodyPolygons,PILE_PLAY_AREA}=require('../assets/Game/Domain/MahjongGeometry.ts');
 const names={wan:'characters',tong:'dots',tiao:'bamboo'};
 const report=[];
 function verifyBoard(snapshot,expectedTiles,round){
@@ -28,11 +30,14 @@ function verifyBoard(snapshot,expectedTiles,round){
   assert.ok(block.definition.cards.length===1||block.definition.cards.length===2,`${round}: blank/oversized block`);
   for(const card of block.definition.cards){
    assert.ok(isCard(card),`${round}: invalid face`);
-   assert.ok(fs.existsSync(path.join(root,'assets/GameArt3D/MahjongV2/prefabs',names[card.suit]+'_'+card.rank+'.prefab')),`${round}: missing face asset ${cardKey(card)}`);
+   const prefab=names[card.suit]?names[card.suit]+'_'+card.rank:'white';
+   assert.ok(fs.existsSync(path.join(root,'assets/GameArt3D/MahjongV2/prefabs',prefab+'.prefab')),`${round}: missing tile model ${cardKey(card)}`);
+   assert.ok(MAHJONG_ALL_RECTS[cardKey(card)],`${round}: missing shared glyph ${cardKey(card)}`);
   }
   const pose=block.placement.pile;
   assert.ok(pose&&[pose.x,pose.y,pose.depth,pose.angle,pose.tilt].every(Number.isFinite),`${round}: invalid table pose`);
-  assert.ok(pose.x>=28&&pose.x<=622&&pose.y>=184&&pose.y<=978,`${round}: tile outside table`);
+  for(const point of bodyPolygons(pose,block.definition.cards.length).flat())assert.ok(
+   point.x>=PILE_PLAY_AREA.left-.01&&point.x<=PILE_PLAY_AREA.right+.01&&point.y>=PILE_PLAY_AREA.top-.01&&point.y<=PILE_PLAY_AREA.bottom+.01,`${round}: tile hull outside table`);
   assert.ok(block.concealed===undefined||block.concealed==='back'||block.concealed==='edge',`${round}: invalid concealment`);
  }
  for(const block of snapshot.buffer){
@@ -69,7 +74,7 @@ for(let level=1;level<=30;level++){
  session.dispose();
  console.log(`PASS 普通第${level}关 ${tiles}张 / ${moves}步 / 峰值${maxSlots}格`);
 }
-const target=path.join(root,'docs/reports/normal-30-20261204.json');
+const target=process.argv[2]?path.resolve(process.argv[2]):path.join(root,'docs/reports/normal-30-20261204.json');
 fs.mkdirSync(path.dirname(target),{recursive:true});
 fs.writeFileSync(target,JSON.stringify({rounds:report.length,rendering:'static asset and pose checks; Cocos visual verification separate',report},null,2)+'\n');
 console.log(JSON.stringify({rounds:report.length,tiles:report.reduce((n,r)=>n+r.tiles,0),report:target}));

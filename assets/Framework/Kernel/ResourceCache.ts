@@ -9,8 +9,8 @@ export interface ResourceDriver<T> {
     onError?(error: unknown): void;
 }
 export interface ResourceHandle<T> { readonly value: T; readonly released: boolean; release(): void; }
-export interface AcquireOptions { scope?: LifecycleScope; timeoutMs?: number; }
-type Entry<T> = { key: string; users: number; value?: T; retained: boolean; ready: Promise<T>; lastUsed: number; };
+export interface AcquireOptions { scope?: LifecycleScope; timeoutMs?: number; evictWhenUnused?: boolean; }
+type Entry<T> = { key: string; users: number; value?: T; retained: boolean; ready: Promise<T>; lastUsed: number; evictWhenUnused: boolean; };
 export class ResourceCanceledError extends Error {}
 /** One engine reference per cached entry. Consumer ownership is tracked separately. */
 export class ResourceCache<T> {
@@ -33,7 +33,7 @@ export class ResourceCache<T> {
             throw new Error('Invalid resource timeout');
         let entry = this.entries.get(key);
         if (!entry) {
-            entry = { key, users: 0, retained: false, ready: Promise.resolve(undefined as T), lastUsed: this.now() };
+            entry = { key, users: 0, retained: false, ready: Promise.resolve(undefined as T), lastUsed: this.now(), evictWhenUnused: false };
             this.entries.set(key, entry);
             const current = entry;
             current.ready = this.schedule(() => this.driver.load(key)).then(value => {
@@ -60,6 +60,7 @@ export class ResourceCache<T> {
             });
         }
         const current = entry;
+        current.evictWhenUnused ||= options.evictWhenUnused === true;
         current.users++;
         let returned = false, detach: (() => void) | undefined, timeout: ReturnType<typeof setTimeout> | undefined;
         const release = () => {
@@ -127,7 +128,9 @@ export class ResourceCache<T> {
         if (!Number.isInteger(maxIdle) || maxIdle < 0) throw new Error('Invalid idle resource limit');
         const idle = Array.from(this.entries.values()).filter(e => e.users === 0 && e.retained)
             .sort((a, b) => a.lastUsed - b.lastUsed);
-        runCleanups('Resource eviction failed', idle.slice(0, Math.max(0, idle.length - maxIdle)).map(entry => () => this.evict(entry)));
+        const cacheable = idle.filter(e => !e.evictWhenUnused);
+        const evictions = idle.filter(e => e.evictWhenUnused).concat(cacheable.slice(0, Math.max(0, cacheable.length - maxIdle)));
+        runCleanups('Resource eviction failed', evictions.map(entry => () => this.evict(entry)));
     }
     clearIdle(): void { this.trim(0); }
     hasUsers(predicate: (key: string) => boolean): boolean {

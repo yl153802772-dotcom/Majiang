@@ -3,6 +3,7 @@
     "__type__": "cc.SceneAsset",
     "_name": "ArenaPreview",
     "_objFlags": 0,
+    "__editorExtras__": {},
     "_native": "",
     "scene": {
       "__id__": 1
@@ -16,15 +17,17 @@
     "_parent": null,
     "_children": [
       {
-        "__id__": 3
+        "__id__": 2
       },
       {
-        "__id__": 6
+        "__id__": 5
       }
     ],
     "_active": true,
     "_components": [],
-    "_prefab": null,
+    "_prefab": {
+      "__id__": 14
+    },
     "_lpos": {
       "__type__": "cc.Vec3",
       "x": 0,
@@ -52,33 +55,11 @@
       "y": 0,
       "z": 0
     },
-    "_id": "47fdcb59-8782-4833-a2f9-2bda2256ba08",
     "autoReleaseAssets": false,
     "_globals": {
       "__id__": 15
-    }
-  },
-  {
-    "__type__": "cc.UITransform",
-    "_name": "",
-    "_objFlags": 0,
-    "__editorExtras__": {},
-    "node": {
-      "__id__": 1
     },
-    "_enabled": true,
-    "__prefab": null,
-    "_contentSize": {
-      "__type__": "cc.Size",
-      "width": 720,
-      "height": 1280
-    },
-    "_anchorPoint": {
-      "__type__": "cc.Vec2",
-      "x": 0.5,
-      "y": 0.5
-    },
-    "_id": "e70a0f9c-b649-4d42-a04f-2c4c24de80c6"
+    "_id": "47fdcb59-8782-4833-a2f9-2bda2256ba08"
   },
   {
     "__type__": "cc.Node",
@@ -92,10 +73,10 @@
     "_active": true,
     "_components": [
       {
-        "__id__": 4
+        "__id__": 3
       },
       {
-        "__id__": 5
+        "__id__": 4
       }
     ],
     "_prefab": null,
@@ -134,7 +115,7 @@
     "_objFlags": 0,
     "__editorExtras__": {},
     "node": {
-      "__id__": 3
+      "__id__": 2
     },
     "_enabled": true,
     "__prefab": null,
@@ -156,7 +137,7 @@
     "_objFlags": 0,
     "__editorExtras__": {},
     "node": {
-      "__id__": 3
+      "__id__": 2
     },
     "_enabled": true,
     "__prefab": null,
@@ -206,29 +187,29 @@
     },
     "_children": [
       {
-        "__id__": 9
+        "__id__": 6
       },
       {
-        "__id__": 12
+        "__id__": 9
       }
     ],
     "_active": true,
     "_components": [
       {
-        "__id__": 7
+        "__id__": 11
       },
       {
-        "__id__": 8
+        "__id__": 12
       },
       {
-        "__id__": 14
+        "__id__": 13
       }
     ],
     "_prefab": null,
     "_lpos": {
       "__type__": "cc.Vec3",
-      "x": 0,
-      "y": 0,
+      "x": 360,
+      "y": 640,
       "z": 0
     },
     "_lrot": {
@@ -255,59 +236,21 @@
     "_id": "cd87d8e6-fbfb-4231-a9ad-f14b8e78f096"
   },
   {
-    "__type__": "cc.UITransform",
-    "_name": "",
-    "_objFlags": 0,
-    "__editorExtras__": {},
-    "node": {
-      "__id__": 6
-    },
-    "_enabled": true,
-    "__prefab": null,
-    "_contentSize": {
-      "__type__": "cc.Size",
-      "width": 720,
-      "height": 1280
-    },
-    "_anchorPoint": {
-      "__type__": "cc.Vec2",
-      "x": 0.5,
-      "y": 0.5
-    },
-    "_id": "72ef0090-702a-41d0-af0f-ab5d75a8e1ff"
-  },
-  {
-    "__type__": "cc.Canvas",
-    "_name": "",
-    "_objFlags": 0,
-    "__editorExtras__": {},
-    "node": {
-      "__id__": 6
-    },
-    "_enabled": true,
-    "__prefab": null,
-    "_cameraComponent": {
-      "__id__": 5
-    },
-    "_alignCanvasWithScreen": false,
-    "_id": "a2e9be52-89bf-4c53-a2b0-2243e140a575"
-  },
-  {
     "__type__": "cc.Node",
     "_name": "Background",
     "_objFlags": 0,
     "__editorExtras__": {},
     "_parent": {
-      "__id__": 6
+      "__id__": 5
     },
     "_children": [],
     "_active": true,
     "_components": [
       {
-        "__id__": 10
+        "__id__": 7
       },
       {
-        "__id__": 11
+        "__id__": 8
       }
     ],
     "_prefab": null,
@@ -346,7 +289,7 @@
     "_objFlags": 0,
     "__editorExtras__": {},
     "node": {
-      "__id__": 9
+      "__id__": 6
     },
     "_enabled": true,
     "__prefab": null,
@@ -368,7 +311,7 @@
     "_objFlags": 0,
     "__editorExtras__": {},
     "node": {
-      "__id__": 9
+      "__id__": 6
     },
     "_enabled": true,
     "__prefab": null,
@@ -404,13 +347,13 @@
     "_objFlags": 0,
     "__editorExtras__": {},
     "_parent": {
-      "__id__": 6
+      "__id__": 5
     },
     "_children": [],
     "_active": true,
     "_components": [
       {
-        "__id__": 13
+        "__id__": 10
       }
     ],
     "_prefab": null,
@@ -449,7 +392,7 @@
     "_objFlags": 0,
     "__editorExtras__": {},
     "node": {
-      "__id__": 12
+      "__id__": 9
     },
     "_enabled": true,
     "__prefab": null,
@@ -466,25 +409,71 @@
     "_id": "4d454608-4e70-4c8b-ab7e-efd492cacb0a"
   },
   {
+    "__type__": "cc.UITransform",
+    "_name": "",
+    "_objFlags": 0,
+    "__editorExtras__": {},
+    "node": {
+      "__id__": 5
+    },
+    "_enabled": true,
+    "__prefab": null,
+    "_contentSize": {
+      "__type__": "cc.Size",
+      "width": 720,
+      "height": 1280
+    },
+    "_anchorPoint": {
+      "__type__": "cc.Vec2",
+      "x": 0.5,
+      "y": 0.5
+    },
+    "_id": "72ef0090-702a-41d0-af0f-ab5d75a8e1ff"
+  },
+  {
+    "__type__": "cc.Canvas",
+    "_name": "",
+    "_objFlags": 0,
+    "__editorExtras__": {},
+    "node": {
+      "__id__": 5
+    },
+    "_enabled": true,
+    "__prefab": null,
+    "_cameraComponent": {
+      "__id__": 4
+    },
+    "_alignCanvasWithScreen": false,
+    "_id": "a2e9be52-89bf-4c53-a2b0-2243e140a575"
+  },
+  {
     "__type__": "852cedmAwlO5abX0t7tmRPb",
     "_name": "",
     "_objFlags": 0,
     "__editorExtras__": {},
     "node": {
-      "__id__": 6
+      "__id__": 5
     },
     "_enabled": true,
     "__prefab": null,
-    "_id": "9eb70490-7be0-43d1-a5b7-e3956a344f42",
     "content": {
-      "__id__": 12
-    },
-    "backdrop": {
       "__id__": 9
     },
+    "backdrop": {
+      "__id__": 6
+    },
     "camera": {
-      "__id__": 5
-    }
+      "__id__": 4
+    },
+    "_id": "9eb70490-7be0-43d1-a5b7-e3956a344f42"
+  },
+  {
+    "__type__": "cc.PrefabInfo",
+    "root": null,
+    "asset": null,
+    "fileId": "47fdcb59-8782-4833-a2f9-2bda2256ba08",
+    "instance": null,
+    "targetOverrides": null
   },
   {
     "__type__": "cc.SceneGlobals",
@@ -522,14 +511,14 @@
       "x": 0.82,
       "y": 0.84,
       "z": 0.86,
-      "w": 1
+      "w": 0.59895809375
     },
     "_skyColor": {
       "__type__": "cc.Vec4",
       "x": 0.82,
       "y": 0.84,
       "z": 0.86,
-      "w": 1
+      "w": 0.59895809375
     },
     "_skyIllumHDR": 23000,
     "_skyIllum": 23000,

@@ -7,6 +7,7 @@ const require=createRequire(import.meta.url),{ts}=loadTypeScript();
 require.extensions['.ts']=(module,file)=>module._compile(ts.transpileModule(fs.readFileSync(file,'utf8'),{
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020},
 }).outputText,file);
+const {GENERATION_DECK_TILES,isCard,SPECIAL_CARDS}=require('../assets/Game/Domain/CardTypes.ts');
 const {generateLevel}=require('../assets/Game/Config/GeneratedLevel.ts');
 const {chooseDifficulty,DIFFICULTY_PROFILES,LEVEL_POLICY}=require('../assets/Game/Config/DifficultyProfiles.ts');
 const {validateLevel}=require('../assets/Game/Domain/LevelValidator.ts');
@@ -21,9 +22,9 @@ function play(s,route){const events=[];for(const id of route){const before=s.get
 }assert.equal(s.getSnapshot().phase,'Won');return events;}
 function permutations(a){return a.length?a.flatMap((v,i)=>permutations(a.filter((_,j)=>j!==i)).map(rest=>[v,...rest])):[[]];}
 const tutorial=generateLevel(1,888,DIFFICULTY_PROFILES[4]);
-assert.equal(tutorial.profile.tiles,14);assert.equal(tutorial.level.blocks.length,10);
-assert.equal(tutorial.level.blocks.filter(b=>b.kind==='single').length,6);
-assert.equal(tutorial.level.blocks.filter(b=>b.cards.length===2).length,4);
+assert.equal(tutorial.profile.tiles,16);assert.equal(tutorial.level.blocks.length,10);
+assert.equal(tutorial.level.blocks.filter(b=>b.kind==='single').length,4);
+assert.equal(tutorial.level.blocks.filter(b=>b.cards.length===2).length,6);
 assert.deepEqual(validateLevel(tutorial.level),[]);assert.deepEqual(tutorial.level.concealedBlocks,{});
 const first=session(tutorial.level);
 const settle=first.dispatch({kind:'settle-layout',sessionId:first.getSnapshot().sessionId,baseRevision:0,
@@ -33,12 +34,13 @@ const events=play(first,['B01','B02','B03','B04','B05','B06','B07','B08','B09','
 assert.equal(events.filter(e=>e.kind==='ultimate-resolved').length,1);
 assert.equal(first.getSnapshot().board.length,0);
 const restart=first.dispatch({kind:'restart',sessionId:first.getSnapshot().sessionId});assert.equal(restart.accepted,true);
-assert.equal(restart.snapshot.audit.totalTileCount,14);
+assert.equal(restart.snapshot.audit.totalTileCount,16);
 for(const groups of permutations(tutorial.level.groups)){
  const s=session(tutorial.level),events=play(s,groups.flatMap(g=>g.blockIds));
- assert.equal(events.filter(e=>e.kind==='ultimate-resolved').length,1);
+ const last=groups.at(-1),lastBlocks=last.blockIds.map(id=>tutorial.level.blocks.find(b=>b.id===id));
+ assert.equal(events.filter(e=>e.kind==='ultimate-resolved').length,lastBlocks.some(b=>b.kind==='identicalPair')?1:0);
 }
-assert.equal(chooseDifficulty(1,[{level:1,tier:0,seconds:10,moves:10}]).tiles,14);
+assert.equal(chooseDifficulty(1,[{level:1,tier:0,seconds:10,moves:10}]).tiles,16);
 assert.equal(chooseDifficulty(2).tiles,48);assert.equal(chooseDifficulty(3).tiles,72);
 assert.ok(chooseDifficulty(3).scatter>chooseDifficulty(2).scatter);
 for(const cap of [108,216,324])for(const level of [2,3,7,21,42,99,10000,Number.MAX_SAFE_INTEGER])assert.ok(chooseDifficulty(level,[],cap).tiles<=cap);
@@ -52,8 +54,9 @@ for(const profile of DIFFICULTY_PROFILES){let maxMs=0,sumNear=0,sumSame=0;
   assert.equal(g.level.blocks.reduce((n,b)=>n+b.cards.length,0),profile.tiles);
   assert.equal(g.level.blocks.filter(b=>b.cards.length===1).length+2*g.level.blocks.filter(b=>b.cards.length===2).length,profile.tiles);
   const counts=new Map();for(const b of g.level.blocks)for(const c of b.cards){const key=c.suit+c.rank;counts.set(key,(counts.get(key)??0)+1);}
-  assert.ok(Array.from(counts.values()).every(n=>n<=Math.ceil(profile.tiles/108)*4));
-  if(profile.tiles>=108){assert.equal(counts.size,27);assert.ok(Array.from(counts.values()).every(n=>n===profile.tiles/27));}
+  assert.ok(Array.from(counts.values()).every(n=>n<=Math.ceil(profile.tiles/GENERATION_DECK_TILES)*4));
+  assert.ok(g.level.blocks.flatMap(b=>b.cards).every(isCard));
+  assert.ok(g.level.blocks.some(b=>SPECIAL_CARDS.some(c=>c.suit===b.cards[0].suit&&c.rank===b.cards[0].rank)));
   // 独立统计邻域同面率；联牌内部的两面不计作两个空间邻居。
   for(let a=0;a<g.level.blocks.length;a++)for(let b=a+1;b<g.level.blocks.length;b++){
    const x=g.level.placements[a].pile,y=g.level.placements[b].pile;
@@ -72,4 +75,4 @@ for(const count of [10,30,48,72,144,216]){
  for(let i=1;i<cues.length;i++)assert.ok(cues[i].delay-cues[i-1].delay>=.0359);
  if(count===10)assert.ok(cues.at(-1).delay>=1.0&&cues.at(-1).delay<=1.2);
 }
-console.log(JSON.stringify({version:LEVEL_POLICY.version,tutorial:{tiles:14,groupOrders:120,hu:1,noHidden:true},profiles:report,dealSchedule:'passed'},null,2));
+console.log(JSON.stringify({version:LEVEL_POLICY.version,tutorial:{tiles:16,groupOrders:120,defaultRouteHu:1,otherOrdersMayClearWithoutHu:true,noHidden:true},profiles:report,dealSchedule:'passed'},null,2));

@@ -16,6 +16,43 @@ exports.main=async(event)=>{
   const openid=cloud.getWXContext().OPENID;
   if(!openid)return{ok:false,error:'微信身份不可用'};
   try{
+    if(event.action==='daily-board'){
+      const {loadDailyBoard}=require('./daily-weekly');return{ok:true,owner:openid,board:await loadDailyBoard(db,openid,Date.now())};
+    }
+    if(typeof event.action==='string'&&event.action.startsWith('daily-')){
+      if(event.action!=='daily-load'&&event.owner!==openid)return{ok:false,error:'微信账号已变化，请重新进入'};
+      const {runDaily}=require('./daily-core');
+      return await db.runTransaction(async tx=>{
+        const doc=tx.collection('world_scores').doc(openid);const row=(await doc.get()).data;
+        const now=Date.now(),result=runDaily(event,row,now,Math.floor(Math.random()*0x7fffffff));
+        if(event.action==='daily-settle'&&event.outcome==='won'){
+          const {awardDailyWin}=require('./daily-weekly');await awardDailyWin(tx,openid,row.daily,result.state,row,now);
+        }
+        // 中文注释：daily是事务内完整状态；必须整字段替换，避免active/last从null转对象时被SDK拆成子路径更新。
+        if(JSON.stringify(result.state)!==JSON.stringify(row.daily))await doc.update({data:{daily:db.command.set(result.state)}});
+        return {ok:true,owner:openid,...result};
+      });
+    }
+    if(event.action==='progress-read'||event.action==='progress-merge'){
+      const merge=event.action==='progress-merge';
+      if(merge&&(event.owner!==openid||!Number.isSafeInteger(event.completed)||event.completed<0||event.completed>1000000))return{ok:false,error:'无效进度或身份已变化'};
+      const result=await db.runTransaction(async tx=>{
+        const doc=tx.collection('world_scores').doc(openid);let previous;
+        try{previous=(await doc.get()).data;}catch(error){
+          if(!(error.errCode===-501001||error.code===-501001||/document not found|does not exist/i.test(String(error.errMsg||error.message||''))))throw error;
+        }
+        const checked=n=>n===undefined?0:Number.isSafeInteger(n)&&n>=0&&n<=1000000?n:(()=>{throw Error('Invalid cloud progress');})();
+        const completed=Math.max(checked(previous?.level),checked(previous?.normalCompleted),merge?event.completed:0);
+        const revision=previous?.progressRevision??0;if(!Number.isSafeInteger(revision)||revision<0)throw Error('Invalid progress revision');
+        const changed=merge&&completed!==(previous?.normalCompleted??-1);
+        if(changed){
+          const fields={normalCompleted:completed,progressRevision:revision+1,progressUpdatedAt:Date.now()};
+          if(previous)await doc.update({data:fields});
+          else await doc.set({data:{level:0,seconds:360,score:0,...fields}});
+        }
+        return{ok:true,owner:openid,completed,revision:revision+(changed?1:0)};
+      });return result;
+    }
     if(event.action==='profile'){
       const profile=event.profile;
       if(!validProfile(profile))return{ok:false,error:'无效玩家资料'};
@@ -67,5 +104,5 @@ exports.main=async(event)=>{
       return{ok:true,entries,self};
     }
     return{ok:false,error:'未知操作'};
-  }catch(error){console.error('[worldLeaderboard] cloud failure',error);return{ok:false,error:'榜单服务暂不可用'};}
+  }catch(error){console.error('[worldLeaderboard] cloud failure',error);return{ok:false,error:error.dailyBusiness===true?error.message:'榜单服务暂不可用'};}
 };

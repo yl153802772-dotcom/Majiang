@@ -15,10 +15,12 @@ export async function mountMahjongComboFx(parent: Node, art: MahjongArt, owner: 
         const handle = await ResManager.Instance.acquire('Prefabs/MahjongComboFx', Prefab,
             { bundle: 'game-vfx', scope, timeoutMs: 15000 });
         if (!scope.isActive || !parent.isValid) throw new Error('[COMBO-FX] Mount owner closed');
-        const faces = new HudTileFaces(art.faces, !!art.variants,art.uiStyle!=='legacy38'&&art.faceStyle==='delivered42',art.faceRects);
+        const faces = new HudTileFaces(art.faces, !!art.variants,
+            art.uiStyle !== 'legacy38' && art.faceStyle === 'delivered42', art.faceRects, art.uiCards);
         scope.add(() => faces.dispose());
-        // 美术完整2D牌面直接用于特效，不重复叠牌壳，也不以RT烘焙替换交付的居中画布。
-        const rendered=art.uiStyle==='legacy38'||art.faceStyle==='delivered42'?new Map<string,SpriteFrame>():await renderModelCards(parent,art,scope);
+        // 当前美术直接取与底槽共用的完整2D图集，后景、前景和文字继续在各自的动画层。
+        const rendered = art.uiCards || art.uiStyle === 'legacy38' || art.faceStyle === 'delivered42'
+            ? new Map<string, SpriteFrame>() : await renderModelCards(parent, art, scope);
         if(!scope.isActive||!parent.isValid)throw new Error('[COMBO-FX] Model owner closed');
         const node = instantiate(handle.value);
         const fx = node.getComponent(MahjongComboFx);

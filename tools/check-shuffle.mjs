@@ -15,7 +15,7 @@ const {assertPositionInvariants,deriveGroupState}=require('../assets/Game/Domain
 let serial=0,checked=0,declined=0,maxMs=0;const report=[];
 const cmd=(s,kind,extra={})=>s.dispatch({kind,sessionId:s.getSnapshot().sessionId,...extra});
 function exercise(tiles,seed,prefix,randomPicks=false){
- const g=generateLevel(2,seed,{...DIFFICULTY_PROFILES[2],tiles});
+ const g=tiles===190?generateLevel(83,seed):generateLevel(2,seed,{...DIFFICULTY_PROFILES[2],tiles});
  const s=new GameSession({level:g.level,nextSessionId:()=>`shuffle-${++serial}`,nowMs:()=>performance.now()});
  let random=seed;const next=()=>((random=(Math.imul(random,1664525)+1013904223)>>>0)/4294967296);
  for(let i=0;i<prefix;i++){
@@ -27,7 +27,7 @@ function exercise(tiles,seed,prefix,randomPicks=false){
  if(s.getSnapshot().terminal||!s.getSnapshot().board.length)return;
  const before=s.getSnapshot(),outside=s.position.blocks.filter(b=>b.location!=='board'),stateBefore=JSON.stringify(s.position);
  const t=performance.now(),r=cmd(s,'use-tool',{tool:'shuffle'}),ms=performance.now()-t;maxMs=Math.max(maxMs,ms);
- assert.ok(ms+SHUFFLE_PRESENTATION.maxSeconds*1000<3000,`洗牌计算＋铺桌预算超3秒: ${tiles}/${seed}/${prefix}: ${ms}`);
+ assert.ok(ms<SHUFFLE_PLANNING_BUDGET_MS+100,`洗牌规划超计算预算: ${tiles}/${seed}/${prefix}: ${ms}`);
  if(!r.accepted){assert.equal(r.reason,'shuffle-unavailable');assert.deepEqual(s.getSnapshot(),before);assert.equal(JSON.stringify(s.position),stateBefore);declined++;report.push({tiles,seed,prefix,randomPicks,declined:true,ms:Math.round(ms)});return;}
  const proof=r.events.find(e=>e.kind==='tool-used').payload.clearingRoute;assert.ok(Array.isArray(proof)&&proof.length);
  assert.deepEqual(r.snapshot.buffer,before.buffer);assert.deepEqual(r.snapshot.melds,before.melds);assert.equal(r.snapshot.remainingSeconds,before.remainingSeconds);
@@ -38,7 +38,7 @@ function exercise(tiles,seed,prefix,randomPicks=false){
  assert.equal(s.getSnapshot().phase,'Won',JSON.stringify({tiles,seed,prefix,randomPicks,buffer:s.getSnapshot().buffer,board:s.getSnapshot().board.map(b=>b.definition)}));
  assert.equal(s.getSnapshot().board.length,0);assert.equal(s.getSnapshot().buffer.length,0);checked++;report.push({tiles,seed,prefix,randomPicks,steps:proof.length,ms:Math.round(ms)});
 }
-for(const tiles of [48,72,108,180,216,324])for(const seed of [7,31,97])for(const prefix of [0,5,11])exercise(tiles,seed,prefix);
+for(const tiles of [48,72,108,180,190,216,324])for(const seed of [7,31,97])for(const prefix of [0,5,11])exercise(tiles,seed,prefix);
 for(const tiles of [48,180,324])for(let seed=1;seed<=12;seed++)exercise(tiles,seed,3,true);
 // 数学上无解的结构（Collecting只剩一个单块）不能冒充成功洗牌，也不能修改输入。
 const g=generateLevel(1,1),s=new GameSession({level:g.level,nextSessionId:()=>`impossible-${++serial}`});
@@ -57,10 +57,11 @@ assert.equal(cmd(timed,'use-tool',{tool:'shuffle'}).reason,'shuffle-unavailable'
 assert.equal(JSON.stringify(timed.position),timedBefore);assert.deepEqual(timed.getSnapshot(),timedSnapshot);
 assert.ok(time>=SHUFFLE_PLANNING_BUDGET_MS);
 const unexpected=new Error('unexpected failure');assert.throws(()=>redealBoard(p,123,undefined,()=>{throw unexpected;}),e=>e===unexpected);
-assert.ok(checked>=54);fs.mkdirSync('docs/reports/shuffle-solvability',{recursive:true});
-const result={checked,declined,maxMs:Math.round(maxMs),animationMs:SHUFFLE_PRESENTATION.maxSeconds*1000,maxCombinedBudgetMs:Math.round(maxMs+SHUFFLE_PRESENTATION.maxSeconds*1000),deadlineRollback:'passed',impossibleOutput:'none',legalPicks:'never solver-rejected'};
-fs.writeFileSync('docs/reports/shuffle-solvability/node-matrix.json',JSON.stringify({...result,report},null,2));
+fs.mkdirSync('temp/card-02-20261211',{recursive:true});
+const result={checked,declined,maxMs:Math.round(maxMs),presentation:'首版逐张节奏，不采用0.4秒快显；独立调度测试验证',deadlineRollback:'passed',impossibleOutput:'none',legalPicks:'never solver-rejected'};
+fs.writeFileSync('temp/card-02-20261211/shuffle-matrix.json',JSON.stringify({...result,report},null,2));
 console.log(JSON.stringify(result));
+assert.ok(checked>=54, `成功洗牌样本不足：${checked}成功/${declined}安全拒绝`);
 
 function assertSafePosition(position) {
     return assertPositionInvariants(position, position.inventory ? require('../assets/Game/Domain/EndgamePlanner.ts').isSafeWinningPair : undefined);

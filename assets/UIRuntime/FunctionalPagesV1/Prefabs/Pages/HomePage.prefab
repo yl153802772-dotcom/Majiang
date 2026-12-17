@@ -1185,7 +1185,7 @@
     },
     "_contentSize": {
       "__type__": "cc.Size",
-      "width": 452.8301886792452,
+      "width": 387.6923076923077,
       "height": 150
     },
     "_anchorPoint": {
@@ -1218,7 +1218,7 @@
       "a": 255
     },
     "_spriteFrame": {
-      "__uuid__": "7320cb99-9c8d-44e4-acc5-3d3447945da9@85eaf",
+      "__uuid__": "7320cb99-9c8d-44e4-acc5-3d3447945da9@78c83",
       "__expectedType__": "cc.SpriteFrame"
     },
     "_type": 0,
@@ -1245,7 +1245,7 @@
       "__id__": 3
     },
     "_children": [],
-    "_active": true,
+    "_active": false,
     "_components": [
       {
         "__id__": 32

@@ -53,6 +53,58 @@
             }
           }
         }
+      },
+      "wechat-daily-zip": {
+        "displayName": "每日挑战地图整包下载",
+        "configs": {
+          "miniGame": {
+            "configMode": "fallback",
+            "fallbackOptions": {
+              "isRemote": true,
+              "compressionType": "zip"
+            }
+          },
+          "web": {
+            "configMode": "fallback",
+            "fallbackOptions": {
+              "isRemote": true,
+              "compressionType": "merge_dep"
+            }
+          },
+          "native": {
+            "configMode": "fallback",
+            "fallbackOptions": {
+              "isRemote": false,
+              "compressionType": "merge_dep"
+            }
+          }
+        }
+      },
+      "wechat-audio-zip": {
+        "displayName": "游戏音频整包",
+        "configs": {
+          "miniGame": {
+            "configMode": "fallback",
+            "fallbackOptions": {
+              "isRemote": true,
+              "compressionType": "zip"
+            }
+          },
+          "web": {
+            "configMode": "fallback",
+            "fallbackOptions": {
+              "isRemote": true,
+              "compressionType": "merge_dep"
+            }
+          },
+          "native": {
+            "configMode": "fallback",
+            "fallbackOptions": {
+              "isRemote": false,
+              "compressionType": "merge_dep"
+            }
+          }
+        }
       }
     }
   }

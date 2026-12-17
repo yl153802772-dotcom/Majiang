@@ -11,6 +11,7 @@ let friends = [];
 const images = [];
 const canvas = { width: 640, height: 960, getContext: () => ({
     clearRect: () => calls.push('clear'), fillRect: () => {}, fillText: value => calls.push(value),
+    measureText: value => ({ width: Array.from(value).length * 25 }),
     beginPath: () => {}, arc: () => {}, fill: () => {}, save: () => {}, clip: () => {},
     drawImage: () => calls.push('avatar'), restore: () => {},
     set fillStyle(_) {}, set font(_) {}, set textAlign(_) {},
@@ -45,6 +46,7 @@ await drain();
 const ordered = calls.filter(value => ['较慢', '较快', '较高关'].includes(value));
 assert.deepEqual(ordered, ['较高关', '较快', '较慢']);
 assert.ok(!calls.includes('无成绩'));
+assert.ok(!calls.includes('好友排名') && !calls.includes('最高关卡 · 同关用时'), '数据画布不能重复绘制主域表头');
 assert.equal(images.length, 1);
 images[0].onload();
 assert.ok(calls.includes('avatar'));
@@ -53,4 +55,10 @@ assert.equal(calls.at(-1), 'clear');
 const before = calls.length;
 images[0].onload();
 assert.equal(calls.length, before, '隐藏后不能再绘制头像');
+friends = [{ nickname: '很长的微信玩家名字需要被截断', KVDataList: [{ key: 'majing_friend_best_v1', value: '{"level":888,"seconds":840}' }] }];
+send({ action: 'show' });
+await drain();
+const shortName = calls.find(value => typeof value === 'string' && value.endsWith('…') && value.startsWith('很'));
+assert.ok(shortName && Array.from(shortName).length * 25 <= 640 - 26 - Array.from('888关 · 840秒').length * 25 - 160,
+    '长昵称应为成绩列预留空间');
 console.log('Friend leaderboard open-data tests passed: personal best, queue, rank order, avatar, hide.');

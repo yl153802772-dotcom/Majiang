@@ -36,18 +36,30 @@ function message(value) {
     clear();
     label(value, canvas.width / 2, canvas.height / 2, 28, '#446488', 'center');
 }
+function textWidth(value, size) {
+    context.font = `bold ${size}px sans-serif`;
+    return context.measureText(value).width;
+}
+function fitName(value, maxWidth) {
+    const characters = Array.from(value);
+    while (characters.length && textWidth(characters.join(''), 25) > maxWidth) characters.pop();
+    if (characters.join('') === value) return value;
+    while (characters.length && textWidth(characters.join('') + '…', 25) > maxWidth) characters.pop();
+    return characters.length ? characters.join('') + '…' : '';
+}
 function draw(rows, current) {
     clear();
     if (!rows.length) { message('暂无好友成绩'); return; }
     const width = canvas.width;
-    label('好友排名', 34, 55, 32, '#173f73');
-    label('最高关卡 · 同关用时', width - 26, 55, 20, '#5f7fa5', 'right');
+    // 表头由主域页面统一绘制；开放数据域仅负责好友行，保留上沿空隙。
     rows.slice(0, 8).forEach((row, index) => {
-        const y = 112 + index * 101;
+        const y = 132 + index * 101;
         context.fillStyle = index % 2 ? 'rgba(229,241,255,0.7)' : 'rgba(245,250,255,0.85)';
         context.fillRect(16, y - 44, width - 32, 84);
         label(String(index + 1), 36, y + 4, 30, '#316aa9');
-        const name = (row.nickname || '微信好友').slice(0, 9);
+        const result = `${row.best.level}关 · ${row.best.seconds}秒`;
+        const resultLeft = width - 26 - textWidth(result, 25);
+        const name = fitName(row.nickname || '微信好友', Math.max(0, resultLeft - 160));
         context.fillStyle = '#B7DFFF';
         context.beginPath();
         context.arc(100, y - 5, 27, 0, Math.PI * 2);
@@ -67,7 +79,7 @@ function draw(rows, current) {
             avatar.src = row.avatarUrl;
         }
         label(name, 144, y + 4, 25, '#23436d');
-        label(`${row.best.level}关 · ${row.best.seconds}秒`, width - 26, y + 4, 25, '#1c5c9b', 'right');
+        label(result, width - 26, y + 4, 25, '#1c5c9b', 'right');
     });
 }
 async function refresh() {

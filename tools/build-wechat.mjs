@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { makeWechatStartupSplash } from './wechat-startup-splash.mjs';
+import { repackWechatHomeAtlas } from './repack-wechat-home-atlas.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const local = process.argv.includes('--local-test');
@@ -27,6 +28,8 @@ const result = spawnSync(process.env.MAJING_CREATOR ?? '/Applications/Cocos/Crea
     ['--project', root, '--build', 'configPath=' + configFile], { cwd: root, stdio: 'inherit' });
 // Creator 的 CLI 可能以 36 结束；仍须有实际产物并通过后面的完整性与体积检查。
 if (![0,36].includes(result.status) || !fs.existsSync(path.join(destination, 'game.json'))) throw new Error('Creator 构建失败：' + result.status);
+const homeAtlas = repackWechatHomeAtlas(destination);
+console.log(`大厅图集无损重压 ${homeAtlas.before} → ${homeAtlas.after} 字节`);
 // Creator 自带首屏进度条固定在 NDC y=-0.8，刘海屏和不同长宽比下会偏移。
 // 只替换这段生成代码；Creator 模板变化时直接失败，避免静默产出错位包。
 const firstScreenFile = path.join(destination, 'first-screen.js');
@@ -58,6 +61,14 @@ const adaptiveProgress = `function initProgressVertexBuffer() {
 function updateVertexBuffer()`;
 fs.writeFileSync(firstScreenFile, makeWechatStartupSplash(firstScreen.replace(progressGeometry, adaptiveProgress)));
 fs.copyFileSync(path.join(root, 'tools/wechat-splash/mascot.png'), path.join(destination, 'splash-mascot.png'));
+// 运行时打印版本和基址，默认构建目录与交付包共用同一产物。
+const releaseIndex=process.argv.indexOf('--release-id');
+const releaseId=releaseIndex>=0?process.argv[releaseIndex+1]:'local-build';
+if(!releaseId||!/^[-.a-zA-Z0-9_]+$/.test(releaseId))throw Error('Invalid release id');
+const gameFile=path.join(destination,'game.js');
+const releaseInfo={id:releaseId,server:config.server.replace(/\/$/,'')+'/',resourceRoot:config.server.replace(/\/$/,'')+'/remote/'};
+fs.writeFileSync(path.join(destination,'release-info.json'),JSON.stringify(releaseInfo,null,2));
+fs.writeFileSync(gameFile,'globalThis.__MAJING_RELEASE__='+JSON.stringify(releaseInfo)+';console.info("[MajingRelease]",globalThis.__MAJING_RELEASE__);\n'+fs.readFileSync(gameFile,'utf8'));
 const projectFile = path.join(destination, 'project.config.json');
 const project = JSON.parse(fs.readFileSync(projectFile));
 project.packOptions ??= {}; project.packOptions.ignore ??= [];

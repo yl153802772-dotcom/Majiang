@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';import{createRequire}from'node:module';import{runInNewContext}from'node:vm';import{loadTypeScript}from'./typescript.mjs';
+const rows=new Map();let owner='a',offline=false,failRead=false;let txTail=Promise.resolve();
+const doc=id=>({get:async()=>{if(failRead)throw Error('db offline');if(!rows.has(id))throw Object.assign(Error('Document not found'),{errCode:-501001});return{data:{...rows.get(id)}};},set:async({data})=>rows.set(id,data),update:async({data})=>rows.set(id,{...rows.get(id),...data})});
+const db={collection:()=>({doc}),runTransaction:work=>{const p=txTail.then(()=>work(db));txTail=p.catch(()=>{});return p;}};
+const exports={};runInNewContext(fs.readFileSync('cloudfunctions/worldLeaderboard/index.js','utf8'),{require:id=>{assert.equal(id,'wx-server-sdk');return{init(){},database:()=>db,getWXContext:()=>({OPENID:owner})};},exports,Date,console:{error(){}}});
+const call=async data=>{if(offline)throw Error('offline');const r=await exports.main(data);if(!r.ok)throw Error(r.error);return r;};
+rows.set('a',{level:12,score:12000,seconds:40,nickname:'保留'});
+assert.equal((await call({action:'progress-read'})).completed,12);assert.equal(rows.get('a').normalCompleted,undefined,'只读恢复不迁移写表');
+await Promise.all([3,20,8,12].map(completed=>call({action:'progress-merge',owner:'a',completed})));assert.equal(rows.get('a').normalCompleted,20);assert.equal(rows.get('a').score,12000);assert.equal(rows.get('a').nickname,'保留');
+await assert.rejects(()=>call({action:'progress-merge',owner:'b',completed:99}));await assert.rejects(()=>call({action:'progress-merge',owner:'a',completed:-1}));
+const revision=rows.get('a').progressRevision;await call({action:'progress-merge',owner:'a',completed:20});assert.equal(rows.get('a').progressRevision,revision);
+failRead=true;await assert.rejects(()=>call({action:'progress-read'}));failRead=false;
+const require=createRequire(import.meta.url),Module=require('node:module'),{ts}=loadTypeScript();require.extensions['.ts']=(m,f)=>m._compile(ts.transpileModule(fs.readFileSync(f,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,f);
+const load=Module._load;Module._load=function(id,...args){if(id==='cc')return{sys:{platform:1,Platform:{WECHAT_GAME:1}}};return load.call(this,id,...args);};
+const {NormalProgressSync}=require('../assets/Game/Presentation/NormalProgressSync.ts');Module._load=load;
+const values=new Map(),storage={read:async k=>values.get(k)??null,write:async(k,v)=>values.set(k,v)};
+let sync=new NormalProgressSync(storage,call);assert.equal(await sync.restore(0),20);
+// 模拟删除本地缓存，保留服务端成绩，恢复到最高已完成关+1。
+values.clear();sync=new NormalProgressSync(storage,call);const completed=await sync.restore(0);assert.equal(completed+1,21);
+const {generateLevel}=require('../assets/Game/Config/GeneratedLevel.ts'),{GameSession}=require('../assets/Game/Application/GameSession.ts');
+const generated=generateLevel(completed+1,20261212),session=new GameSession({level:generated.level,nextSessionId:()=> 'cloud-restore',nowMs:()=>0});assert.equal(session.getSnapshot().levelNumber,21);session.dispose();
+offline=true;await assert.rejects(()=>sync.record(25));assert.equal(JSON.parse(values.get('majing.normal.cloud.v1')).completed,25);offline=false;await sync.flush();assert.equal(rows.get('a').normalCompleted,25);
+await sync.record(2);assert.equal(rows.get('a').normalCompleted,25);
+// 新账号拒绝导入另一个账号遗留的未分账号存档及世界榜待发成绩。
+owner='b';values.set('majing.world.pending.v1','foreign');values.set('majing.functional.v1',JSON.stringify({version:1,data:{completed:25,friendBest:{level:25},sound:false}}));sync=new NormalProgressSync(storage,call);assert.equal(await sync.restore(25),0);assert.equal(values.get('majing.world.pending.v1'),'');const prefs=JSON.parse(values.get('majing.functional.v1')).data;assert.equal(prefs.completed,0);assert.equal(prefs.friendBest,undefined);assert.equal(prefs.sound,false);
+assert.equal(rows.get('b').level,0,'恢复字段不能伪造排行榜成绩');
+owner='a';sync=new NormalProgressSync(storage,call);assert.equal(await sync.restore(0),25,'切回原账号从云端恢复');
+offline=true;await assert.rejects(()=>new NormalProgressSync(storage,call).restore(0));offline=false;
+sync.dispose();await assert.rejects(()=>sync.record(26));
+const readOnly={ok:true,owner:'a',completed:12,revision:0};
+await assert.rejects(()=>new NormalProgressSync(storage,async d=>d.action==='progress-read'?readOnly:{ok:false,error:'身份已变化'}).restore(0));
+const badValues=new Map([['majing.normal.cloud.v1','broken']]);const badStorage={read:async k=>badValues.get(k)??null,write:async(k,v)=>badValues.set(k,v)};
+assert.equal(await new NormalProgressSync(badStorage,async d=>({...readOnly,completed:12})).restore(999),12,'坏绑定档不能迁移未知账号的999关');
+const failStorage={read:async()=>null,write:async()=>{throw Error('disk full');}};
+await assert.rejects(()=>new NormalProgressSync(failStorage,async()=>readOnly).restore(0));
+console.log('PASS 普通云进度：历史迁移、并发取高/幂等、身份隔离、数据库错误、重装恢复实际GameSession、离线落盘/重试、旧档不降级、切回账号、关闭保护');

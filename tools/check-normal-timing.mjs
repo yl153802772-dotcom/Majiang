@@ -10,6 +10,7 @@ require.extensions['.ts'] = (module, file) => module._compile(ts.transpileModule
 }).outputText, file);
 const { normalRoundSeconds, roundSecondsForLevel, MAX_NORMAL_ROUND_SECONDS } = require('../assets/Game/Domain/RoundTiming.ts');
 const { chooseDifficulty, DIFFICULTY_PROFILES, LEVEL_POLICY } = require('../assets/Game/Config/DifficultyProfiles.ts');
+const { generateLevel } = require('../assets/Game/Config/GeneratedLevel.ts');
 const { ARENA_POLICY } = require('../assets/Game/Config/ArenaConfig.ts');
 const { validateLevel } = require('../assets/Game/Domain/LevelValidator.ts');
 const { ENERGY_POLICY } = require('../assets/Game/Domain/EnergyPolicy.ts');
@@ -20,7 +21,7 @@ let checks = 0, serial = 0;
 async function test(name, run) { await run(); checks++; console.log('PASS ' + name); }
 const command = (session, kind, more = {}) => session.dispatch({ kind, sessionId: session.getSnapshot().sessionId, ...more });
 const create = (level, options = {}) => new GameSession({ level, nextSessionId: () => 'timing-' + (++serial), ...options });
-const expected = [[14, 180], [48, 240], [72, 300], [108, 360], [216, 600], [324, 840]];
+const expected = [[16, 180], [48, 240], [72, 300], [108, 360], [132, 420], [156, 480], [190, 600], [216, 600], [324, 840]];
 const generated = new Map();
 
 /** 中文注释：独立构造合法牌量夹具，隔离父任务正在修改的生成器和胡牌路线证明。 */
@@ -50,10 +51,10 @@ function timingLevel(tiles, number = tiles === 14 ? 1 : 12, tier = 0) {
     return level;
 }
 
-await test('六档时间表与输入边界：180/240/300/360/600/840秒', () => {
+await test('普通关时限、旧大桌与输入边界', () => {
     for (const [tiles, seconds] of expected) assert.equal(normalRoundSeconds(tiles), seconds);
-    assert.equal(normalRoundSeconds(15), 240);
-    assert.equal(normalRoundSeconds(109), 600);
+    assert.equal(normalRoundSeconds(15), 180);
+    assert.equal(normalRoundSeconds(109), 420);
     assert.equal(normalRoundSeconds(217), 840);
     for (const tiles of [0, -1, 14.5, 325, NaN, Infinity]) assert.throws(() => normalRoundSeconds(tiles));
     assert.equal(MAX_NORMAL_ROUND_SECONDS, 840);
@@ -61,9 +62,9 @@ await test('六档时间表与输入边界：180/240/300/360/600/840秒', () => 
     assert.equal(LEVEL_POLICY.roundSeconds, 360, '保留旧固定关兼容默认值');
 });
 
-await test('六档合法关卡夹具：初始时钟、秒边界、实际用时、重开和超时', () => {
+await test('新旧关卡计时：初始时钟、秒边界、实际用时、重开和超时', () => {
     for (const [tiles, seconds] of expected) {
-        const level = timingLevel(tiles);
+        const level = generateLevel(tiles===16?1:12,7,{...DIFFICULTY_PROFILES[2],tiles}).level;
         generated.set(tiles, level);
         const session = create(level), initial = session.getSnapshot();
         assert.equal(initial.audit.totalTileCount, tiles);
@@ -99,18 +100,18 @@ await test('六档合法关卡夹具：初始时钟、秒边界、实际用时�
     }
 });
 
-await test('牌数/十关波形/难度阈值不变，计时按实际牌量而非关号或tier', () => {
-    assert.deepEqual(DIFFICULTY_PROFILES.map(profile => profile.tiles), [48, 72, 108, 216, 324]);
+await test('普通关190张封顶、长期缓和关与计时按实际牌量', () => {
+    assert.deepEqual(DIFFICULTY_PROFILES.map(profile => profile.tiles), [48, 72, 108, 132, 190]);
     const waves = [
         [2, [48, 72, 72, 72, 72, 108, 108, 72, 108, 72]],
-        [22, [72, 108, 108, 108, 108, 216, 216, 108, 216, 108]],
-        [42, [108, 216, 216, 216, 216, 324, 324, 216, 324, 216]],
-        [62, [216, 324, 324, 324, 324, 324, 324, 324, 324, 324]],
+        [22, [72, 108, 108, 108, 108, 132, 132, 108, 132, 108]],
+        [42, [108, 132, 132, 132, 132, 190, 190, 132, 190, 132]],
+        [62, [132, 190, 190, 190, 190, 190, 190, 132, 190, 190]],
     ];
     for (const [start, tiles] of waves) for (const offset of [0, 10]) {
         assert.deepEqual(tiles.map((_, index) => chooseDifficulty(start + offset + index).tiles), tiles);
     }
-    const profile = chooseDifficulty(99, [], 108), capped = timingLevel(profile.tiles, 99, profile.tier);
+    const profile = chooseDifficulty(98, [], 108), capped = generateLevel(98,7,profile).level;
     assert.equal(capped.generation.difficulty, 4);
     assert.equal(capped.generation.tileCount, 108);
     assert.equal(create(capped).getSnapshot().roundSeconds, 360);
@@ -122,7 +123,7 @@ await test('牌数/十关波形/难度阈值不变，计时按实际牌量而非
 
 await test('下一关重算时限并传递真实累计用时；不同牌量start-round复位', () => {
     let stats;
-    const session = create(generated.get(14), { nextLevel: (_current, completed) => { stats = completed; return generated.get(48); } });
+    const session = create(timingLevel(14), { nextLevel: (_current, completed) => { stats = completed; return generated.get(48); } });
     assert.equal(command(session, 'advance-time', { elapsedMs: 2250 }).accepted, true);
     for (const id of ['B01', 'B02', 'B03', 'B04', 'B05', 'B06', 'B07', 'B08', 'B09', 'B10']) {
         const result = command(session, 'select', { blockId: id });
@@ -136,7 +137,7 @@ await test('下一关重算时限并传递真实累计用时；不同牌量start
     assert.equal(result.snapshot.roundSeconds, 240);
     assert.equal(result.snapshot.remainingSeconds, 240);
     assert.equal(result.snapshot.elapsedSeconds, 0);
-    for (const [tiles, seconds] of [[324, 840], [72, 300], [14, 180]]) {
+    for (const [tiles, seconds] of [[324, 840], [72, 300], [16, 180]]) {
         result = command(session, 'start-round', { mode: 'normal', roundId: 'normal-' + tiles, level: generated.get(tiles) });
         assert.equal(result.accepted, true);
         assert.equal(result.snapshot.roundSeconds, seconds);
@@ -146,7 +147,7 @@ await test('下一关重算时限并传递真实累计用时；不同牌量start
 });
 
 await test('擂台180张600秒、重开和返回普通关一致；体力恢复仍为六分钟', () => {
-    const arena = timingLevel(180);
+    const arena = require('../assets/Game/Config/ArenaConfig.ts').generateArenaLevel(7,'timing').level;
     const session = create(arena, { mode: 'arena', roundId: 'timing-arena' });
     assert.equal(ARENA_POLICY.tiles, 180);
     assert.equal(ARENA_POLICY.roundSeconds, 600);
@@ -201,10 +202,40 @@ await test('Bootstrap通关成绩使用elapsedSeconds，长局500秒不减成负
     assert.deepEqual(calls, [[82, 500, 'long-win']]);
 });
 
+await test('旧版324张存档保留关号和种子，恢复后与新开关卡遵守同一上限', async () => {
+    const old = { level: 83, seed: 97, generationVersion: 'endless-v12-38',
+        profile: { ...DIFFICULTY_PROFILES[4], tiles: 324 }, history: [] };
+    class Store { async init() {} get() { return old; } }
+    const load = method(bootstrap, 'loadProgress', { StorageStore: Store, PlatformManager: { Instance: { adapter: {} } }, LEVEL_POLICY, createNormalProgressSync:()=>null });
+    const make = method(bootstrap, 'makeNormalLevel', { LEVEL_POLICY, chooseDifficulty, generateLevel });
+    const host = {maxTiles:324};
+    await load.call(host);
+    const level = make.call(host);
+    assert.deepEqual([level.generation.levelNumber,level.generation.seed,level.generation.tileCount],[83,97,190]);
+    assert.equal(roundSecondsForLevel(level),600);
+    assert.equal(level.generation.challenge, undefined);
+    assert.equal(create(level).getSnapshot().mode, 'normal');
+    for(const version of ['normal-156-v1',LEVEL_POLICY.normalProfileVersion]){
+        old.generationVersion=version;
+        old.profile={...DIFFICULTY_PROFILES[4],tiles:version==='normal-156-v1'?156:190};
+        const restored={maxTiles:190};
+        await load.call(restored);
+        assert.equal(make.call(restored).generation.tileCount,190);
+        assert.equal(restored.levelNumber,83);
+        assert.equal(restored.levelSeed,97);
+        if(version===LEVEL_POLICY.normalProfileVersion)assert.deepEqual(restored.currentProfile,old.profile);
+    }
+    for(const n of [62,82,102,10002]){
+        const wave=Array.from({length:10},(_,i)=>chooseDifficulty(n+i,[],324).tiles);
+        assert.equal(wave.filter(t=>t===132).length,2);
+        assert.equal(wave.filter(t=>t===190).length,8);
+    }
+});
+
 await test('进度恢复保留500/840秒有效历史，丢弃841秒/负数/NaN', async () => {
     const metric = seconds => ({ level: 82, tier: 4, seconds, moves: 140 });
     class Store { async init() {} get() { return { level: 83, seed: 1, history: [metric(500), metric(840), metric(841), metric(-1), metric(NaN)] }; } }
-    const load = method(bootstrap, 'loadProgress', { StorageStore: Store, PlatformManager: { Instance: { adapter: {} } }, LEVEL_POLICY });
+    const load = method(bootstrap, 'loadProgress', { StorageStore: Store, PlatformManager: { Instance: { adapter: {} } }, LEVEL_POLICY, createNormalProgressSync:()=>null });
     const host = {};
     await load.call(host);
     assert.deepEqual(host.history.map(value => value.seconds), [500, 840]);
@@ -236,7 +267,7 @@ await test('好友最佳存档恢复接受840秒并拒绝841秒', async () => {
         MAX_NORMAL_ROUND_SECONDS, FriendLeaderboard: { Instance: { recordWin: (...args) => friends.push(args) } },
     }, 'makeLoad');
     for (const seconds of [840, 841]) {
-        const host = { store: { init: async () => {}, get: (key, fallback) => key === 'friendBest' ? { level: 83, seconds } : fallback },
+        const host = { host: {}, store: { init: async () => {}, get: (key, fallback) => key === 'friendBest' ? { level: 83, seconds } : fallback },
             scope: { isActive: true }, preferences: {} };
         await factory.call(host)();
         assert.equal(host.friendBest?.seconds, seconds === 840 ? 840 : undefined);

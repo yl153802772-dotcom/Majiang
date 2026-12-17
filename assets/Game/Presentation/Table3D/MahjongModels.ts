@@ -10,6 +10,7 @@ import { MAHJONG_MODEL, MAHJONG_FACE_BOUNDS, MAHJONG_ALL_RECTS, neutralFrontUV }
 import { MAHJONG_CARD_ART_IDS, MAHJONG_ART42_RECTS, face42Geometry } from './MahjongFaceLayout';
 import type { MahjongFaceRect } from './MahjongFaceLayout';
 
+const USE_LOW_SHELL_AB = true;
 export interface MahjongArt {
     readonly variants?: ReadonlyMap<string, Prefab>;
     readonly bamboo9: Prefab;
@@ -22,14 +23,19 @@ export interface MahjongArt {
     readonly uiStyle?: 'legacy38';
     readonly faceRects?: ReadonlyMap<string,MahjongFaceRect>;
     readonly glyphRects?: ReadonlyMap<string,MahjongFaceRect>;
+    /** 底槽、凑副及吃碰杠胡共享的完整平面牌图。 */
+    readonly uiCards?: SpriteAtlas;
+    readonly lowShell?: Mesh;
 }
 
-/** 圆角接触阴影只用低面数共享网格和顶点Alpha，无额外阴影相机/贴图或逐帧生成。 */
+/** 共用圆角阴影网格。保留柔边的三圈透明度及轴线和拐角采样。 */
 function contactShadowGeometry(){
     const positions:number[]=[],colors:number[]=[],indices:number[]=[];
-    const rings=[[0.56,0],[0.50,0.16],[0.43,0.27],[0.25,0.28]],segments=32;
-    for(const [radius,alpha] of rings)for(let i=0;i<segments;i++){
-        const angle=i/segments*Math.PI*2,c=Math.cos(angle),s=Math.sin(angle);
+    const rings=[[0.56,0],[0.50,0.16],[0.43,0.27]];
+    const angles = [0, 15, 45, 75, 90, 105, 135, 165, 180, 195, 225, 255, 270, 285, 315, 345];
+    const segments = angles.length;
+    for(const [radius,alpha] of rings)for(const degrees of angles){
+        const angle=degrees*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
         positions.push(Math.sign(c)*Math.pow(Math.abs(c),0.35)*radius,Math.sign(s)*Math.pow(Math.abs(s),0.35)*radius,0);
         colors.push(0.12,0.20,0.30,alpha);
     }
@@ -71,18 +77,35 @@ export async function loadMahjongArt(scope: LifecycleScope): Promise<MahjongArt>
     }
     const descriptors = NUMBERED_SUITS.flatMap(suit => RANKS.map(rank => ({ suit, rank })));
     const names: Readonly<Record<string,string>> = {wan:'characters',tong:'dots',tiao:'bamboo'};
-    const [variants, white, atlas] = await Promise.all([
+    const [variants, white, atlas, uiCards] = await Promise.all([
         Promise.all(descriptors.map(async card=>{
             const h=await ResManager.Instance.acquire('prefabs/'+names[card.suit]+'_'+card.rank,Prefab,{bundle:'game-3d',scope,timeoutMs:15000});
             return [cardKey(card),h.value] as const;
         })),
         ResManager.Instance.acquire('prefabs/white',Prefab,{bundle:'game-3d',scope,timeoutMs:15000}),
         ResManager.Instance.acquire('textures/atlases/legacy_faces',SpriteAtlas,{bundle:'game-3d',scope,timeoutMs:15000}),
+        ResManager.Instance.acquire('textures/atlases/ui_cards',SpriteAtlas,{bundle:'game-3d',scope,timeoutMs:15000}),
     ]);
+
+    let lowShell: Mesh | undefined;
+    if (USE_LOW_SHELL_AB) {
+        const h = await ResManager.Instance.acquire('prefabs/shell_low', Prefab, {
+            bundle: 'game-3d', scope, timeoutMs: 15000,
+        });
+        lowShell = h.value.data.getComponentInChildren(MeshRenderer)?.mesh ?? undefined;
+        if (!lowShell) throw new Error('shell_low Prefab 缺少 Mesh');
+    }
+
     const faceAtlas=readFaceAtlas(atlas.value,true);
+    const completeFrames = uiCards.value.getSpriteFrames().filter(frame => frame !== null);
+    const completeTexture = completeFrames[0]?.texture;
+    if (!completeTexture || completeFrames.length !== ALL_CARDS.length * 5 ||
+        completeFrames.some(frame => frame.texture !== completeTexture || frame.rotated))
+        throw new Error('UI cards require one centered, unrotated atlas');
+    completeFrames.forEach(frame => { frame.packable = false; });
     const models=new Map(variants);
     for(const card of SPECIAL_CARDS)models.set(cardKey(card),white.value);
-    return {variants:models,bamboo9:models.get('tiao:9')!,white:white.value,atlasHeight:faceAtlas.texture.height,uiStyle:'legacy38',faceRects:faceAtlas.rects,glyphRects:faceAtlas.rects,
+    return {lowShell,variants:models,bamboo9:models.get('tiao:9')!,white:white.value,atlasHeight:faceAtlas.texture.height,uiStyle:'legacy38',faceRects:faceAtlas.rects,glyphRects:faceAtlas.rects,uiCards:uiCards.value,
         glyphTexture:faceAtlas.texture,faceStyle:'legacy38',faces:new Map(ALL_CARDS.map(c=>[cardKey(c),faceAtlas.texture]))};
 }
 
@@ -137,7 +160,7 @@ export class MahjongModels {
             this.neutralMesh = art.variants ? this.trackMesh(art.white.data.getComponentInChildren(MeshRenderer)!.mesh!,false) : this.trackMesh(utils.MeshUtils.createMesh({ positions: Array.from(positions), normals: Array.from(normals),
                 uvs: neutralFrontUV(uv), indices: Array.from(indices) }));
             if(art.variants){
-                this.uniformBodyMesh=this.paletteShell(mesh);
+                this.uniformBodyMesh = this.paletteShell(art.lowShell ?? mesh);
                 this.blankFrontMesh=this.splitSurface(this.neutralMesh,true);
                 this.uniformFaceMaterial=this.trackMaterial(new Material());
                 this.uniformFaceMaterial.initialize({effectName:'builtin-unlit',defines:{USE_TEXTURE:true,USE_ALPHA_TEST:true,USE_INSTANCING:true}});

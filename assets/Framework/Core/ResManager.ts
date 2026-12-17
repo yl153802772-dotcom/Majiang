@@ -1,6 +1,6 @@
 import { Asset } from 'cc';
 import { ResourceCache, ResourceCanceledError } from '../Kernel/ResourceCache';
-import type { ResourceHandle } from '../Kernel/ResourceCache';
+import type { AcquireOptions, ResourceHandle } from '../Kernel/ResourceCache';
 import { LifecycleScope } from '../Kernel/LifecycleScope';
 import { BundleManager } from './BundleManager';
 import { rollbackCleanups } from '../Kernel/Contracts';
@@ -62,8 +62,8 @@ export class ResManager {
         const count = (this.bundles.get(name) ?? 1) - 1;
         if (count > 0) this.bundles.set(name, count); else this.bundles.delete(name);
     }
-    async acquire<T extends Asset>(path: string, type: AssetType<T>, options: {
-        bundle?: string; scope?: LifecycleScope; timeoutMs?: number;
+    async acquire<T extends Asset>(path: string, type: AssetType<T>, options: AcquireOptions & {
+        bundle?: string;
     } = {}): Promise<ResourceHandle<T>> {
         if (options.scope && !options.scope.isActive) throw new ResourceCanceledError('Resource scope closed');
         if (!this.cache) this.init();

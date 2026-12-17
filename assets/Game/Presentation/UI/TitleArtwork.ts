@@ -17,9 +17,11 @@ export interface TitleArtworkAssets { readonly atlas:SpriteAtlas;readonly data:T
 
 /** 只导入运行三文件；所有异步资源由页面scope持有，不加载预览/源稿或自动发放每日称号。 */
 export async function loadTitleArtwork(scope:LifecycleScope):Promise<TitleArtworkAssets>{
+    // 称号图集只在展示页共享，最后一个页面关闭后释放纹理，不放入空闲缓存。
+    const options={bundle:'game-arena',scope,timeoutMs:30000,evictWhenUnused:true};
     const [atlas,json]=await Promise.all([
-        ResManager.Instance.acquire('TitleUI/titles_ui',SpriteAtlas,{bundle:'game-arena',scope,timeoutMs:30000}),
-        ResManager.Instance.acquire('TitleUI/titles_ui',JsonAsset,{bundle:'game-arena',scope,timeoutMs:30000}),
+        ResManager.Instance.acquire('TitleUI/titles_ui',SpriteAtlas,options),
+        ResManager.Instance.acquire('TitleUI/titles_ui',JsonAsset,options),
     ]);
     if(!scope.isActive)throw Error('Title artwork owner closed');
     const data=json.value.json as TitleManifest;
@@ -81,5 +83,13 @@ export class TitleArtworkView {
         next.setScale(width/native,width/native,1);const previous=this.node;this.node=next;this.key=key;
         if(previous&&isValid(previous,true)){previous.removeFromParent();previous.destroy();}
     }
-    dispose():void {this.closed=true;if(this.node&&isValid(this.node,true)){this.node.removeFromParent();this.node.destroy();}this.node=undefined;this.key='';}
+    dispose():void {
+        this.closed=true;
+        if(this.node&&isValid(this.node,true)){
+            for(const sprite of this.node.getComponentsInChildren(Sprite))sprite.spriteFrame=null;
+            this.node.removeFromParent();
+            this.node.destroy();
+        }
+        this.node=undefined;this.key='';
+    }
 }

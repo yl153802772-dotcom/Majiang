@@ -109,7 +109,7 @@ await test('普通移出与复活共用整槽退回',()=>{
  const before=s.getSnapshot();assert.equal(before.buffer.length,2);assert.equal(command(s,'use-tool',{tool:'remove'}).accepted,true);
  assert.equal(s.getSnapshot().buffer.length,0);assert.equal(s.getSnapshot().board.length,before.board.length+2);
 });
-await test('48/72/108/216/324张五档复活保持所有牌面和实体数',()=>{
+await test('48/72/108/132/190张五档复活保持所有牌面和实体数',()=>{
  for(const profile of DIFFICULTY_PROFILES){
   const s=lose(generateLevel(12,8181,profile).level),before=s.getSnapshot();
   assert.equal(command(s,'revive',{failureRevision:before.revision}).accepted,true);
@@ -138,7 +138,7 @@ await test('微信广告传输：只认可isEnded=true，重复回调仅结算�
    show:async()=>{},load:async()=>{},destroy:()=>destroyed++})};
   const ad=PlatformManager.Instance.adapter.showRewardAd('adunit-test');
   close(result);close({isEnded:true});fail(Error('late'));const outcome=await ad;
-  assert.equal(outcome.status,result?.isEnded===true?'completed':'canceled');assert.equal(destroyed,1);
+  assert.equal(outcome.status,result?.isEnded===true?'completed':'canceled');assert.equal(destroyed,0);PlatformManager.Instance.adapter.disposeRewardAds();assert.equal(destroyed,1);
  }
  delete globalThis.wx;
 });

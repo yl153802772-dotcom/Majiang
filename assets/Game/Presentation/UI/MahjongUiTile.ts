@@ -1,9 +1,9 @@
-import { isValid, _decorator, Component, Graphics, Sprite, SpriteFrame, Texture2D, Color, UITransform, Rect, Size } from 'cc';
+import { isValid, _decorator, Component, Graphics, Sprite, SpriteAtlas, SpriteFrame, Texture2D, Color, UITransform, Rect, Size } from 'cc';
 import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
 import { cardKey } from '../../Domain/CardTypes';
 import type { Card } from '../../Domain/CardTypes';
 import { MAHJONG_FACE_BOUNDS, MAHJONG_ALL_RECTS } from '../Table3D/MahjongVisualLayout';
-import { face42UiSize } from '../Table3D/MahjongFaceLayout';
+import { face42UiSize, MAHJONG_CARD_ART_IDS } from '../Table3D/MahjongFaceLayout';
 import type { MahjongFaceRect } from '../Table3D/MahjongFaceLayout';
 const { ccclass, property, executeInEditMode } = _decorator;
 
@@ -11,8 +11,13 @@ const { ccclass, property, executeInEditMode } = _decorator;
 export class HudTileFaces {
     private readonly scope = new LifecycleScope();
     private readonly frames = new Map<string, SpriteFrame>();
-    constructor(textures: ReadonlyMap<string, Texture2D>, readonly atlasV2=false, readonly delivered42=false, rects?:ReadonlyMap<string,MahjongFaceRect>) {
+    constructor(textures: ReadonlyMap<string, Texture2D>, readonly atlasV2=false, readonly delivered42=false,
+        rects?:ReadonlyMap<string,MahjongFaceRect>, private readonly completeAtlas?: SpriteAtlas) {
         try {
+            if (completeAtlas) {
+                completeAtlas.addRef();
+                this.scope.add(() => completeAtlas.decRef());
+            }
             for (const [key, texture] of textures) {
                 texture.addRef(); this.scope.add(() => texture.decRef());
                 const frame = new SpriteFrame(); this.scope.add(() => { if (isValid(frame, true)) frame.destroy(); });
@@ -26,6 +31,12 @@ export class HudTileFaces {
         const frame = this.frames.get(key);
         if (!this.scope.isActive || !frame) throw new Error('HUD tile face unavailable: ' + key);
         return frame;
+    }
+    completeFrame(key: string, width: number, height: number): SpriteFrame | null {
+        if (!this.completeAtlas) return null;
+        const size = (width + 'x' + height).replace(/\./g, 'p');
+        const name = size + '_' + MAHJONG_CARD_ART_IDS[key];
+        return this.completeAtlas.getSpriteFrame(name) ?? this.completeAtlas.getSpriteFrame(name + '.png') ?? null;
     }
     dispose(): void { this.frames.clear(); this.scope.dispose(); }
 }
@@ -61,8 +72,22 @@ export class MahjongUiTile extends Component {
         if (!this.node.isValid) return;
         if (!card) { this.clear(); return; }
         if (!this.body || !this.face) throw new Error('MahjongUiTile serialized bindings incomplete');
-        this.node.active=true; this.tileWidth=width; this.tileHeight=height; this.drawBody();
         const key=cardKey(card);
+        const complete = faces.completeFrame(key, width, height);
+        this.tileWidth=width; this.tileHeight=height;
+        if (complete) {
+            this.body.enabled = false;
+            this.node.getComponent(UITransform)?.setContentSize(width, height);
+            this.face.sizeMode = Sprite.SizeMode.CUSTOM;
+            this.face.trim = false;
+            this.face.spriteFrame = complete;
+            this.face.node.getComponent(UITransform)!.setContentSize(width, height);
+            this.face.node.setPosition(0, 0, 0);
+            this.face.node.active = this.node.active = true;
+            return;
+        }
+        this.body.enabled = true;
+        this.node.active=true; this.drawBody();
         if(faces.delivered42){
             this.hideBodyForModel();
             this.face.node.active=true;this.face.spriteFrame=faces.get(key);this.face.sizeMode=Sprite.SizeMode.CUSTOM;

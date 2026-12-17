@@ -90,14 +90,30 @@ for(const [i,blockId] of ['B03','B02','B04'].entries()){
  const r=guarded.dispatch({kind:'select',sessionId:guarded.getSnapshot().sessionId,blockId});
  assert.ok(r.accepted);assert.deepEqual(guarded.position.blocks.map(b=>b.definition),frozen);
  assert.ok(!r.events.some(e=>e.kind==='ultimate-resolved'),'这里必须先正常吃，不触发拆坏余牌的胡牌');
- if(i===0){assert.equal(r.snapshot.buffer.length,2);assert.equal(r.snapshot.phase,'Tenpai');assert.equal(r.snapshot.stalled,false);}
+ if(i===0){assert.equal(r.snapshot.buffer.length,2);assert.equal(r.snapshot.phase,'Tenpai');assert.equal(r.snapshot.stalled,false);assert.equal(r.snapshot.deferredWinningPair,true,'已有将牌被暂缓时必须明确提示');}
 }
 assert.equal(guarded.getSnapshot().phase,'Won');guarded.dispose();
 console.log('PASS 正式会话暂缓跨组单将、提示一致、原牌手动两次吃清桌');
+// 将牌先入底槽，继续操作其他牌型凑齐第四副，必须在同一事务重新判胡。
+for (const double of [false,true]) {
+ const specs = (double ? [pair(5,'buffer'),single(5)] : [single(5,'buffer'),single(5,'buffer')])
+  .concat([1,2,3].flatMap(rank=>[single(rank,'meld'),pair(rank,'meld')]),[single(4),pair(4)]);
+ const p=fixture(specs);
+ p.melds=[0,1,2].map(i=>({meldId:'M0'+(i+1),kind:'peng',blockIds:['B'+String(3+i*2).padStart(2,'0'),'B'+String(4+i*2).padStart(2,'0')],cards:[face(i+1),face(i+1),face(i+1)]}));
+ p.blocks=p.blocks.map((b,i)=>b.location==='meld'?{...b,enterOrder:i+1}:b);
+ const s=new GameSession({level:generateLevel(2,1).level,nextSessionId:()=> 'existing-eye-'+double});
+ s.position=p;s.awaitingDealPose=false;s.snapshot=s.buildSnapshot(p,s.getSnapshot().sessionId,0);
+ assert.ok(s.dispatch({kind:'select',sessionId:s.getSnapshot().sessionId,blockId:'B09'}).accepted);
+ const r=s.dispatch({kind:'select',sessionId:s.getSnapshot().sessionId,blockId:'B10'});
+ assert.ok(r.accepted);assert.equal(r.events.filter(e=>e.kind==='ultimate-resolved').length,1);
+ assert.equal(r.snapshot.phase,'Won');assert.equal(r.snapshot.deferredWinningPair,false);
+ s.dispose();
+}
+console.log('PASS 两单将/同牌双块先入槽，操作其他组合完成第四副，同一事务即胡牌并清桌');
 const tutorial=generateLevel(1,1),intro=new GameSession({level:tutorial.level,nextSessionId:()=> 'hu-intro'});
 for(const blockId of tutorial.route){if(intro.getSnapshot().phase==='Won')break;assert.ok(intro.dispatch({kind:'select',sessionId:intro.getSnapshot().sessionId,blockId}).accepted);}
 assert.equal(intro.getSnapshot().phase,'Won');intro.dispose();
-console.log('PASS 首关14张仍能正常作将胡牌清桌');
+console.log('PASS 首关16张双块作将并整组收尾清桌');
 let sessions=0,hus=0,extraGroups=0,maxGroups=0;
 const matrix=[];
 const testTiles=process.env.MAJING_HU_FIXTURES_ONLY==='1'?[]:process.env.MAJING_HU_TEST_TILES?process.env.MAJING_HU_TEST_TILES.split(',').map(Number):[48,72,108,216,324];
