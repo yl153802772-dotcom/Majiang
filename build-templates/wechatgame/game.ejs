@@ -1,8 +1,9 @@
 function __initApp () {  // init app
 globalThis.__wxRequire = require;  // FIX: require cannot work in separate engine
-// 按机型性能自动分级：
-// - 中高端/旗舰机（iOS >= 4GB 内存或 Android benchmarkLevel >= 25）：放开原生 DPR（支持 3x Retina 高清）；
-// - 中低端/老旧小内存机（iOS < 3.8GB 如 iPhone 8/8P/X，或 Android benchmarkLevel < 25）：统一限制 DPR <= 2 保流畅防 OOM。
+// 按机型性能自动分级（high / mid / low）：
+// - iOS 旗舰/中高端（>= 3.8GB）：放开原生 DPR（支持 3x Retina 高清）；iOS 小内存机（< 3.8GB）：low 档，DPR <= 2；
+// - Android：全局钳制 DPR <= 2.0，避免 2.5x-3.0x 高分屏把帧缓冲显存和 GPU 填充率顶爆（降 50%+ 显存）；
+//   其中 bench < 25 或 mem < 4500 为 low 档（DPR <= 1.75），bench < 40 或 mem < 8500 为 mid 档（DPR <= 2.0），其余为 high 档（DPR <= 2.0）。
 (function configureWechatQualityAndAudio() {
     if (typeof wx === 'undefined') return;
     // iOS 微信小游戏默认 obeyMuteSwitch: true，机身静音拨片打开时会导致所有音效/BGM 无声。
@@ -17,15 +18,33 @@ globalThis.__wxRequire = require;  // FIX: require cannot work in separate engin
     var platform = String(device.platform || '').toLowerCase();
     var mem = typeof device.memorySize === 'number' ? device.memorySize : 0;
     var bench = typeof device.benchmarkLevel === 'number' ? device.benchmarkLevel : -1;
-    var isLowTier = (platform === 'ios' && mem > 0 && mem < 3800)
-        || (platform === 'android' && ((bench > 0 && bench < 25) || (mem > 0 && mem < 4500)));
-    globalThis.__majingDeviceTier = isLowTier ? 'low' : 'high';
-    if (!isLowTier) return;
+    var tier = 'high';
+    var maxDpr = 0; // 0 表示不限制，保留原生 DPR
+    if (platform === 'ios') {
+        if (mem > 0 && mem < 3800) {
+            tier = 'low';
+            maxDpr = 2;
+        }
+    } else if (platform === 'android') {
+        if ((bench > 0 && bench < 25) || (mem > 0 && mem < 4500)) {
+            tier = 'low';
+            maxDpr = 1.75;
+        } else if ((bench > 0 && bench < 40) || (mem > 0 && mem < 8500)) {
+            tier = 'mid';
+            maxDpr = 2;
+        } else {
+            tier = 'high';
+            maxDpr = 2;
+        }
+    }
+    globalThis.__majingDeviceTier = tier;
+    globalThis.__majingMaxDpr = maxDpr;
+    if (!(maxDpr > 0)) return;
     var clamp = function (obj) {
         if (!obj || typeof obj !== 'object') return obj;
         var next = Object.assign({}, obj);
-        if (typeof next.pixelRatio === 'number' && next.pixelRatio > 2) next.pixelRatio = 2;
-        if (typeof next.devicePixelRatio === 'number' && next.devicePixelRatio > 2) next.devicePixelRatio = 2;
+        if (typeof next.pixelRatio === 'number' && next.pixelRatio > maxDpr) next.pixelRatio = maxDpr;
+        if (typeof next.devicePixelRatio === 'number' && next.devicePixelRatio > maxDpr) next.devicePixelRatio = maxDpr;
         return next;
     };
     if (typeof wx.getWindowInfo === 'function') {
@@ -63,10 +82,11 @@ if (canvas){
     canvas.width = _w;
     canvas.height = _h;
 }
-// Adjust initial canvas size (中高端机跑满原生 DPR，低端/小内存机上限 2x)
+// Adjust initial canvas size（按 __majingMaxDpr 钳制初始画布像素密度，避免 3x 安卓高分屏显存翻倍）
 if (canvas) {
     var _rawDpr = info.devicePixelRatio || window.devicePixelRatio || 1;
-    var _dpr = globalThis.__majingDeviceTier === 'low' ? Math.min(_rawDpr, 2) : _rawDpr;
+    var _capDpr = globalThis.__majingMaxDpr || 0;
+    var _dpr = _capDpr > 0 ? Math.min(_rawDpr, _capDpr) : _rawDpr;
     if (_dpr > 1) { canvas.width *= _dpr; canvas.height *= _dpr; }
 }
 

@@ -198,6 +198,9 @@ export class BoardView {
     private tableParent:Node;
     private readonly resources: BoardResources;
     private readonly views = new Map<BlockID, BlockView | MahjongBlockView>();
+    private readonly viewPool = new Map<string, MahjongBlockView[]>();
+    private pooledViewCount = 0;
+    private static readonly MAX_POOLED_VIEWS = 200;
     private readonly labelRoot: Node | null;
     private readonly labels = new Map<BlockID, readonly [Label, Label]>();
     private readonly highlightRoot: Node | null;
@@ -274,8 +277,8 @@ export class BoardView {
         if (!this.hintIds.length) this.hintAge = 0;
         this.resources.artwork?.setHintOpacity(mahjongHintOpacity(this.hintAge));
         if(this.resources.artwork&&newSession){
-            for(const v of this.views.values())v.dispose();this.views.clear();this.rigid?.clear();
-            for(const entry of boardEntries){const model=new MahjongBlockView(this.tableParent,this.resources.artwork,true);model.bind(entry.definition.id,entry.definition);this.views.set(entry.definition.id,model);}
+            this.recycleAllViews();this.rigid?.clear();
+            for(const entry of boardEntries){const model=this.acquireBlockView(entry);this.views.set(entry.definition.id,model);}
         }
         const entryById = new Map(boardEntries.map(entry => [entry.definition.id, entry]));
 
@@ -303,8 +306,8 @@ export class BoardView {
                     }
                 } else if(previous){const ids=new Set(boardEntries.map(e=>e.definition.id)),removed=previous.board.filter(e=>!ids.has(e.definition.id)).map(e=>e.definition.id);if(removed.length)this.rigid.remove(removed);}
                 if(this.rigid.running){
-                    // 中文注释：HUD秒跳/事件重绘不得把活动刚体瞬间拉回旧快照姿态。
-                    for(const p of this.rigid.poses()){const v=this.views.get(p.id) as MahjongBlockView|undefined;if(v&&this.rigid.isRevealed(p.id)){v.setPose(p.pose,this.projector);v.node.active=true;}}
+                    // 中文注释：HUD秒跳/事件重绘不得把活动刚体瞬间拉回旧快照姿态；直接遍历零拷贝，不克隆位姿数组。
+                    this.rigid.forEachPose((id, pose) => {const v=this.views.get(id) as MahjongBlockView|undefined;if(v&&this.rigid!.isRevealed(id)){v.setPose(pose,this.projector);v.node.active=true;}});
                     const visibleFacts=new Set((this.inputSnapshot?.board??boardEntries).map(e=>e.definition.id));
                     for(const [id,view]of this.views)if(visibleFacts.has(id)&&!this.rigid.isRevealed(id))view.node.active=false;
                 }
@@ -418,11 +421,53 @@ export class BoardView {
         this.hintIds = []; this.hintAge = 0; this.hintSession = null;
         this.resources.artwork?.setHintOpacity(0);
         if (this.resources.artwork) {
-            for (const tile of this.views.values()) tile.dispose();
-            this.views.clear();
+            this.recycleAllViews();
         } else {
             for (const tile of this.views.values()) tile.reset();
         }
+    }
+    private recycleAllViews(): void {
+        for (const tile of this.views.values()) {
+            if (tile instanceof MahjongBlockView && isValid(tile.node, true) && this.pooledViewCount < BoardView.MAX_POOLED_VIEWS) {
+                tile.recycle();
+                const key = tile.currentFaceKey;
+                let bucket = this.viewPool.get(key);
+                if (!bucket) { bucket = []; this.viewPool.set(key, bucket); }
+                bucket.push(tile);
+                this.pooledViewCount++;
+            } else {
+                tile.dispose();
+            }
+        }
+        this.views.clear();
+    }
+    private acquireBlockView(entry: BoardBlockSnapshot): MahjongBlockView {
+        const key = entry.definition.cards.map(c => c.suit + c.rank).join('/');
+        const exact = this.viewPool.get(key);
+        let reused = exact?.pop();
+        if (exact && !exact.length) this.viewPool.delete(key);
+        if (!reused) {
+            for (const [k, bucket] of this.viewPool) {
+                reused = bucket.pop();
+                if (!bucket.length) this.viewPool.delete(k);
+                if (reused) break;
+            }
+        }
+        if (reused) {
+            this.pooledViewCount--;
+            reused.rebind(entry.definition.id, entry.definition);
+            return reused;
+        }
+        const model = new MahjongBlockView(this.tableParent, this.resources.artwork!, true);
+        model.bind(entry.definition.id, entry.definition);
+        return model;
+    }
+    private disposeViewPool(): void {
+        for (const bucket of this.viewPool.values()) {
+            for (const tile of bucket) tile.dispose();
+        }
+        this.viewPool.clear();
+        this.pooledViewCount = 0;
     }
     cancelFlight(): void {
         if (this.flightCamera?.node && this.flightCamera.node.isValid !== false) this.flightCamera.enabled = false;
@@ -490,6 +535,7 @@ export class BoardView {
         this.lastSnapshot=null;
         for (const view of this.views.values()) view.dispose();
         this.views.clear();
+        this.disposeViewPool();
         if (isValid(this.labelRoot, true)) this.labelRoot!.destroy();
         if (isValid(this.highlightRoot, true)) this.highlightRoot!.destroy();
     }

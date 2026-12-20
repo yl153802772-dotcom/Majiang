@@ -40,6 +40,8 @@ export class ArenaOverlay {
     private view?: ArenaPage;
     private readonly message: Label;
     private toastAge = 0;
+    private syncAge = 0;
+    private lastAnimationsPaused: boolean | null = null;
     private lastData = '';
     private lastMatch?: ArenaMatchResult | null;
     private lastWeekly?: CloudArenaBoard | null;
@@ -110,7 +112,7 @@ export class ArenaOverlay {
             if(titleArtwork)this.view?.bindTitleArtwork(titleArtwork);
             this.resize();
             if(page==='ranking'){this.rankingPage=0;this.addRankingPager(node,next);}
-            this.lastData = ''; this.lastMatch = undefined; this.lastWeekly = undefined;
+            this.lastData = ''; this.lastMatch = undefined; this.lastWeekly = undefined; this.lastAnimationsPaused = null;
             this.update();
             if(page==='victory')this.view?.playResultEntrance();
             if(page==='victory'&&this.host&&!this.host.result?.()?.challenge)this.showNotice('本局已结算；无人挑战，首摆胜利');
@@ -223,9 +225,20 @@ export class ArenaOverlay {
     }
     update(dt=0,animationsPaused=false): void {
         if(this.closed)return;
-        this.view?.setAnimationPaused(animationsPaused);
+        if(animationsPaused!==this.lastAnimationsPaused){
+            this.lastAnimationsPaused=animationsPaused;
+            this.view?.setAnimationPaused(animationsPaused);
+        }
         if(this.toastAge>0&&!this.busy){this.toastAge-=dt;if(this.toastAge<=0)this.message.node.active=false;}
         if(!this.host||!this.view)return;
+        // 被动帧更新按 4Hz 节流，避免每帧构造对象拼字符串；显式调用 update()（dt===0）或切页时仍同步即时刷新。
+        if(dt>0&&this.lastData!==''){
+            this.syncAge+=dt;
+            if(this.syncAge<0.25)return;
+            this.syncAge=0;
+        }else{
+            this.syncAge=0;
+        }
         const data=this.host.data(),match=this.host.result?.()??null,weekly=this.host.weekly?.()??null;
         const scalar=`${this.page}|${this.busy?1:0}|${this.rankingPage}|${data.score}|${data.energy}/${data.energyMax}|${data.cost}|${data.starCost}|${data.recoverySeconds}|${data.title.level}:${data.title.progress}`;
         if(scalar===this.lastData&&match===this.lastMatch&&weekly===this.lastWeekly)return;

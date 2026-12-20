@@ -16,6 +16,8 @@ export class MahjongBlockView {
     private readonly cards: Array<ReturnType<MahjongModels['createCard']>&{faceBodies?:readonly import('cc').MeshRenderer[]}> = [];
     private bound = false;
     private faceKey = '';
+    private readonly tmpQuat = new Quat();
+    get currentFaceKey(): string { return this.faceKey; }
     private updateFaces(definition: BlockDefinition): void {
         const key = definition.cards.map(c => c.suit + c.rank).join('/');
         if (key === this.faceKey) return;
@@ -39,7 +41,7 @@ export class MahjongBlockView {
         if(!this.pose)return;
         this.node.setPosition(this.world.x+motion.x*this.unit,
             this.world.y+(motion.y+motion.height*0.65)*this.unit,this.world.z+motion.height*this.unit);
-        if(this.pose.rotation){this.node.setRotation(new Quat(...this.pose.rotation));this.lean.setRotationFromEuler(0,0,0);}else{this.node.setRotationFromEuler(0,0,this.pose.angle+motion.angle);this.lean.setRotationFromEuler(this.pose.tilt+motion.lean,0,0);}
+        if(this.pose.rotation){const r=this.pose.rotation;this.tmpQuat.set(r[0],r[1],r[2],r[3]);this.node.setRotation(this.tmpQuat);this.lean.setRotationFromEuler(0,0,0);}else{this.node.setRotationFromEuler(0,0,this.pose.angle+motion.angle);this.lean.setRotationFromEuler(this.pose.tilt+motion.lean,0,0);}
     };
     constructor(parent: Node, private readonly models: MahjongModels, private readonly pile=false) {
         this.node = new Node('MahjongBlock'); this.node.layer = Layers.Enum.DEFAULT; parent.addChild(this.node);
@@ -52,6 +54,26 @@ export class MahjongBlockView {
         this.node.name = 'Tile-' + id + '-' + definition.kind;
         // 中文注释：生成关由快照提供实际摆位，不查询旧888关的ID坐标。
         this.updateFaces(definition);
+    }
+    /** 对象池复用：保留已生成的3D牌体与同牌面子模型，避免重开/换关单帧销毁重建上百节点。 */
+    rebind(id: BlockID, definition: BlockDefinition): void {
+        this.bound = true;
+        this.pose = null;
+        this.motion = REST_MOTION;
+        this.visible = false;
+        this.node.active = false;
+        this.node.setScale(1, 1, 1);
+        this.node.name = 'Tile-' + id + '-' + definition.kind;
+        this.updateFaces(definition);
+    }
+    recycle(): void {
+        this.visible = false;
+        this.pose = null;
+        this.motion = REST_MOTION;
+        if (isValid(this.node, true)) {
+            this.node.active = false;
+            this.node.setScale(1, 1, 1);
+        }
     }
     render(entry: BoardBlockSnapshot, projector: TableProjector, hint = false): void {
         if (!this.bound) throw new Error('Mahjong block not bound');

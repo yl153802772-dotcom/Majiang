@@ -47,8 +47,12 @@ export class SkyWhiteGameView {
     private arenaMode = false;
     private dailyToolRemaining: GameSnapshot['dailyToolRemaining'];
     setStarBalance(stars: number): void {
-        this.walletStars=stars;
-        if (!this.disposed) this.starValue.string = String(stars);
+        this.walletStars = stars;
+        const text = String(stars);
+        if (!this.disposed && text !== this.lastStarText) {
+            this.lastStarText = text;
+            this.starValue.string = text;
+        }
     }
     private readonly scope = new LifecycleScope();
     private readonly root: Node;
@@ -62,6 +66,23 @@ export class SkyWhiteGameView {
     private readonly comboLabel:Label;
     private readonly comboFill:Graphics;
     private lastComboWidth = -1;
+    private lastBoardRef: GameSnapshot['board'] | null = null;
+    private lastMode: GameSnapshot['mode'] | null = null;
+    private lastDailyToolRemaining: GameSnapshot['dailyToolRemaining'];
+    private toolBadgesInitialized = false;
+    private lastLevelText = '';
+    private lastStarText = '0';
+    private lastArenaActive: boolean | null = null;
+    private lastArenaScore = -1;
+    private lastShowCombo: boolean | null = null;
+    private lastComboCount = -1;
+    private lastClockSeconds = -1;
+    private lastRemainingText = '';
+    private lastPhaseText = '';
+    private lastMeldText = '';
+    private lastBufferText = '';
+    private lastSlotCapacity = -1;
+    private lastTerminal: boolean | null = null;
     private readonly arenaScorePlate:Node;
     private readonly arenaScoreValue:Label;
     private readonly bufferCount: Label;
@@ -253,43 +274,101 @@ export class SkyWhiteGameView {
         this.scope.add(() => {if((typeof isValid==='function'?isValid(node,true):node.isValid!==false))node.off(Button.EventType.CLICK, click);if(button.node&&(typeof isValid==='function'?isValid(button,true):button.isValid!==false))button.interactable = false; });
     }
     render(snapshot: GameSnapshot, _lastTouchMs: number | null): void {
-        this.arenaMode=snapshot.mode==='arena';
+        const mode = snapshot.mode;
+        this.arenaMode = mode === 'arena';
         this.dailyToolRemaining = snapshot.dailyToolRemaining;
-        this.refreshToolBadges();
-        this.level.string = this.arenaMode ? '擂台赛' : snapshot.mode==='daily'?'每日挑战':'第' + (snapshot.levelNumber??snapshot.levelId) + '关';
-        this.starValue.string = String(this.walletStars);
-        this.arenaScorePlate.active=this.arenaMode;
-        this.arenaScoreValue.string=String(snapshot.arenaScore?.totalPoints??0);
-        const score=snapshot.arenaScore;
-        const showCombo=this.arenaMode&&!!score&&score.comboCount>0&&score.comboRemainingMs>0&&!snapshot.terminal;
-        this.comboRoot.active=showCombo;
-        if(showCombo&&score){
-            this.comboLabel.string=score.comboCount+' 连击';
-            const width=Math.round(176*Math.min(1,Math.max(0,score.comboRemainingMs/ARENA_COMBO_WINDOW_MS)));
-            if(width!==this.lastComboWidth){
-                this.lastComboWidth=width;
-                this.comboFill.clear();
-                if(width>0){this.comboFill.fillColor=hexColor('#69F0BB');this.comboFill.roundRect(-88,-4,width,8,Math.min(4,width/2));this.comboFill.fill();}
-            }
-        }else if(this.lastComboWidth!==-1){
-            this.lastComboWidth=-1;
+        if (!this.toolBadgesInitialized || mode !== this.lastMode || snapshot.dailyToolRemaining !== this.lastDailyToolRemaining) {
+            this.toolBadgesInitialized = true;
+            this.lastMode = mode;
+            this.lastDailyToolRemaining = snapshot.dailyToolRemaining;
+            this.refreshToolBadges();
         }
-        const seconds=snapshot.remainingSeconds??360;this.clock.string=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
-        this.remaining.string = String(snapshot.board.reduce((n, block) => n + block.definition.cards.length, 0));
-        this.phase.string = snapshot.stalled ? '暂无可行动作'
+        const levelText = this.arenaMode ? '擂台赛' : mode === 'daily' ? '每日挑战' : '第' + (snapshot.levelNumber ?? snapshot.levelId) + '关';
+        if (levelText !== this.lastLevelText) {
+            this.lastLevelText = levelText;
+            this.level.string = levelText;
+        }
+        const starText = String(this.walletStars);
+        if (starText !== this.lastStarText) {
+            this.lastStarText = starText;
+            this.starValue.string = starText;
+        }
+        if (this.arenaMode !== this.lastArenaActive) {
+            this.lastArenaActive = this.arenaMode;
+            this.arenaScorePlate.active = this.arenaMode;
+        }
+        const arenaScore = snapshot.arenaScore?.totalPoints ?? 0;
+        if (arenaScore !== this.lastArenaScore) {
+            this.lastArenaScore = arenaScore;
+            this.arenaScoreValue.string = String(arenaScore);
+        }
+        const score = snapshot.arenaScore;
+        const showCombo = this.arenaMode && !!score && score.comboCount > 0 && score.comboRemainingMs > 0 && !snapshot.terminal;
+        if (showCombo !== this.lastShowCombo) {
+            this.lastShowCombo = showCombo;
+            this.comboRoot.active = showCombo;
+        }
+        if (showCombo && score) {
+            if (score.comboCount !== this.lastComboCount) {
+                this.lastComboCount = score.comboCount;
+                this.comboLabel.string = score.comboCount + ' 连击';
+            }
+            const width = Math.round(176 * Math.min(1, Math.max(0, score.comboRemainingMs / ARENA_COMBO_WINDOW_MS)));
+            if (width !== this.lastComboWidth) {
+                this.lastComboWidth = width;
+                this.comboFill.clear();
+                if (width > 0) { this.comboFill.fillColor = hexColor('#69F0BB'); this.comboFill.roundRect(-88, -4, width, 8, Math.min(4, width / 2)); this.comboFill.fill(); }
+            }
+        } else if (this.lastComboWidth !== -1) {
+            this.lastComboWidth = -1;
+            this.lastComboCount = -1;
+        }
+        const seconds = snapshot.remainingSeconds ?? 360;
+        if (seconds !== this.lastClockSeconds) {
+            this.lastClockSeconds = seconds;
+            this.clock.string = String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+        }
+        if (snapshot.board !== this.lastBoardRef) {
+            this.lastBoardRef = snapshot.board;
+            let remainingCards = 0;
+            for (const block of snapshot.board) remainingCards += block.definition.cards.length;
+            const remainingText = String(remainingCards);
+            if (remainingText !== this.lastRemainingText) {
+                this.lastRemainingText = remainingText;
+                this.remaining.string = remainingText;
+            }
+        }
+        let phaseText = snapshot.stalled ? '暂无可行动作'
             : snapshot.deferredWinningPair ? '将牌暂缓 · 请先消除其他组合'
             : snapshot.phase === 'Tenpai' ? '听牌 · 请选择将牌' : '';
-        if(snapshot.generation?.tutorial&&!snapshot.terminal){
-            this.phase.string=snapshot.phase==='Tenpai'?'四副已齐！选两张8筒作将，完成胡牌'
-                :snapshot.melds.length===0?'教学：单牌＋联牌组成吃或碰，先凑齐四副'
-                :'已凑'+snapshot.melds.length+'/4副 · 吃和碰都可以隔位';
+        if (snapshot.generation?.tutorial && !snapshot.terminal) {
+            phaseText = snapshot.phase === 'Tenpai' ? '四副已齐！选两张8筒作将，完成胡牌'
+                : snapshot.melds.length === 0 ? '教学：单牌＋联牌组成吃或碰，先凑齐四副'
+                : '已凑' + snapshot.melds.length + '/4副 · 吃和碰都可以隔位';
         }
-        this.meldCount.string = snapshot.melds.length + '/4';
-        this.bufferCount.string = snapshot.occupiedSlots + '/' + snapshot.bufferCapacity;
-        this.slotLocks.forEach((lock, i) => {
-            lock.node.active = snapshot.bufferCapacity <= i + 6;
-            lock.button.interactable = !!this.pages && !snapshot.terminal && snapshot.bufferCapacity === i + 6;
-        });
+        if (phaseText !== this.lastPhaseText) {
+            this.lastPhaseText = phaseText;
+            this.phase.string = phaseText;
+        }
+        const meldText = snapshot.melds.length + '/4';
+        if (meldText !== this.lastMeldText) {
+            this.lastMeldText = meldText;
+            this.meldCount.string = meldText;
+        }
+        const bufferText = snapshot.occupiedSlots + '/' + snapshot.bufferCapacity;
+        if (bufferText !== this.lastBufferText) {
+            this.lastBufferText = bufferText;
+            this.bufferCount.string = bufferText;
+        }
+        const terminal = !!snapshot.terminal;
+        if (snapshot.bufferCapacity !== this.lastSlotCapacity || terminal !== this.lastTerminal) {
+            this.lastSlotCapacity = snapshot.bufferCapacity;
+            this.lastTerminal = terminal;
+            this.slotLocks.forEach((lock, i) => {
+                lock.node.active = snapshot.bufferCapacity <= i + 6;
+                lock.button.interactable = !!this.pages && !terminal && snapshot.bufferCapacity === i + 6;
+            });
+        }
     }
     private applyStaticArt(node: Node, name: string): boolean {
         const frame = this.hud.getChildByPath('StaticHudArt/' + name)?.getComponent(Sprite)?.spriteFrame;
@@ -306,17 +385,26 @@ export class SkyWhiteGameView {
         for(const badge of this.toolBadges){
             const remaining = this.dailyToolRemaining?.[badge.tool];
             if (remaining !== undefined) {
-                badge.arena.active = false;
-                badge.global.active = true;
-                badge.globalText.string = String(remaining);
-                badge.video.active = remaining > 0;
+                if (badge.arena.active) badge.arena.active = false;
+                if (!badge.global.active) badge.global.active = true;
+                const nextGlobal = String(remaining);
+                if (badge.globalText.string !== nextGlobal) badge.globalText.string = nextGlobal;
+                const showVideo = remaining > 0;
+                if (badge.video.active !== showVideo) badge.video.active = showVideo;
                 continue;
             }
             const stock=this.pages?.toolStock(badge.tool)??{arena:0,global:0};
             const arena=this.arenaMode?stock.arena:0;
-            badge.arena.active=arena>0;badge.arenaText.string='擂'+arena;
-            badge.global.active=stock.global>0;badge.globalText.string='通'+stock.global;
-            badge.video.active=arena+stock.global===0;
+            const showArena = arena > 0;
+            if (badge.arena.active !== showArena) badge.arena.active = showArena;
+            const nextArena = '擂' + arena;
+            if (showArena && badge.arenaText.string !== nextArena) badge.arenaText.string = nextArena;
+            const showGlobal = stock.global > 0;
+            if (badge.global.active !== showGlobal) badge.global.active = showGlobal;
+            const nextGlobal = '通' + stock.global;
+            if (showGlobal && badge.globalText.string !== nextGlobal) badge.globalText.string = nextGlobal;
+            const showVideo = arena + stock.global === 0;
+            if (badge.video.active !== showVideo) badge.video.active = showVideo;
         }
     }
     renderBuffer(snapshot: GameSnapshot): void {

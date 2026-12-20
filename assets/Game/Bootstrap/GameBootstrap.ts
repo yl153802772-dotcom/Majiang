@@ -203,6 +203,7 @@ export class GameBootstrap extends Component {
             if (sys.platform === sys.Platform.WECHAT_GAME) {
                 console.info('[MajingPerf]', {
                     tier: (globalThis as { __majingDeviceTier?: string }).__majingDeviceTier ?? 'high',
+                    maxDpr: (globalThis as { __majingMaxDpr?: number }).__majingMaxDpr ?? 0,
                     isIOSHighPerformanceMode: !!(globalThis as { isIOSHighPerformanceMode?: boolean }).isIOSHighPerformanceMode,
                     dpr: screen.devicePixelRatio,
                     width: screen.windowSize.width,
@@ -229,8 +230,10 @@ export class GameBootstrap extends Component {
 
     private syncDynamicFrameRate(): void {
         if (sys.platform !== sys.Platform.WECHAT_GAME) return;
-        const isLowTier = (globalThis as { __majingDeviceTier?: string }).__majingDeviceTier === 'low';
-        const desired = this.tableVisible && (!isLowTier || !!this.gameRoot?.isBusyMotion) ? 60 : 30;
+        const tier = (globalThis as { __majingDeviceTier?: string }).__majingDeviceTier ?? 'high';
+        // low / mid 档在牌桌静止思考时降至 30 FPS 降 CPU 与发热，出牌/飞牌/物理/特效时立即恢复 60 FPS。
+        const throttleIdle = tier === 'low' || tier === 'mid';
+        const desired = this.tableVisible && (!throttleIdle || !!this.gameRoot?.isBusyMotion) ? 60 : 30;
         if (desired === this.currentFps) return;
         this.currentFps = desired;
         game.frameRate = desired;
