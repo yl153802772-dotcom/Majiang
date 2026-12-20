@@ -211,11 +211,14 @@ export class BoardView {
     private hintSession: string | null = null;
     private rigid:EngineMahjongTable|null=null;
     private inputSnapshot:GameSnapshot|null=null;
+    private lastGeometryBoard:readonly BoardBlockSnapshot[]|null=null;
     private opened=false;
     private dealSessionId:string|null=null;
     /** 中文注释：命中只使用最新事实快照，视觉暂留的牌不能再被选择。 */
     setInputSnapshot(snapshot:GameSnapshot):void{
         if(this.inputSnapshot===snapshot)return;this.inputSnapshot=snapshot;
+        if(this.lastGeometryBoard===snapshot.board)return;
+        this.lastGeometryBoard=snapshot.board;
         if(snapshot.board.every(b=>!!b.placement.pile))this.geometry=new MahjongGeometry(snapshot.board.map(b=>({...b.placement.pile!,id:b.definition.id,count:b.definition.cards.length as 1|2})),{left:-100,right:820,top:0,bottom:1280});
     }
     get canSelect():boolean{return this.resources.artwork?.art.variants?this.opened:!this.isOpening;}
@@ -393,10 +396,12 @@ export class BoardView {
         if(this.flight){this.syncFlightCamera();const f=this.flight;f.age+=Math.min(dt,.05);const t=Math.min(1,f.age/.16),q=1-Math.pow(1-t,3);if(f.rotation){const sign=f.rotation[3]<0?-1:1,v=f.rotation.map((n,i)=>n*sign*(1-q)+(i===3?q:0)),d=Math.hypot(...v);f.node.setRotation(new Quat(v[0]/d,v[1]/d,v[2]/d,v[3]/d));}else f.node.setRotationFromEuler(f.tilt*(1-q),0,f.angle*(1-q));f.node.setPosition(f.from.x+(f.to.x-f.from.x)*q,f.from.y+(f.to.y-f.from.y)*q,f.from.z+(f.to.z-f.from.z)*q+Math.sin(t*Math.PI)*.22);if(t===1)this.cancelFlight();}}
     hitTest(x:number,y:number):BlockID|null {
         const snapshot=this.inputSnapshot??this.lastSnapshot;if(!snapshot||!this.canSelect)return null;
-        const live=this.takeMovingLayout();
-        if(live){
-            const poses=new Map(live.map(t=>[t.id,t.pose]));
-            const tiles=snapshot.board.flatMap(b=>{const id=b.definition.id,p=poses.get(id);return p?[{...p,id,count:b.definition.cards.length as 1|2}]:[];});
+        if(this.opened&&this.rigid?.running){
+            const tiles:Array<MahjongPilePose&{id:BlockID;count:1|2}>=[];
+            for(const b of snapshot.board){
+                const p=this.rigid.getPose(b.definition.id);
+                if(p)tiles.push({...p,id:b.definition.id,count:b.definition.cards.length as 1|2});
+            }
             return new MahjongGeometry(tiles,{left:-100,right:820,top:0,bottom:1280}).hit(snapshot.board,x,y);
         }
         return this.geometry?this.geometry.hit(snapshot.board,x,y):hitMahjongPile(snapshot.board,x,y);
@@ -418,6 +423,7 @@ export class BoardView {
         this.opened = this.settled = false;
         this.toolLayout = null;
         this.lastSnapshot = this.inputSnapshot = this.geometry = null;
+        this.lastGeometryBoard = null;
         this.hintIds = []; this.hintAge = 0; this.hintSession = null;
         this.resources.artwork?.setHintOpacity(0);
         if (this.resources.artwork) {

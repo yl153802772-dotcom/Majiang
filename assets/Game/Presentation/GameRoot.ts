@@ -294,7 +294,7 @@ export class GameRoot {
 
     pause(): void {
         if (!this.mounted) return;
-        this.flushClock();this.clockAt=null;
+        this.flushClock(true);this.clockAt=null;
         this.paused = true;
         this.input.setEnabled(false);
         this.comboFx?.bridge.setPaused(true);
@@ -541,9 +541,17 @@ export class GameRoot {
         this.refreshViewport();
     };
 
-    private flushClock():void{
+    private flushClock(force = false):void{
         if(!this.roundStarted||this.paused||!this.session||this.currentSnapshot?.terminal){this.clockAt=null;return;}
-        const now=game.totalTime,elapsed=this.clockAt===null?0:now-this.clockAt;this.clockAt=now;
+        const now=game.totalTime;
+        if(this.clockAt===null){this.clockAt=now;return;}
+        const elapsed=now-this.clockAt;
+        if(!force){
+            const arenaComboActive=this.currentSnapshot?.mode==='arena'&&(this.currentSnapshot.arenaScore?.comboRemainingMs??0)>0;
+            const minInterval=arenaComboActive?100:250;
+            if(elapsed<minInterval)return;
+        }
+        this.clockAt=now;
         if(elapsed>0){const elapsedMs=Math.min(360000,elapsed);this.session.dispatch({kind:'advance-time',sessionId:this.session.getSnapshot().sessionId,elapsedMs,comboElapsedMs:this.readyForInput?elapsedMs:0});}
     }
     finishArena(reason:ArenaFinishReason):boolean {
@@ -560,7 +568,7 @@ export class GameRoot {
         this.resultView.setNormalStarReward(sessionId,text);
     }
     private selectBlock(blockId: BlockID): CommandResult {
-        this.flushClock();
+        this.flushClock(true);
         if (!this.session) {
             return { accepted: false, reason: 'terminal', sessionId: '', revision: 0 };
         }
@@ -646,7 +654,7 @@ export class GameRoot {
 
     private useTool(tool: BoardTool, rewarded = false): boolean {
         if (!this.session || this.disposed || (this.paused && !rewarded) || !this.canUseTool(tool)) return false;
-        this.flushClock();
+        this.flushClock(true);
         this.input.cancelGesture();
         const snapshot = this.session.getSnapshot();
         const poses = this.boardView.takeMovingLayout?.();

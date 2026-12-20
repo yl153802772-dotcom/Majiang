@@ -519,9 +519,17 @@ export class FunctionalPages {
                 .catch(error=>{this.cloudRetryInterval=Math.min(this.cloudRetryInterval*2,300);console.warn('[ArenaCloud] retry retained',error);})
                 .finally(()=>{this.cloudRetryPending=false;});
         }
-        const reasons = this.host.pauses.snapshot.reasons;
-        this.tickDailyChallengeEntry(dt,!!this.modal||reasons.includes('background')||reasons.some(reason=>reason.startsWith('reward-ad:')));
-        this.arena?.update(dt, reasons.includes('background') || reasons.some(reason=>reason.startsWith('reward-ad:')));
+        const hasActiveUi = !!(this.homePause || this.arena || this.modal || this.dailyResult);
+        let suspended = false;
+        if (hasActiveUi) {
+            const reasons = this.host.pauses.snapshot.reasons;
+            for (let i = 0; i < reasons.length; i++) {
+                const r = reasons[i];
+                if (r === 'background' || r.startsWith('reward-ad:')) { suspended = true; break; }
+            }
+            this.tickDailyChallengeEntry(dt, !!this.modal || suspended);
+            this.arena?.update(dt, suspended);
+        }
         this.energyAge += dt;
         if (this.energyAge >= 1) {
             this.energyAge = 0;
@@ -539,7 +547,7 @@ export class FunctionalPages {
             return;
         }
         // 失败页可播放角色动画；广告和切后台时连同角色动画一起暂停。
-        if (!reasons.includes('background') && !reasons.some(reason => reason.startsWith('reward-ad:'))) {
+        if (hasActiveUi && !suspended) {
             modal?.mascot?.tick(dt);
             this.dailyResult?.mascot?.tick(dt);
         }

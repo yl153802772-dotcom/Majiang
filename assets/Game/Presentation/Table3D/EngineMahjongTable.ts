@@ -344,6 +344,7 @@ export class EngineMahjongTable {
   this.opening=false;this.moving=this.pending.length>0||this.wakeQueue.length>0||this.activeCount>0;
  }
  private disable(b:Body,destroyNode=true){if(isValid(b.collider,true)){b.collider.off('onCollisionEnter',this.onContact,this);b.collider.enabled=false;}if(isValid(b.rigid,true))b.rigid.enabled=false;if(isValid(b.node,true)){b.node.active=false;if(destroyNode)b.node.destroy();}}
+ getPose(id:BlockID):MahjongPilePose|undefined{return this.bodies.get(id)?.pose;}
  forEachPose(cb:(id:BlockID,pose:MahjongPilePose)=>void){for(const [id,b] of this.bodies)cb(id,b.pose);}
  poses(){return Array.from(this.bodies,([id,b])=>({id,pose:{...b.pose}}));}
  pause(){this.paused=true;}
