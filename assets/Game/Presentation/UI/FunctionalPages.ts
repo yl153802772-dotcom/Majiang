@@ -1297,10 +1297,10 @@ export class FunctionalPages {
             await this.host.start();
             this.updateWalletDisplay();
             if (!this.scope.isActive) return;
+            this.clearHomeTitle();
             this.host.setTableVisible(true);
             GameAudio.Instance.setScene(GameAudioCue.GameBgm);
             this.backdrop.active = home.node.active = this.layer.active = false;
-            this.clearHomeTitle();
             const release = this.homePause;
             this.homePause = undefined;
             release?.();

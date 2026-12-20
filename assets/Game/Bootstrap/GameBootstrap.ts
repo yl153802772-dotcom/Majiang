@@ -200,6 +200,7 @@ export class GameBootstrap extends Component {
         try {
             if (sys.platform === sys.Platform.WECHAT_GAME) {
                 console.info('[MajingPerf]', {
+                    tier: (globalThis as { __majingDeviceTier?: string }).__majingDeviceTier ?? 'high',
                     isIOSHighPerformanceMode: !!(globalThis as { isIOSHighPerformanceMode?: boolean }).isIOSHighPerformanceMode,
                     dpr: screen.devicePixelRatio,
                     width: screen.windowSize.width,
@@ -226,7 +227,8 @@ export class GameBootstrap extends Component {
 
     private syncDynamicFrameRate(): void {
         if (sys.platform !== sys.Platform.WECHAT_GAME) return;
-        const desired = this.tableVisible && !!this.gameRoot?.isBusyMotion ? 60 : 30;
+        const isLowTier = (globalThis as { __majingDeviceTier?: string }).__majingDeviceTier === 'low';
+        const desired = this.tableVisible && (!isLowTier || !!this.gameRoot?.isBusyMotion) ? 60 : 30;
         if (desired === this.currentFps) return;
         this.currentFps = desired;
         game.frameRate = desired;
@@ -602,7 +604,14 @@ export class GameBootstrap extends Component {
                         if (this.sceneBoardCamera) this.sceneBoardCamera.enabled = visible;
                         if(this.sceneBackground)this.sceneBackground.active=visible;
                         this.syncDynamicFrameRate();
-                        if (!visible && wasVisible) PlatformRuntime.Instance.triggerGC();
+                        if (visible && !wasVisible) {
+                            // 进 3D 牌局时互斥释放已退出的远程大厅/地图 Bundle，避免与牌桌贴图叠加占用峰值显存。
+                            ResManager.Instance.releaseBundle('game-daily');
+                            ResManager.Instance.releaseBundle('game-arena');
+                            PlatformRuntime.Instance.triggerGC();
+                        } else if (!visible && wasVisible) {
+                            PlatformRuntime.Instance.triggerGC();
+                        }
                         if(visible && session!.getSnapshot().mode==='daily'){
                             const roundId=session!.getSnapshot().roundId;
                             // 空底槽无需完整牌图。地图退场后，在发牌期间加载底槽牌图和组合特效。

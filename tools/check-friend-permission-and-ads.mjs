@@ -107,21 +107,22 @@ try {
  }
 } finally { globalThis.setTimeout=realSetTimeout; }
 
-// 单例模式（multiton: false）：每个 adUnitId 复用各自原生单例，不调用 destroy()，仅在 dispose 时解绑监听。
-const ads=new Map();
+// 全局单例模式（multiton: false）：微信小游戏跨 adUnitId 返回同一个原生单例对象，
+// 切换 5 个不同广告位时必须复用同一对 onClose/onError 监听，不能重复绑定，也不能调用 destroy()。
 let creates=0,cancel=false;
+const globalAd={adUnitId:'',closes:[],errors:[],loads:0,shows:0,destroys:0,ready:true,failLoad:false,
+ onClose(cb){this.closes.push(cb);},onError(cb){this.errors.push(cb);},
+ offClose(cb){assert.equal(this.closes[0],cb);this.closes=[];},offError(cb){assert.equal(this.errors[0],cb);this.errors=[];},
+ async load(){this.loads++;if(this.failLoad){this.failLoad=false;throw Error('no fill');}this.ready=true;},
+ async show(){this.shows++;if(!this.ready)throw Error('consumed');this.ready=false;
+  queueMicrotask(()=>{this.ready=true;this.closes.forEach(cb=>cb({isEnded:!cancel}));});},
+ destroy(){this.destroys++;},
+};
 globalThis.wx.createRewardedVideoAd=({adUnitId,multiton,disableFallbackSharePage})=>{
  assert.equal(multiton,false);assert.equal(disableFallbackSharePage,true);
- if(ads.has(adUnitId))return ads.get(adUnitId);
  creates++;
- const a={closes:[],errors:[],loads:0,shows:0,destroys:0,ready:true,failLoad:false,
-  onClose(cb){this.closes.push(cb);},onError(cb){this.errors.push(cb);},
-  offClose(cb){assert.equal(this.closes[0],cb);this.closes=[];},offError(cb){assert.equal(this.errors[0],cb);this.errors=[];},
-  async load(){this.loads++;if(this.failLoad){this.failLoad=false;throw Error('no fill');}this.ready=true;},
-  async show(){this.shows++;if(!this.ready)throw Error('consumed');this.ready=false;
-   queueMicrotask(()=>{this.ready=true;this.closes.forEach(cb=>cb({isEnded:!cancel}));});},
-  destroy(){this.destroys++;},
- };ads.set(adUnitId,a);return a;
+ globalAd.adUnitId=adUnitId;
+ return globalAd;
 };
 const all=[...ids,rewardedAdUnitFor('daily-entry')];
 assert.equal(creates,0);
@@ -129,19 +130,24 @@ for(const id of all){
  for(let round=0;round<3;round++){
   cancel=round===1;
   assert.equal((await adapter.showRewardAd(id)).status,cancel?'canceled':'completed');
-  const a=ads.get(id);
-  assert.equal(a.loads,0);assert.equal(a.closes.length,1);assert.equal(a.errors.length,1);assert.equal(a.destroys,0);
+  assert.equal(globalAd.adUnitId,id);
+  assert.equal(globalAd.loads,0);
+  assert.equal(globalAd.closes.length,1);
+  assert.equal(globalAd.errors.length,1);
+  assert.equal(globalAd.destroys,0);
  }
 }
+// 5 个不同广告位各只切换调用 1 次 createRewardedVideoAd，同广告位连续观看直接复用；全程仅绑定 1 对监听。
 assert.equal(creates,5);
-const last=all[all.length-1],a=ads.get(last);cancel=false;a.ready=false;a.failLoad=true;
+const last=all[all.length-1];cancel=false;globalAd.ready=false;globalAd.failLoad=true;
 assert.equal((await adapter.showRewardAd(last)).status,'failed');
 assert.equal((await adapter.showRewardAd(last)).status,'completed');
 assert.equal((await adapter.showRewardAd(all[0])).status,'completed');
-assert.equal(creates,5);
+assert.equal(creates,6);
 assert.equal((await adapter.showRewardAd(all[0])).status,'completed');
-assert.equal(creates,5);
+assert.equal(creates,6);
+assert.equal(globalAd.closes.length,1);assert.equal(globalAd.errors.length,1);
 adapter.disposeRewardAds();
-for(const a of ads.values()){assert.equal(a.destroys,0);assert.equal(a.closes.length,0);assert.equal(a.errors.length,0);}
+assert.equal(globalAd.destroys,0);assert.equal(globalAd.closes.length,0);assert.equal(globalAd.errors.length,0);
 Module._load=originalLoad;delete globalThis.wx;
-console.log(`PASS ${cases} 个广告回调场景、5 广告位单例复用、失败重试与监听回收`);
+console.log(`PASS ${cases} 个广告回调场景、5 广告位全局单例去重监听、失败重试与监听回收`);

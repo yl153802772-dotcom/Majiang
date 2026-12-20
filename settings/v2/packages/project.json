@@ -1,6 +1,6 @@
 {
   "general": {
-    "highQuality": false,
+    "highQuality": true,
     "designResolution": {
       "width": 720,
       "height": 1280

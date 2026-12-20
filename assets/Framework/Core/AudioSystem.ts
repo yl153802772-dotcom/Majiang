@@ -91,6 +91,7 @@ export class AudioSystem {
             } else {
                 node = new Node(loop ? 'Music' : 'Voice'); node.setParent(root);
                 source = node.addComponent(AudioSource);
+                source.playOnAwake = false;
             }
             source.clip = clip.value;
             source.loop = loop; source.volume = volume;
@@ -136,9 +137,23 @@ export class AudioSystem {
         if (this.suspended === paused) return;
         this.suspended = paused;
         if (paused) this.stopAllSfx();
+        if (!paused) this.ensureWechatAudioSession();
         if (this.music) {
             if (paused) this.music.source.pause();
             else if (this.enabled) this.music.source.play();
+        }
+    }
+    /** iOS 微信小游戏在广告/来电中断结束后恢复音频会话与 BGM。 */
+    resumeAfterInterruption(): void {
+        this.ensureWechatAudioSession();
+        if (!this.suspended && this.enabled && this.music && isValid(this.music.source, true) && !this.music.source.playing) {
+            this.music.source.play();
+        }
+    }
+    private ensureWechatAudioSession(): void {
+        const wx = (globalThis as { wx?: { setInnerAudioOption?: (o: { obeyMuteSwitch: boolean; mixWithOther: boolean }) => void } }).wx;
+        if (typeof wx?.setInnerAudioOption === 'function') {
+            try { wx.setInnerAudioOption({ obeyMuteSwitch: false, mixWithOther: true }); } catch {}
         }
     }
     stopChannel(channel: string): void {

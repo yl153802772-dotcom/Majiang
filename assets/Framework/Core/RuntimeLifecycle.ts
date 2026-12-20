@@ -29,6 +29,12 @@ export class RuntimeLifecycle {
         try {
             scope.add(() => game.off(Game.EVENT_HIDE, this.hide, this)); game.on(Game.EVENT_HIDE, this.hide, this);
             scope.add(() => game.off(Game.EVENT_SHOW, this.show, this)); game.on(Game.EVENT_SHOW, this.show, this);
+            const wx = (globalThis as { wx?: { onAudioInterruptionEnd?: (cb: () => void) => void; offAudioInterruptionEnd?: (cb: () => void) => void } }).wx;
+            if (typeof wx?.onAudioInterruptionEnd === 'function') {
+                const onAudioResume = (): void => { this.options.audio?.resumeAfterInterruption(); };
+                wx.onAudioInterruptionEnd(onAudioResume);
+                scope.add(() => { try { wx.offAudioInterruptionEnd?.(onAudioResume); } catch {} });
+            }
             scope.add(this.pauses.subscribe(() => this.apply()));
             scope.add(() => this.options.audio?.setSuspended(false));
             scope.add(() => { this.releaseTimer?.(); this.releaseTimer = undefined; });
