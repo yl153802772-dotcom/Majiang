@@ -6,6 +6,8 @@ export class FriendLeaderboard {
     private static current = new FriendLeaderboard();
     static get Instance(): FriendLeaderboard { return this.current; }
     private view?: Node;
+    private subContext?: SubContextView;
+    private refreshTimer?: ReturnType<typeof setTimeout>;
     private epoch=0;
 
     get supported(): boolean {
@@ -24,6 +26,24 @@ export class FriendLeaderboard {
         requirePrivacyAuthorize?:(options:{success:()=>void;fail:(error:unknown)=>void})=>void;
         openSetting?:(options:{success:(result:{authSetting?:Record<string,boolean>})=>void;fail:(error:unknown)=>void})=>void}|undefined{
         return(globalThis as unknown as {wx?:ReturnType<FriendLeaderboard['api']>}).wx;
+    }
+
+    /** 开放数据域为静态 8 行榜单；仅在打开或写入新成绩后短时开启采样，随后停用组件避免常驻每帧重传纹理。 */
+    private pulseRefresh(durationMs = 2500): void {
+        if (this.refreshTimer !== undefined) {
+            clearTimeout(this.refreshTimer);
+            this.refreshTimer = undefined;
+        }
+        const sub = this.subContext;
+        if (!sub || !this.view || !isValid(this.view, true)) return;
+        sub.fps = 4;
+        sub.enabled = true;
+        const currentEpoch = this.epoch;
+        this.refreshTimer = setTimeout(() => {
+            this.refreshTimer = undefined;
+            if (currentEpoch !== this.epoch || this.subContext !== sub) return;
+            if (this.view && isValid(this.view, true)) sub.enabled = false;
+        }, durationMs);
     }
 
     private async permission():Promise<'ready'|'denied'|'failed'|'privacy-required'> {
@@ -61,7 +81,10 @@ export class FriendLeaderboard {
 
     recordWin(level: number, seconds: number): void {
         if (!Number.isSafeInteger(level) || level < 1 || !Number.isFinite(seconds) || seconds < 0 || seconds > NORMAL_LEADERBOARD_MAX_SECONDS) return;
-        try { this.context()?.postMessage({ type: 'majing-friend-rank-v1', action: 'record', level, seconds: Math.ceil(seconds) }); }
+        try {
+            this.context()?.postMessage({ type: 'majing-friend-rank-v1', action: 'record', level, seconds: Math.ceil(seconds) });
+            if (this.view && isValid(this.view, true)) this.pulseRefresh();
+        }
         catch (error) { console.warn('[FriendLeaderboard] 成绩上报失败', error); }
     }
 
@@ -79,8 +102,10 @@ export class FriendLeaderboard {
             node.layer = parent.layer;
             node.addComponent(UITransform).setContentSize(480, 720);
             node.setPosition(0, -10, 0);
-            node.addComponent(SubContextView).fps = 8;
+            const subContext = node.addComponent(SubContextView);
             this.view = node;
+            this.subContext = subContext;
+            this.pulseRefresh();
             context.postMessage({ type: 'majing-friend-rank-v1', action: 'show' });
             return 'shown';
         } catch (error) {
@@ -92,10 +117,15 @@ export class FriendLeaderboard {
 
     hide(): void {
         this.epoch++;
+        if (this.refreshTimer !== undefined) {
+            clearTimeout(this.refreshTimer);
+            this.refreshTimer = undefined;
+        }
         try { this.context()?.postMessage({ type: 'majing-friend-rank-v1', action: 'hide' }); }
         catch (error) { console.warn('[FriendLeaderboard] 页面关闭消息失败', error); }
         const node = this.view;
         this.view = undefined;
+        this.subContext = undefined;
         if (node && isValid(node, true)) { node.active = false; node.removeFromParent(); node.destroy(); }
     }
 }

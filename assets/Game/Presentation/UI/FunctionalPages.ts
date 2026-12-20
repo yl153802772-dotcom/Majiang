@@ -242,7 +242,7 @@ export class FunctionalPages {
             load: async () => {
                 if (this.revivalTest && !host.arenaTest) return {version:1,balance:this.revivalTest==='resources'?{stars:2,energy:2}:{stars:0,energy:0}};
                 const text = await host.storage.read(accountKey);
-                if (text === null) return null;
+                if (!text) return null;
                 return JSON.parse(text) as unknown;
             },
             save: async state => {
@@ -362,6 +362,18 @@ export class FunctionalPages {
         void this.worldScores.flush().catch(error=>console.warn('[WorldLeaderboard] pending score retained',error));
         if(this.cloudArena)void this.cloudArena.flush().catch(error=>console.warn('[ArenaCloud] pending records retained',error))
             .then(()=>this.syncChallengeReceipts()).then(()=>this.refreshArenaCloud()).catch(error=>console.warn('[ArenaCloud] challenge reconciliation retained',error));
+    }
+
+    /** 后台普通关云进度合并完成后无感刷新首页关卡显示与全国挑战解锁状态。 */
+    syncNormalProgress(completed: number): void {
+        if (!this.scope.isActive || !Number.isSafeInteger(completed) || completed < 0) return;
+        this.completed = completed;
+        if (!this.home || !this.home.node.active || !isValid(this.home.node, true)) return;
+        this.home.setText('Content/Level', '第' + this.host.normalLevel() + '关');
+        const dailyUnlocked = Math.max(this.completed, this.host.normalLevel() - 1) >= 3;
+        this.setDailyChallengeUnlocked(dailyUnlocked);
+        this.home.setText('Content/Btn_daily/Subtitle', dailyUnlocked ? this.dailyFreeCaption() : '通关3关解锁');
+        void this.refreshDailyTitle(dailyUnlocked);
     }
 
     private showHome(): void {

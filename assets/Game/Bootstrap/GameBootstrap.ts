@@ -126,6 +126,8 @@ export class GameBootstrap extends Component {
     private progressStore:StorageStore|null=null;
     private levelNumber=1;
     private normalProgress:NormalProgressSync|null=null;
+    private normalProgressLegacy=0;
+    private normalProgressSyncing?:Promise<void>;
     private normalCompleted:number|undefined;
     private levelSeed=20261105;
     private history:CompletionMetric[]=[];
@@ -296,7 +298,11 @@ export class GameBootstrap extends Component {
     private readonly show = (): void => {
         this.backgrounded = false;
         this.pauses?.set('background', false);
-        void this.normalProgress?.flush().catch(()=>console.warn('[NormalProgress] 同步待重试'));
+        if (this.normalProgress && !this.normalProgress.isRestored) {
+            void this.syncNormalProgressInBackground(this.normalProgress, Math.max(this.normalProgressLegacy, this.normalCompleted ?? 0, this.levelNumber - 1));
+        } else {
+            void this.normalProgress?.flush().catch(()=>console.warn('[NormalProgress] 同步待重试'));
+        }
     };
 
     private readDiagnosticsSwitch(): boolean {
@@ -408,7 +414,14 @@ export class GameBootstrap extends Component {
             if(snapshot.phase==='Won') {
                 lastCompletion={level:snapshot.levelNumber!,tier:snapshot.generation!.difficulty,seconds:snapshot.elapsedSeconds,moves:snapshot.moveCount};
                 this.normalCompleted=Math.max(this.normalCompleted??0,lastCompletion.level);
-                void this.normalProgress?.record(lastCompletion.level).catch(()=>this.skyView?.showToast('进度同步未完成，请联网后重试'));
+                const sync=this.normalProgress;
+                if(sync){
+                    const completedLevel=lastCompletion.level;
+                    const report=sync.isRestored
+                        ?sync.record(completedLevel)
+                        :this.syncNormalProgressInBackground(sync,Math.max(this.normalProgressLegacy,completedLevel)).then(()=>sync.isRestored?sync.record(completedLevel):Promise.reject(Error('进度尚未恢复')));
+                    void report.catch(()=>this.skyView?.showToast('进度同步未完成，请联网后重试'));
+                }
                 this.functionalPages?.recordWin(lastCompletion.level,lastCompletion.seconds,snapshot.sessionId);
             }
             if(snapshot.levelNumber!==this.levelNumber){
@@ -436,18 +449,52 @@ export class GameBootstrap extends Component {
                 this.levelNumber=value.level;this.levelSeed=value.seed;this.history=value.history.filter(h=>Number.isSafeInteger(h.level)&&h.level>0&&Number.isInteger(h.tier)&&h.tier>=0&&h.tier<=4&&Number.isFinite(h.seconds)&&h.seconds>0&&h.seconds<=LEVEL_POLICY.maxRoundSeconds&&Number.isInteger(h.moves)&&h.moves>0).slice(-3);}
             this.progressStore=store;
         }catch(error){console.error('[LEVEL] progress unavailable; using session progress',error);this.progressStore=null;}
-        const sync=this.normalProgress=createNormalProgressSync(PlatformManager.Instance.adapter);
+        let sync:NormalProgressSync|null=null;
+        try{sync=this.normalProgress=createNormalProgressSync(PlatformManager.Instance.adapter);}
+        catch(error){console.warn('[NormalProgress] 云存档初始化暂不可用，先使用本地进度进入大厅',error);this.normalProgress=null;}
         if(sync){
             this.lifetime.add(()=>sync.dispose());
-            const prefs=new StorageStore(PlatformManager.Instance.adapter,'majing.functional.v1');await prefs.init();
-            const legacy=Math.max(this.levelNumber-1,prefs.get<number>('completed',0));
-            this.normalCompleted=await sync.restore(legacy);
-            const target=this.normalCompleted+1;
-            if(target!==this.levelNumber){this.levelNumber=target;this.levelSeed=(Math.imul(target,1664525)+1013904223)|0;this.currentProfile=null;this.history=[];}
-            prefs.set('completed',this.normalCompleted);await prefs.flush();
-            if(this.progressStore){this.progressStore.set('progress',{level:this.levelNumber,seed:this.levelSeed,history:this.history,profile:this.currentProfile,generationVersion:LEVEL_POLICY.normalProfileVersion});await this.progressStore.flush();}
+            const prefs=new StorageStore(PlatformManager.Instance.adapter,'majing.functional.v1');
+            let savedCompleted=0;
+            try{await prefs.init();savedCompleted=prefs.get<number>('completed',0);}
+            catch(error){console.warn('[NormalProgress] 本地功能存档读取失败，先按本地关卡进度启动',error);}
+            const legacy=Math.max(this.levelNumber-1,Number.isSafeInteger(savedCompleted)&&savedCompleted>=0?savedCompleted:0);
+            this.normalProgressLegacy=legacy;
+            this.normalCompleted=legacy;
+            // 启动阶段不阻塞等待云函数，先用本地进度秒进大厅，云端合并结果到达后再无感刷新。
+            void this.syncNormalProgressInBackground(sync,legacy);
         }
-
+    }
+    private syncNormalProgressInBackground(sync:NormalProgressSync,legacy:number):Promise<void>{
+        if(this.normalProgressSyncing)return this.normalProgressSyncing;
+        const generation=this.generation;
+        const task=(async()=>{
+            try{
+                const restored=await sync.restore(legacy);
+                if(!this.owns||this.generation!==generation||this.normalProgress!==sync)return;
+                const latest=this.tableVisible?Math.max(restored,this.normalCompleted??0):restored;
+                this.normalCompleted=latest;
+                const prefs=new StorageStore(PlatformManager.Instance.adapter,'majing.functional.v1');
+                try{await prefs.init();prefs.set('completed',latest);await prefs.flush();}
+                catch(error){console.warn('[NormalProgress] 同步回写功能存档失败',error);}
+                const target=latest+1;
+                if(!this.tableVisible&&target!==this.levelNumber){
+                    this.levelNumber=target;
+                    this.levelSeed=(Math.imul(target,1664525)+1013904223)|0;
+                    this.currentProfile=null;
+                    this.history=[];
+                    if(this.progressStore){
+                        this.progressStore.set('progress',{level:this.levelNumber,seed:this.levelSeed,history:this.history,profile:this.currentProfile,generationVersion:LEVEL_POLICY.normalProfileVersion});
+                        void this.progressStore.flush().catch(error=>console.warn('[NormalProgress] 同步回写关卡存档失败',error));
+                    }
+                }
+                this.functionalPages?.syncNormalProgress(latest);
+            }catch(error){
+                console.warn('[NormalProgress] 启动后台云同步待重试',error);
+            }
+        })().finally(()=>{if(this.normalProgressSyncing===task)this.normalProgressSyncing=undefined;});
+        this.normalProgressSyncing=task;
+        return task;
     }
 
     private composeGame(): void {
@@ -670,7 +717,7 @@ export class GameBootstrap extends Component {
                         start: async () => {
                             const wasEntered=entered;await ensureMounted();if(!current())return;
                             const snapshot=session!.getSnapshot();
-                            if(snapshot.mode!=='normal') {
+                            if(snapshot.mode!=='normal'||snapshot.levelNumber!==this.levelNumber) {
                                 const result=session!.dispatch({kind:'start-round',sessionId:snapshot.sessionId,mode:'normal',roundId:'normal-'+(this.sessionCounter+1),level:this.makeNormalLevel()});
                                 if(!result.accepted)throw Error('Normal round restore failed');
                             }else if(wasEntered&&!ownedRoot?.restart())throw Error('Round restart failed');
@@ -1021,6 +1068,8 @@ export class GameBootstrap extends Component {
         this.skyView = null;
         this.runtime = null;
         this.session = null;
+        this.normalProgress = null;
+        this.normalProgressSyncing = undefined;
         try { this.pauses?.dispose(); } catch (error) { console.error('[GAME-UI-01] pause cleanup failed', error); }
         this.pauses = null;
     }

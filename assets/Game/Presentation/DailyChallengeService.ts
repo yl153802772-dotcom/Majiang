@@ -1,4 +1,5 @@
 import type {StorageAdapter} from '../../Framework/Kernel/StorageStore';
+import {callWechatCloud} from '../../Framework/Core/Platform/WechatCloudClient';
 export interface DailyTicket {id:string;requestId:string;region:string;seed:number;status:'loading'|'playing';payment:'free'|'ad';}
 export interface DailyState {version:1;region:string|null;titleLevel:number|null;sequence:number;day:number;used:number;wins:number;active:DailyTicket|null;last:{id:string;outcome:string}|null;
     progressVersion:1;regionProgress:Record<string,{wins:number;completedAt:number|null}>;completedRegions:string[];earnedTitles:Array<{region:string;level:number;unlockedAt:number|null}>;}
@@ -68,10 +69,11 @@ export class DailyChallengeService {
     private persist():Promise<void>{return this.storage.write('majing.daily.pending.v1',JSON.stringify(this.cache));}
 }
 export function createDailyService(storage:StorageAdapter):DailyChallengeService{
-    const wx=(globalThis as {wx?:{cloud?:{callFunction:(o:{name:string;data:unknown;success:(r:{result:DailyReply})=>void;fail:(e:unknown)=>void})=>void}}}).wx;
-    return new DailyChallengeService(storage,data=>new Promise((resolve,reject)=>{
-        if(!wx?.cloud){reject(Error('每日挑战需在微信中联网使用'));return;}
-        const timer=setTimeout(()=>reject(Error('每日挑战请求超时，请重试')),10000);
-        try{wx.cloud.callFunction({name:'worldLeaderboard',data,success:r=>{clearTimeout(timer);resolve(r.result);},fail:e=>{clearTimeout(timer);reject(e);}});}catch(e){clearTimeout(timer);reject(e);}
+    return new DailyChallengeService(storage,data=>callWechatCloud<DailyReply>({
+        name:'worldLeaderboard',
+        data,
+        timeoutMs:10000,
+        timeoutMessage:'每日挑战请求超时，请重试',
+        unavailableMessage:'每日挑战需在微信中联网使用',
     }));
 }

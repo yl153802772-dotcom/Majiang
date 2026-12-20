@@ -1,9 +1,9 @@
 import { ImageAsset, Sprite, SpriteFrame, assetManager, isValid, sys } from 'cc';
 import type { LifecycleScope } from '../../Kernel/LifecycleScope';
 import type { StorageAdapter } from '../../Kernel/StorageStore';
+import { WORLD_CLOUD_ENV_ID, callWechatCloud } from './WechatCloudClient';
 
-/** 中文注释：目标云开发环境；此配置只用于微信小游戏运行时的世界榜。 */
-export const WORLD_CLOUD_ENV_ID = 'curly-swordfish-d0fg5hnq69a77751';
+export { WORLD_CLOUD_ENV_ID };
 /** 中文注释：普通局榜单协议上限；开放数据域和云函数独立运行，须同步为 840 秒。 */
 export const NORMAL_LEADERBOARD_MAX_SECONDS = 840;
 export interface WorldEntry { readonly rank:number; readonly level:number; readonly seconds:number; readonly name:string; readonly avatarUrl?:string; readonly self?:boolean; }
@@ -11,27 +11,24 @@ export interface WorldBoard { readonly entries:readonly WorldEntry[]; readonly s
 export interface PlayerProfile { readonly nickname:string; readonly avatarUrl:string; }
 export type ProfileConsentResult = { readonly status:'accepted'; readonly profile:PlayerProfile } | { readonly status:'denied'|'unsupported'|'failed'; readonly error?:unknown };
 const isWechatAvatar=(url:string):boolean=>/^https:\/\/(?:[a-z0-9-]+\.)*qlogo\.cn\//i.test(url)&&url.length<=512;
-interface CloudApi { init(options:{env:string}):void; callFunction(options:{name:string;data:unknown;success:(value:{result?:unknown})=>void;fail:(error:unknown)=>void}):void; }
 interface WxUserInfo {nickName?:string;avatarUrl?:string}
 interface WxUserInfoButton {onTap(callback:(value:{userInfo?:WxUserInfo;errMsg?:string})=>void):void;destroy():void;show?():void}
 interface WxProfileApi {getSetting?:(options:{success:(value:{authSetting?:Record<string,boolean>})=>void;fail:(error:unknown)=>void})=>void;
     getUserInfo?:(options:{lang:'zh_CN';success:(value:{userInfo?:WxUserInfo})=>void;fail:(error:unknown)=>void})=>void;
     getUserProfile?:(options:{desc:string;lang:'zh_CN';success:(value:{userInfo?:WxUserInfo})=>void;fail:(error:unknown)=>void})=>void;
     createUserInfoButton?:(options:{type:'text';text:string;style:{left:number;top:number;width:number;height:number;backgroundColor:string;color:string;fontSize:number}})=>WxUserInfoButton}
-let initialized=false;
-function cloud():CloudApi {
+async function call(data:unknown):Promise<unknown>{
     if(sys.platform!==sys.Platform.WECHAT_GAME)throw Error('世界榜仅在微信小游戏中可用');
-    const api=(globalThis as {wx?:{cloud?:CloudApi}}).wx?.cloud;
-    if(!api||!WORLD_CLOUD_ENV_ID)throw Error('世界榜云环境尚未配置');
-    if(!initialized){api.init({env:WORLD_CLOUD_ENV_ID});initialized=true;}
-    return api;
+    const result=await callWechatCloud<{ok?:boolean;error?:string}|undefined>({
+        name:'worldLeaderboard',
+        data,
+        timeoutMs:12000,
+        timeoutMessage:'榜单服务连接超时，请重试',
+        unavailableMessage:'世界榜云环境尚未配置',
+    });
+    if(result?.ok)return result;
+    throw Error(result?.error??'榜单服务无效响应');
 }
-function call(data:unknown):Promise<unknown>{return new Promise((resolve,reject)=>{
-    try{cloud().callFunction({name:'worldLeaderboard',data,success:value=>{
-        const result=value.result as {ok?:boolean;error?:string}|undefined;
-        result?.ok?resolve(result):reject(Error(result?.error??'榜单服务无效响应'));
-    },fail:reject});}catch(error){reject(error);}
-});}
 export function loadWorldBoard():Promise<WorldBoard>{return call({action:'list'}).then(value=>{
     const result=value as {entries?:WorldEntry[];self?:WorldEntry|null};
     if(!Array.isArray(result.entries))throw Error('榜单数据格式错误');
@@ -141,16 +138,36 @@ export function createWorldProfileButton(rect:{left:number;top:number;width:numb
     return destroy;
 }
 
-/** 远程头像按页面作用域释放；加载失败时保留文字头像。 */
+/** 远程头像使用有上限的 LRU 复用缓存，避免反复开关榜单重复下载同一微信头像。 */
 interface SharedAvatar {
     readonly url:string;
     readonly pending:Promise<ImageAsset>;
     image?:ImageAsset;
     users:number;
 }
+const MAX_CACHED_AVATARS=24;
 const sharedAvatars=new Map<string,SharedAvatar>();
+function touchAvatar(shared:SharedAvatar):void{
+    if(sharedAvatars.get(shared.url)!==shared)return;
+    sharedAvatars.delete(shared.url);
+    sharedAvatars.set(shared.url,shared);
+}
+function evictIdleAvatars():void{
+    for(const [url,entry] of sharedAvatars){
+        if(sharedAvatars.size<=MAX_CACHED_AVATARS)break;
+        if(entry.users!==0)continue;
+        sharedAvatars.delete(url);
+        const image=entry.image;
+        entry.image=undefined;
+        if(image&&isValid(image,true))image.decRef();
+    }
+}
 function acquireAvatar(url:string):SharedAvatar{
     let shared=sharedAvatars.get(url);
+    if(shared&&shared.image&&(!isValid(shared.image,true)||!shared.image.data)){
+        sharedAvatars.delete(url);
+        shared=undefined;
+    }
     if(!shared){
         shared={url,users:0,pending:new Promise<ImageAsset>((resolve,reject)=>{
             assetManager.loadRemote<ImageAsset>(url,{ext:'.png'},(error,image)=>error||!image?reject(error??Error('头像下载无图片')):resolve(image));
@@ -158,24 +175,25 @@ function acquireAvatar(url:string):SharedAvatar{
         sharedAvatars.set(url,shared);
         const entry=shared;
         void entry.pending.then(image=>{
-            // 多个榜单使用同一个远程 ImageAsset；仅最后一位使用者离开后才能释放。
+            // 多个榜单共用同一个远程 ImageAsset；由 LRU 缓存持有引用并在淘汰时统一释放。
             if(!isValid(image,true)||!image.data)throw Error('微信头像图片数据无效');
             image.addRef();entry.image=image;
-            if(entry.users===0)releaseAvatar(entry);
+            evictIdleAvatars();
         }).catch(error=>{
             if(sharedAvatars.get(url)===entry)sharedAvatars.delete(url);
             console.warn('[WorldLeaderboard] 微信头像加载失败',error);
         });
+    }else{
+        touchAvatar(shared);
     }
     shared.users++;
     return shared;
 }
 function releaseAvatar(shared:SharedAvatar):void{
     if(shared.users>0)shared.users--;
-    if(shared.users!==0||!shared.image)return;
-    if(sharedAvatars.get(shared.url)===shared)sharedAvatars.delete(shared.url);
-    const image=shared.image;shared.image=undefined;
-    image.decRef();
+    if(shared.users!==0)return;
+    touchAvatar(shared);
+    evictIdleAvatars();
 }
 export function bindWorldAvatar(sprite:Sprite,url:string,scope:LifecycleScope):void{
     if(!isWechatAvatar(url)||!scope.isActive)return;

@@ -1,5 +1,6 @@
 import {sys} from 'cc';
 import type {StorageAdapter} from '../../Framework/Kernel/StorageStore';
+import {callWechatCloud,ensureWechatCloud} from '../../Framework/Core/Platform/WechatCloudClient';
 interface Reply {ok:boolean;owner:string;completed:number;revision:number;error?:string;}
 interface Cache {version:1;owner:string;completed:number;}
 export type ProgressCall=(data:Record<string,unknown>)=>Promise<Reply>;
@@ -13,6 +14,7 @@ export class NormalProgressSync {
     private closed=false;
     private dirty=false;
     constructor(private readonly storage:StorageAdapter,private readonly call:ProgressCall){}
+    get isRestored():boolean{return !!this.cache;}
     private serial<T>(work:()=>Promise<T>):Promise<T>{const next=this.tail.then(work);this.tail=next.catch(()=>{});return next;}
     private check(reply:Reply):Reply{if(!reply?.ok||!reply.owner||!valid(reply.completed)||!Number.isSafeInteger(reply.revision)||reply.revision<0)throw new ProgressProtocolError(reply?.error??'云进度响应无效');return reply;}
     restore(legacyCompleted:number):Promise<number>{return this.serial(async()=>{
@@ -20,11 +22,14 @@ export class NormalProgressSync {
         const remote=this.check(await this.call({action:'progress-read'}));if(this.closed)throw Error('进度同步已关闭');
         const text=await this.storage.read(key);let prior:Cache|undefined;
         if(text){try{prior=JSON.parse(text) as Cache;if(prior.version!==1||!prior.owner||!valid(prior.completed))prior=undefined;}catch{prior=undefined;}}
-        // 已绑定过账号后，不再导入未分账号的旧档；账号切换只用新账号云档。
+        // 已绑定过账号后，不再导入未分账号的旧档；账号切换只用新账号云档，并清理跨账号遗留队列与本地钱包。
         const local=prior?(prior.owner===remote.owner?prior.completed:0):text?0:legacyCompleted;
         const completed=Math.max(remote.completed,local);
         if(text&&(!prior||prior.owner!==remote.owner)){
             await this.storage.write('majing.world.pending.v1','');
+            await this.storage.write('majing.arena-cloud.pending.v1','');
+            await this.storage.write('majing.daily.pending.v1','');
+            await this.storage.write('majing.wallet.v1','');
             const raw=await this.storage.read('majing.functional.v1');
             if(raw){const prefs=JSON.parse(raw);if(prefs.version!==1||!prefs.data)throw Error('功能存档损坏');prefs.data.completed=completed;delete prefs.data.friendBest;await this.storage.write('majing.functional.v1',JSON.stringify(prefs));}
         }
@@ -50,11 +55,12 @@ export class NormalProgressSync {
 }
 export function createNormalProgressSync(storage:StorageAdapter):NormalProgressSync|null{
     if(sys.platform!==sys.Platform.WECHAT_GAME)return null;
-    const wx=(globalThis as {wx?:{cloud?:{init:(o:{env:string})=>void;callFunction:(o:{name:string;data:unknown;success:(v:{result:Reply})=>void;fail:(e:unknown)=>void})=>void}}}).wx;
-    if(!wx?.cloud)throw Error('云存档不可用，请联网重试');const cloud=wx.cloud;
-    cloud.init({env:'curly-swordfish-d0fg5hnq69a77751'});
-    return new NormalProgressSync(storage,data=>new Promise((resolve,reject)=>{
-        const timer=setTimeout(()=>reject(Error('云进度读取超时，请联网重试')),10000);
-        try{cloud.callFunction({name:'worldLeaderboard',data,success:v=>{clearTimeout(timer);resolve(v.result);},fail:e=>{clearTimeout(timer);reject(e);}});}catch(e){clearTimeout(timer);reject(e);}
+    ensureWechatCloud('云存档不可用，请联网重试');
+    return new NormalProgressSync(storage,data=>callWechatCloud<Reply>({
+        name:'worldLeaderboard',
+        data,
+        timeoutMs:10000,
+        timeoutMessage:'云进度读取超时，请联网重试',
+        unavailableMessage:'云存档不可用，请联网重试',
     }));
 }
