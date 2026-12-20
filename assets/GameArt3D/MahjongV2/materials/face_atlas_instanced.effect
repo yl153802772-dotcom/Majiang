@@ -1,0 +1,71 @@
+CCEffect %{
+  techniques:
+  - name: opaque
+    passes:
+    - vert: face-vs:vert
+      frag: face-fs:frag
+      depthStencilState:
+        depthTest: true
+        depthWrite: true
+      properties:
+        mainTexture: { value: grey }
+        atlasSize: { value: [2048, 2304], target: faceAtlas.xy }
+        alphaThreshold: { value: 0.05, target: faceAtlas.z }
+    - vert: face-vs:vert
+      frag: face-fs:frag
+      phase: deferred-forward
+      propertyIndex: 0
+}%
+
+CCProgram face-vs %{
+  precision highp float;
+  #include <legacy/input>
+  #include <builtin/uniforms/cc-global>
+  #include <legacy/decode-base>
+  #include <legacy/local-batch>
+  #include <legacy/fog-vs>
+
+  uniform Atlas {
+    vec4 faceAtlas;
+  };
+  out vec2 v_uv;
+
+  #if USE_INSTANCING
+    #pragma format(RGBA32F)
+    in vec4 a_instanced_faceRect;
+  #endif
+
+  vec4 vert () {
+    vec4 position;
+    CCVertInput(position);
+    mat4 world;
+    CCGetWorldMatrix(world);
+    #if USE_INSTANCING
+      v_uv = (a_texCoord * a_instanced_faceRect.zw + a_instanced_faceRect.xy) / faceAtlas.xy;
+    #else
+      v_uv = a_texCoord;
+    #endif
+    CC_TRANSFER_FOG(world * position);
+    return cc_matProj * (cc_matView * world) * position;
+  }
+}%
+
+CCProgram face-fs %{
+  precision highp float;
+  #include <legacy/output-standard>
+  #include <legacy/fog-fs>
+
+  uniform Atlas {
+    vec4 faceAtlas;
+  };
+  uniform sampler2D mainTexture;
+  in vec2 v_uv;
+
+  vec4 frag () {
+    vec4 color = texture(mainTexture, v_uv);
+    if (color.a < faceAtlas.z) discard;
+    color.rgb = SRGBToLinear(color.rgb);
+    CC_APPLY_FOG(color);
+    return CCFragOutput(color);
+  }
+}%

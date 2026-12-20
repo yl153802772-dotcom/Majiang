@@ -26,7 +26,7 @@ export interface GameEventPayloads {
         readonly from: Placement;
         readonly finalRegion: 'buffer' | 'meld' | 'removed';
         readonly virtualInsert: boolean;
-        /** 磁铁可插到配牌旁；缺省仍为尾部。只描述本次已提交的入槽顺序。 */
+        /** 兼容旧磁铁事件的插入位置；当前选牌统一放到底槽末尾。 */
         readonly bufferIndex?: number;
     };
     readonly 'combination-resolved': {

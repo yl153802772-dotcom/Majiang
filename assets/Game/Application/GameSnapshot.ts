@@ -5,6 +5,7 @@
 
 import type { Card } from '../Domain/CardTypes';
 import type { BlockDefinition, BlockID, GroupID } from '../Domain/BlockTypes';
+import type { BoardTool } from '../Domain/BoardTools';
 import type { LevelDefinition,Placement } from '../Domain/LevelDefinition';
 import type { ArenaScore, ArenaOutcome } from '../Domain/ArenaScoring';
 import type {
@@ -49,6 +50,8 @@ export interface GameSnapshot {
     readonly arenaScore:ArenaScore|null;
     readonly arenaOutcome:ArenaOutcome|null;
     readonly mode: 'normal' | 'arena' | 'daily';
+    /** 每日挑战本局剩余次数，四种道具分别计数。 */
+    readonly dailyToolRemaining?: Readonly<Record<BoardTool, number>>;
     readonly roundId: string;
     readonly roundSeconds: number;
     readonly elapsedSeconds:number;

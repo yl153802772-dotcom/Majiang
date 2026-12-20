@@ -1,5 +1,28 @@
 function __initApp () {  // init app
 globalThis.__wxRequire = require;  // FIX: require cannot work in separate engine
+// 统一在引擎与适配层初始化前将 3x 设备 DPR 限制在 2x，
+// 使 Canvas、cc.screen、触控坐标、安全区与微信胶囊全部保持同一 2x 坐标系，
+// 降低 iPhone 3x 机型约 55% 像素填充与帧缓冲显存开销且无坐标偏移。
+(function capWechatDprAt2() {
+    if (typeof wx === 'undefined') return;
+    var clamp = function (obj) {
+        if (!obj || typeof obj !== 'object') return obj;
+        var next = Object.assign({}, obj);
+        if (typeof next.pixelRatio === 'number' && next.pixelRatio > 2) next.pixelRatio = 2;
+        if (typeof next.devicePixelRatio === 'number' && next.devicePixelRatio > 2) next.devicePixelRatio = 2;
+        return next;
+    };
+    if (typeof wx.getWindowInfo === 'function') {
+        var origWin = wx.getWindowInfo.bind(wx);
+        try { Object.defineProperty(wx, 'getWindowInfo', { configurable: true, writable: true, value: function () { return clamp(origWin()); } }); }
+        catch (e) { try { wx.getWindowInfo = function () { return clamp(origWin()); }; } catch (_) {} }
+    }
+    if (typeof wx.getSystemInfoSync === 'function') {
+        var origSys = wx.getSystemInfoSync.bind(wx);
+        try { Object.defineProperty(wx, 'getSystemInfoSync', { configurable: true, writable: true, value: function () { return clamp(origSys()); } }); }
+        catch (e) { try { wx.getSystemInfoSync = function () { return clamp(origSys()); }; } catch (_) {} }
+    }
+})();
 require('./web-adapter');
 const firstScreen = require('./first-screen');
 
@@ -24,8 +47,11 @@ if (canvas){
     canvas.width = _w;
     canvas.height = _h;
 }
-// Adjust initial canvas size
-if (canvas && window.devicePixelRatio >= 2) {canvas.width *= info.devicePixelRatio; canvas.height *= info.devicePixelRatio;}
+// Adjust initial canvas size (cap DPR at 2 to avoid 3x iOS framebuffer memory & fill-rate spikes)
+if (canvas) {
+    var _dpr = Math.min(info.devicePixelRatio || window.devicePixelRatio || 1, 2);
+    if (_dpr > 1) { canvas.width *= _dpr; canvas.height *= _dpr; }
+}
 
 const importMap = require("<%= importMapFile%>").default;
 System.warmup({

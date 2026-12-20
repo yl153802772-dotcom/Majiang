@@ -7765,7 +7765,7 @@
       "b": 103,
       "a": 255
     },
-    "_string": "◆ 两个整块需在底槽相邻\n◆ 双块占2格，不能拆开\n◆ 凑满四副后，进入听牌",
+    "_string": "◆ 吃可隔位，支持嵌张\n◆ 双块占2格，不能拆开\n◆ 凑满四副后，进入听牌",
     "_horizontalAlign": 1,
     "_verticalAlign": 1,
     "_actualFontSize": 27,

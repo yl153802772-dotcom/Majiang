@@ -1,0 +1,19 @@
+/** 微信真实Prefab尺寸/合牌/飞入检查；隔离挂载，保持玩家局面不变。 */
+import fs from'node:fs';import path from'node:path';import{spawnSync}from'node:child_process';
+const project=path.resolve(process.argv[2]??'temp/fx-card-skin-20261211/wechat-project'),out=path.resolve(process.argv[3]??'temp/fx-card-skin-20261211');
+const source=async function(){
+ const g=GameGlobal.__gameContextWindow,c=await g.System.import('cc'),mod=n=>g.System.import('chunks:///_virtual/'+n+'.ts'),scene=c.director.getScene(),boot=scene.getComponentsInChildren(c.Component).find(b=>b.session&&b.functionalPages);
+ if(!boot)throw Error('Main未就绪');const before=JSON.stringify(boot.session.position);
+ const{LifecycleScope}=await mod('LifecycleScope'),{loadMahjongArt}=await mod('MahjongModels'),{mountMahjongComboFx}=await mod('MahjongFxMount'),{FX_CHOREOGRAPHY,COMBO_FX_SECONDS}=await mod('MahjongFxTimeline');
+ const scope=new LifecycleScope(),root=new c.Node('FxSkinIsolatedCheck');root.layer=c.Layers.Enum.UI_2D;scene.getComponentInChildren(c.Canvas).node.addChild(root);root.addComponent(c.UITransform).setContentSize(720,1280);root.addComponent(c.UIOpacity).opacity=0;let tested=0,greenBodyChecks=0;
+ try{const art=await loadMahjongArt(scope);if(art.faceRects?.size!==38||art.glyphRects?.size!==38)throw Error('未加载新plist');const {fx}=await mountMahjongComboFx(root,art,scope);const frames=[],legacy=art.uiStyle==='legacy38',step=legacy?118.8:108;
+ for(const kind of['chi','peng','kong','hu']){const cards=Array.from({length:kind==='kong'?4:kind==='hu'?2:3},(_,i)=>({suit:'tong',rank:kind==='chi'?i+4:5}));
+ if(!fx.play({id:'skin-'+kind,kind,cards,fan:'pinghu',counted:true,origin:{x:360,y:640},destination:{x:147,y:1054}}))throw Error('特效无法播放 '+kind);
+ fx.update(FX_CHOREOGRAPHY[kind].contact);const v=fx.voices[0];for(let i=0;i<cards.length;i++){const tile=v.tiles[i],face=tile.face.node.getComponent(c.UITransform);if(Math.abs(tile.tileWidth-118.8)>1e-5||Math.abs(tile.tileHeight-148.5)>1e-5||Math.abs(face.width-(legacy?84.24:118.8))>1e-4)throw Error('特效尺寸错误');if(v.root.children.some(n=>n.name.startsWith('TileGlow')))throw Error('残留白色牌框');if(!tile.face.spriteFrame)throw Error('牌面缺失');if(legacy){const body=tile.body,fill=body.fill,colors=[];try{body.fill=function(){colors.push([this.fillColor.r,this.fillColor.g,this.fillColor.b]);return fill.call(this);};tile.drawn='';tile.setCard(cards[i],fx.faces,tile.tileWidth,tile.tileHeight);}finally{body.fill=fill;}if(!colors.some(rgb=>rgb.join(',')==='66,147,88')||colors.some(rgb=>rgb.join(',')==='113,174,222'))throw Error('特效牌背未与桌面绿色统一');greenBodyChecks++;}tested++;}
+ const positions=v.tiles.slice(0,cards.length).map(t=>t.node.position.x);for(let i=1;i<positions.length;i++)if(Math.abs(positions[i]-positions[i-1]-step)>1e-5)throw Error('完成合牌间距错误');
+ if(kind!=='hu'){fx.clock.slots[0].age=COMBO_FX_SECONDS[kind]-.001;fx.paint(0);const tile=v.tiles[0];if(Math.abs(tile.node.scale.x*118.8-(kind==='kong'?33:40))>1)throw Error('飞入凑副尺寸错误');}
+ frames.push({kind,cards:cards.length,positions});fx.cancelAll();}
+ return{platform:'WeChat DevTools 3.18.2',scene:scene.name,plistFaces:38,plistGlyphs:38,uiStyle:art.uiStyle??'delivered42',eventTileChecks:tested,greenBodyChecks,frames,playerUnchanged:JSON.stringify(boot.session.position)===before};
+ }finally{scope.dispose();root.removeFromParent();root.destroy();}
+};
+const r=spawnSync('wechatide',['-c','Codex','automation_evaluate','--project',project,'--fn-source',source.toString()],{encoding:'utf8',timeout:45000});fs.mkdirSync(out,{recursive:true});fs.writeFileSync(out+'/fx-runtime-raw.json',r.stdout);if(r.status!==0)throw Error(r.stderr+r.stdout);const p=JSON.parse(r.stdout.slice(r.stdout.indexOf('{')));if(!p.ok||!p.result?.success)throw Error(JSON.stringify(p));fs.writeFileSync(out+'/fx-runtime.json',JSON.stringify(p.result.result,null,2));console.log(JSON.stringify(p.result.result));

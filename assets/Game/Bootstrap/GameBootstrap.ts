@@ -1,7 +1,7 @@
 import {generateDailyLevel} from '../Config/DailyConfig';
 import {createNormalProgressSync} from '../Presentation/NormalProgressSync';
 import type {NormalProgressSync} from '../Presentation/NormalProgressSync';
-import { loadMahjongArt } from '../Presentation/Table3D/MahjongModels';
+import { loadMahjongArt, loadMahjongUiCards } from '../Presentation/Table3D/MahjongModels';
 import type { MahjongArt } from '../Presentation/Table3D/MahjongModels';
 import { createMahjongEntrance, MahjongEntranceStyle } from '../Presentation/Table3D/MahjongEntrance';
 import { PILE_TABLE } from '../Presentation/Table3D/MahjongPileLayout';
@@ -18,6 +18,7 @@ import { isValid,
     Color,
     Component,
     DirectionalLight,
+    Director,
     Enum,
     Graphics,
     Layers,
@@ -33,7 +34,9 @@ import { isValid,
     profiler,
     screen,
     sys,
+    macro,
 } from 'cc';
+macro.CLEANUP_IMAGE_CACHE = true;
 import { DEBUG } from 'cc/env';
 import { App } from '../../Framework/Core/App';
 import { AudioSystem } from '../../Framework/Core/AudioSystem';
@@ -128,6 +131,8 @@ export class GameBootstrap extends Component {
     private history:CompletionMetric[]=[];
     private currentProfile:DifficultyProfile|null=null;
     private driving = false;
+    private tableVisible = false;
+    private currentFps = 60;
     private starting = false;
     private retrying = false;
     private gameCleaned = false;
@@ -193,6 +198,14 @@ export class GameBootstrap extends Component {
         this.lifecycleToken = token;
         GameBootstrap.owner = this;
         try {
+            if (sys.platform === sys.Platform.WECHAT_GAME) {
+                console.info('[MajingPerf]', {
+                    isIOSHighPerformanceMode: !!(globalThis as { isIOSHighPerformanceMode?: boolean }).isIOSHighPerformanceMode,
+                    dpr: screen.devicePixelRatio,
+                    width: screen.windowSize.width,
+                    height: screen.windowSize.height,
+                });
+            }
             view.setDesignResolutionSize(720, 1280, ResolutionPolicy.SHOW_ALL);
             this.disableLegacySceneNodes();
             this.diagnosticsEnabled = DEBUG && this.readDiagnosticsSwitch();
@@ -211,12 +224,22 @@ export class GameBootstrap extends Component {
         }
     }
 
+    private syncDynamicFrameRate(): void {
+        if (sys.platform !== sys.Platform.WECHAT_GAME) return;
+        const desired = this.tableVisible && !!this.gameRoot?.isBusyMotion ? 60 : 30;
+        if (desired === this.currentFps) return;
+        this.currentFps = desired;
+        game.frameRate = desired;
+        PlatformRuntime.Instance.setPreferredFramesPerSecond(desired);
+    }
+
     protected update(dt: number): void {
         if (!this.driving) return;
         try {
             App.Instance.update(Math.min(dt, 0.25));
             this.gameRoot?.update(dt);
             this.functionalPages?.update(dt);
+            this.syncDynamicFrameRate();
             if (DEBUG && this.diagnosticsEnabled && this.diagnosticReportFrames > 0 && --this.diagnosticReportFrames === 0) {
                 this.reportDiagnostics();
             }
@@ -494,12 +517,12 @@ export class GameBootstrap extends Component {
         this.managedUiRoot?.setSiblingIndex(this.contentRoot!.children.length - 1);
     }
 
-    private async loadAuthoredViews(current: () => boolean,captureOwners:()=>void=()=>{}): Promise<void> {
+    private async loadAuthoredViews(current: () => boolean, captureOwners: () => void, preparingDaily: boolean): Promise<void> {
         if (!this.sceneHud || !this.sceneBackground) return;
         // 中文注释：Main直接保存本地可编辑UI；禁止按历史预览再次加载/替换布局。
         const assets = this.authoredAssets = new LifecycleScope();captureOwners();
         if (this.sceneHud.getChildByName('TopHud')) {
-            const art = await loadMahjongArt(assets);
+            const art = await loadMahjongArt(assets, !preparingDaily);
             if (!current() || !assets.isActive) return;
             this.boardArt = art;
             this.authoredHud = this.sceneHud;
@@ -549,18 +572,62 @@ export class GameBootstrap extends Component {
                 if (!current()) return;
                 if (this.sceneHud) {
                     let entered = false;
+                    let uiCardsLoading: Promise<void> | undefined;
                     const authoredHud = this.sceneHud, table = this.tableRoot!;
-                    const setTableVisible = (visible: boolean): void => { authoredHud.active = table.active = visible; if(this.sceneBackground)this.sceneBackground.active=visible; };
-                    setTableVisible(false);
-                    const ensureMounted = async (): Promise<void> => {
-                        if(entered)return;
+                    const loadComboFx = (): void => { if(this.boardArt)void ownedRoot?.loadComboFx(this.boardArt); };
+                    const ensureUiCards = async (): Promise<void> => {
+                        const art = this.boardArt, owner = ownedAssets;
+                        if (!art || art.uiCards || !owner) return;
+                        uiCardsLoading ??= loadMahjongUiCards(owner).then(uiCards => {
+                            if (!current() || !owner.isActive || this.boardArt !== art) return;
+                            this.skyView?.bindUiCards(uiCards);
+                            this.boardArt = { ...art, uiCards };
+                        }).finally(() => { uiCardsLoading = undefined; });
+                        await uiCardsLoading;
+                    };
+                    const loadDailyExtras = async (roundId: string): Promise<void> => {
+                        const playingRound = () => current() && table.active && session!.getSnapshot().roundId === roundId;
+                        if (!playingRound()) return;
                         try {
-                            await this.loadAuthoredViews(current,captureOwners);
+                            await ensureUiCards();
+                        } catch (error) {
+                            if (playingRound()) console.warn('[MAHJONG] deferred HUD cards unavailable', error);
+                        }
+                        if (playingRound()) loadComboFx();
+                    };
+                    const setTableVisible = (visible: boolean): void => {
+                        const wasVisible = this.tableVisible;
+                        this.tableVisible = visible;
+                        authoredHud.active = table.active = visible;
+                        if (this.sceneBoardCamera) this.sceneBoardCamera.enabled = visible;
+                        if(this.sceneBackground)this.sceneBackground.active=visible;
+                        this.syncDynamicFrameRate();
+                        if (!visible && wasVisible) PlatformRuntime.Instance.triggerGC();
+                        if(visible && session!.getSnapshot().mode==='daily'){
+                            const roundId=session!.getSnapshot().roundId;
+                            // 空底槽无需完整牌图。地图退场后，在发牌期间加载底槽牌图和组合特效。
+                            director.once(Director.EVENT_END_FRAME,()=>{
+                                void loadDailyExtras(roundId);
+                            });
+                        }
+                    };
+                    setTableVisible(false);
+                    const ensureMounted = async (preparingDaily=false): Promise<void> => {
+                        if (entered) {
+                            if (!preparingDaily) {
+                                await ensureUiCards();
+                                if (current()) loadComboFx();
+                            }
+                            return;
+                        }
+                        try {
+                            await this.loadAuthoredViews(current, captureOwners, preparingDaily);
                             if(!current())return;
                             const root=ownedRoot;if(!root)throw Error('Game views unavailable');
-                            root.refreshViewport();root.mount(session!,scope);
+                            // 首进每日挑战直接构造每日牌局，避免先构造待替换的普通局牌桌。
+                            root.refreshViewport();root.mount(session!,scope,!preparingDaily);
                             // 装饰与语音不阻塞开局。未就绪时GameRoot使用基础反馈，退出由其作用域取消。
-                            if(this.boardArt)void root.loadComboFx(this.boardArt);
+                            if(!preparingDaily)loadComboFx();
                             if(!current())return;
                             entered=true;
                         } catch(error) {
@@ -589,6 +656,8 @@ export class GameBootstrap extends Component {
                         revivalTest: DEBUG && PlatformManager.Instance.adapter.kind === 'web' && typeof window !== 'undefined'
                             ? new URLSearchParams(window.location.search).get('reviveTest') ?? undefined : undefined,
                         leaveFailedRound: () => ownedRoot?.leaveFailedRound(),
+                        leaveDailyRound: roundId => ownedRoot?.leaveDailyRound(roundId),
+                        releaseTableEffects: () => ownedRoot?.releaseComboFx(),
                         start: async () => {
                             const wasEntered=entered;await ensureMounted();if(!current())return;
                             const snapshot=session!.getSnapshot();
@@ -605,7 +674,7 @@ export class GameBootstrap extends Component {
                             if(!result.accepted)throw Error('Arena round rejected');
                         },
                         startDaily: async ticket => {
-                            const generated=generateDailyLevel(ticket.seed);await ensureMounted();if(!current())throw Error('页面已关闭');
+                            const generated=generateDailyLevel(ticket.seed);await ensureMounted(true);if(!current())throw Error('页面已关闭');
                             const snap=session!.getSnapshot();const r=session!.dispatch({kind:'start-round',sessionId:snap.sessionId,mode:'daily',roundId:ticket.id,level:generated.level});
                             if(!r.accepted)throw Error('每日牌局启动失败');
                         },

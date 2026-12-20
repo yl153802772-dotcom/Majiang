@@ -17,12 +17,46 @@ for(const mark of ['back','edge'])test(`被压住且${mark}的碰牌整块能抽
  const s=make(level('B02',mark));select(s,'B01');const before=s.getSnapshot();assert.equal(cmd(s,'select',{blockId:'B02'}).reason,'blocked');assert.deepEqual(s.getSnapshot(),before);
  const r=magnet(s);assert.equal(r.accepted,true);assert.ok(r.events.some(e=>e.kind==='block-selected'&&e.payload.blockId==='B02'));assert.equal(r.snapshot.melds[0].kind,'peng');assert.equal(r.snapshot.buffer.length,0);check(s);
 });
-test('前面的吃牌自动相邻入槽，飞入和分拍槽序一致，其他牌不重排',()=>{
+test('隔位磁铁吃牌从底槽末尾入槽，飞入和分拍槽序一致',()=>{
  const s=make(level('B12'));for(const id of ['B11','B09','B10'])select(s,id);const before=s.getSnapshot();
  const r=magnet(s);assert.equal(r.accepted,true);assert.equal(r.snapshot.melds[0].kind,'chi');assert.deepEqual(r.snapshot.buffer.map(b=>b.blockId),['B09','B10']);
- const b=selectedBuffer(before,r);assert.deepEqual(b.map(x=>x.blockId),['B12','B11','B09','B10']);assert.deepEqual(b.map(x=>x.startSlot),[0,2,3,4]);
+ const b=selectedBuffer(before,r);assert.deepEqual(b.map(x=>x.blockId),['B11','B09','B10','B12']);assert.deepEqual(b.map(x=>x.startSlot),[0,1,2,3]);
  const job=new MahjongSettlement(before,r);assert.deepEqual(job.cardsForEffect('B12'),before.board.find(b=>b.definition.id==='B12').definition.cards);job.stage='buffer';assert.deepEqual(job.bufferForDisplay,b);
  assert.deepEqual(r.snapshot.board,before.board.filter(b=>b.definition.id!=='B12'));check(s);
+});
+test('手动选23万、两张5筒、1万可以隔位吃，保留5筒及顺序', () => {
+    for (const [held, incoming] of [['B28', 'B27'], ['B27', 'B28']]) {
+        const s = make(level());
+        for (const id of [held, 'B09', 'B10']) select(s, id);
+        const before = s.getSnapshot();
+        assert.deepEqual(before.buffer.map(entry => entry.blockId), [held, 'B09', 'B10']);
+        const result = cmd(s, 'select', { blockId: incoming });
+        assert.ok(result.accepted);
+        const [meld] = result.snapshot.melds;
+        assert.equal(meld.kind, 'chi');
+        assert.deepEqual(meld.blockIds, [held, incoming]);
+        assert.deepEqual(meld.cards, [1, 2, 3].map(rank => ({ suit: 'wan', rank })));
+        assert.deepEqual(result.snapshot.buffer.map(entry => entry.blockId), ['B09', 'B10']);
+        assert.deepEqual(selectedBuffer(before, result).map(entry => entry.blockId), [held, 'B09', 'B10', incoming]);
+        assert.equal(result.events.filter(event => event.kind === 'combination-resolved').length, 1);
+        check(s);
+        s.dispose();
+    }
+});
+test('隔位吃仍要先放得下整块，解锁容量后才可消除', () => {
+    const s = make(level());
+    for (const id of ['B27', 'B07', 'B09', 'B03']) select(s, id);
+    const before = s.getSnapshot();
+    assert.equal(before.occupiedSlots, 5);
+    const blocked = cmd(s, 'select', { blockId: 'B28' });
+    assert.equal(blocked.reason, 'insufficient-space');
+    assert.equal(s.getSnapshot(), before);
+    assert.ok(cmd(s, 'expand-buffer', { expectedCapacity: 6 }).accepted);
+    const result = cmd(s, 'select', { blockId: 'B28' });
+    assert.ok(result.accepted);
+    assert.equal(result.snapshot.melds[0].kind, 'chi');
+    assert.deepEqual(result.snapshot.buffer.map(entry => entry.blockId), ['B07', 'B09', 'B03']);
+    s.dispose();
 });
 test('杠从深层抽整块，不拆联牌',()=>{const s=make(level('B08'));select(s,'B07');const r=magnet(s);assert.equal(r.accepted,true);assert.equal(r.snapshot.melds[0].kind,'kong');assert.equal(r.snapshot.melds[0].cards.length,4);assert.equal(r.snapshot.buffer.length,0);check(s);});
 test('剩一格但目标是双块，明确空间不足并原子拒绝；解锁后可用',()=>{
@@ -42,7 +76,7 @@ test('相邻同牌优先权保留：底槽5、6、2、2优先找2',()=>{
  const s=make(level('B03'));for(const id of ['B09','B11','B04'])select(s,id);
  const r=magnet(s);assert.equal(r.accepted,true);assert.ok(r.events.some(e=>e.kind==='block-selected'&&e.payload.blockId==='B03'));check(s);
 });
-test('use-tool回放可重复被遮挡的吃牌抽取和中间插槽',()=>{
+test('use-tool回放可重复抽取被遮挡的牌并隔位吃牌',()=>{
  const l=level('B12'),s=make(l);for(const id of ['B11','B09','B10'])select(s,id);const r=magnet(s);assert.equal(r.accepted,true);
  const commands=['B11','B09','B10'].map(blockId=>({kind:'select',sessionId:'replay-1',blockId}));commands.push({kind:'use-tool',sessionId:'replay-1',tool:'magnet'});
  const replayed=replay(l,{levelId:l.id,contentVersion:l.contentVersion,commands});assert.equal(replayed.final.melds[0].kind,'chi');assert.deepEqual(replayed.final.buffer.map(b=>b.blockId),['B09','B10']);

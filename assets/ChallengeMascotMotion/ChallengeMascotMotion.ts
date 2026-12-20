@@ -21,7 +21,7 @@ export async function bindChallengeMascot(
         const variant = outcome === 'Won' ? 'success' : 'failure';
         const handles = await Promise.all([0, 1, 2].map((page) =>
             ResManager.Instance.acquire(`${variant}_${page}/texture`, Texture2D, {
-                bundle: 'game-result-' + variant, scope: playback, timeoutMs: 15000,
+                bundle: 'game-result-' + variant, scope: playback, timeoutMs: 15000, evictWhenUnused: true,
             }),
         ));
         playback.assertActive();

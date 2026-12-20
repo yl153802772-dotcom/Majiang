@@ -12,6 +12,7 @@ import { DAILY_POLICY } from '../../Config/DailyConfig';
 import type { DailyState } from '../DailyChallengeService';
 
 type Region = RegionData & { labelAnchor:number[];calloutScreen:number[]|null };
+const VARIABLE_REPAIR_RECT = [487, 1200, 312, 165];
 export interface DailyLobbyOptions {
     readonly regionId:string|null;
     readonly titleLevel?:number;
@@ -92,7 +93,9 @@ export class DailyChallengeLobby {
     }
     async load():Promise<void>{
         const loading=createLabelNode(this.design,'Loading','正在展开全国挑战地图…',32,hexColor('#173C6A'),850,180);
-        const paths=['challenge_sky_v2','page_base_locked','map_material','ui_protected_overlay','ui_variable_erase','ui/inset_frame','ui/inset_geography','ui/selected_pin','ui/callout_blank','ui/callout_chongqing',...['beijing','tianjin','shanghai','hongkong','macau'].map(id=>'ui/callout_'+id)];
+        // 大图只随地图页驻留。小图继续走空闲缓存，返回地图时可以复用。
+        const largeImages=['challenge_sky_v2','page_base_locked','map_material','ui_protected_overlay','ui_variable_erase'];
+        const paths=[...largeImages,'ui/inset_frame','ui/inset_geography','ui/selected_pin','ui/callout_blank','ui/callout_chongqing',...['beijing','tianjin','shanghai','hongkong','macau'].map(id=>'ui/callout_'+id)];
         // 整包下载与解压独立计时，避免本地牌面资源在队列中提前超时。
         const [,titleArt]=await Promise.all([
             BundleManager.waitForBundle('game-daily',{scope:this.scope,timeoutMs:60000}),
@@ -102,7 +105,7 @@ export class DailyChallengeLobby {
         const [json,hit,atlas,feather]=await Promise.all([
             ResManager.Instance.acquire('regions',JsonAsset,{bundle:'game-daily',scope:this.scope,timeoutMs:30000}),
             ResManager.Instance.acquire('region_ids',BufferAsset,{bundle:'game-daily',scope:this.scope,timeoutMs:30000}),
-            ResManager.Instance.acquire('china_regions',SpriteAtlas,{bundle:'game-daily',scope:this.scope,timeoutMs:30000}),
+            ResManager.Instance.acquire('china_regions',SpriteAtlas,{bundle:'game-daily',scope:this.scope,timeoutMs:30000,evictWhenUnused:true}),
             ResManager.Instance.acquire('daily_feather',EffectAsset,{bundle:'game-daily',scope:this.scope,timeoutMs:30000}),
         ]);
         this.scope.assertActive();
@@ -116,7 +119,9 @@ export class DailyChallengeLobby {
             while(next<requests.length){
                 this.scope.assertActive();
                 const path=requests[next++];
-                const result=await ResManager.Instance.acquire(path+'/spriteFrame',SpriteFrame,{bundle:'game-daily',scope:this.scope,timeoutMs:30000});
+                const result=await ResManager.Instance.acquire(path+'/spriteFrame',SpriteFrame,{
+                    bundle:'game-daily',scope:this.scope,timeoutMs:30000,evictWhenUnused:largeImages.includes(path),
+                });
                 this.scope.assertActive();result.value.packable=false;this.frames.set(path,result.value);
             }
         };
@@ -179,7 +184,9 @@ export class DailyChallengeLobby {
         const id=mode+':'+frame.texture.width+':'+frame.texture.height;
         let material=this.materials.get(id);
         if(!material){material=new Material();material.initialize({effectAsset:this.feather,defines:{USE_TEXTURE:true}});
-            material.setProperty('featherParams',new Vec4(frame.texture.width,frame.texture.height,mode,1.5));this.materials.set(id,material);}
+            material.setProperty('featherParams',new Vec4(frame.texture.width,frame.texture.height,mode,1.5));
+            if(key==='ui_variable_erase')material.setProperty('featherOrigin',new Vec4(VARIABLE_REPAIR_RECT[0],VARIABLE_REPAIR_RECT[1],0,0));
+            this.materials.set(id,material);}
         sprite.customMaterial=material;
     }
     fitBackground(node:Node,width:number,height:number):void{
@@ -249,7 +256,7 @@ export class DailyChallengeLobby {
         }
         place('SelectedPin','ui/selected_pin',active.anchor[0],active.anchor[1]-29.5/.53,40,59);
         if(this.selected!=='chongqing'){
-            this.picture(this.variables,'VariableRepair','ui_variable_erase',[0,0,941,1672]);
+            this.picture(this.variables,'VariableRepair','ui_variable_erase',VARIABLE_REPAIR_RECT);
             const f=this.frames.get('labels/'+this.selected)!;
             for(const [i,r] of [[645,1207,155,44]].entries()){
                 const [x,y,w,h]=r,fit=Math.min((w-6)/f.originalSize.width,(h-5)/f.originalSize.height);

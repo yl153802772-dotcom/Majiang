@@ -75,6 +75,48 @@ for(const status of ['canceled','failed','unsupported','requested'])await test(`
  const s=lose(level),before=s.getSnapshot(),{f,state}=flow({stars:0,energy:1},status);await f.init();
  assert.equal(await f.attempt(target(s)),status==='requested'?'failed':status);assert.deepEqual(s.getSnapshot(),before);assert.equal(state.writes.length,0);
 });
+await test('擂台视频完整观看才扣1星星和1体力，同一次失败只结算一次', async () => {
+    let completeVideo;
+    let commits = 0;
+    const { f, state } = flow({ stars: 2, energy: 3 }, 'completed', {
+        showAd: () => new Promise(resolve => { completeVideo = resolve; }),
+    });
+    await f.init();
+    const t = { isCurrent: () => commits === 0, commit: () => { commits++; return true; } };
+    const pending = f.attempt(t, 'ad-and-resources');
+    assert.equal(await f.attempt(t, 'ad-and-resources'), 'busy');
+    assert.equal(commits, 0);
+    assert.deepEqual(state.writes, []);
+    completeVideo({ status: 'completed' });
+    assert.equal(await pending, 'revived-paid-ad');
+    assert.deepEqual(state.writes, [{ stars: 1, energy: 2 }]);
+    assert.equal(await f.attempt(t, 'ad-and-resources'), 'stale');
+    assert.equal(commits, 1);
+});
+await test('擂台余额不足、视频取消、旧局回执不扣费；提交被拒整笔退回', async () => {
+    const balance = { stars: 2, energy: 3 };
+    const noCommit = { isCurrent: () => true, commit: () => assert.fail('不应复活') };
+    for (const short of [{ stars: 0, energy: 1 }, { stars: 1, energy: 0 }]) {
+        const { f, state } = flow(short);
+        await f.init();
+        assert.equal(await f.attempt(noCommit, 'ad-and-resources'), 'insufficient-resources');
+        assert.equal(state.ads, 0);
+        assert.deepEqual(state.writes, []);
+    }
+    const canceled = flow(balance, 'canceled');
+    await canceled.f.init();
+    assert.equal(await canceled.f.attempt(noCommit, 'ad-and-resources'), 'canceled');
+    assert.deepEqual(canceled.state.writes, []);
+    let current = true;
+    const stale = flow(balance, 'completed', { showAd: async () => { current = false; return { status: 'completed' }; } });
+    await stale.f.init();
+    assert.equal(await stale.f.attempt({ ...noCommit, isCurrent: () => current }, 'ad-and-resources'), 'stale');
+    assert.deepEqual(stale.state.writes, []);
+    const rejected = flow(balance);
+    await rejected.f.init();
+    assert.equal(await rejected.f.attempt({ ...noCommit, commit: () => false }, 'ad-and-resources'), 'rejected');
+    assert.deepEqual(rejected.state.writes, [{ stars: 1, energy: 2 }, balance]);
+});
 await test('广告迟到或销毁不复活新一局',async()=>{
  for(const dispose of [false,true]){
   let finish;const s=lose(level),{f,state}=flow({stars:0,energy:0},undefined,{showAd:()=>new Promise(r=>finish=r)});await f.init();

@@ -11,7 +11,7 @@
       "appid": "wx4722d936f16a7e83",
       "buildOpenDataContextTemplate": true,
       "separateEngine": false,
-      "highPerformanceMode": false,
+      "highPerformanceMode": true,
       "wasmSubpackage": true
     }
   },
@@ -41,7 +41,8 @@
       "light-probe": "off"
     },
     "macroConfig": {
-      "cleanupImageCache": "inherit-project-setting"
+      "cleanupImageCache": true,
+      "CLEANUP_IMAGE_CACHE": true
     }
   },
   "nativeCodeBundleMode": "wasm",

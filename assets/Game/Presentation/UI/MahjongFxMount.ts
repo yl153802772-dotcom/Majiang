@@ -9,11 +9,10 @@ import { MahjongComboFx } from './MahjongComboFx';
 import { MahjongFxEventBridge } from './MahjongFxEventBridge';
 /** 中文注释：场景级一次挂载；失败/迟到回滚，关闭先清效果再释放牌面与Prefab句柄。 */
 export async function mountMahjongComboFx(parent: Node, art: MahjongArt, owner: LifecycleScope) {
-    const scope = new LifecycleScope();
-    owner.add(() => scope.dispose());
+    const scope = owner.child();
     try {
         const handle = await ResManager.Instance.acquire('Prefabs/MahjongComboFx', Prefab,
-            { bundle: 'game-vfx', scope, timeoutMs: 15000 });
+            { bundle: 'game-vfx', scope, timeoutMs: 15000, evictWhenUnused: true });
         if (!scope.isActive || !parent.isValid) throw new Error('[COMBO-FX] Mount owner closed');
         const faces = new HudTileFaces(art.faces, !!art.variants,
             art.uiStyle !== 'legacy38' && art.faceStyle === 'delivered42', art.faceRects, art.uiCards);

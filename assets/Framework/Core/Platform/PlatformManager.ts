@@ -10,7 +10,6 @@ export interface IPlatformService {
     readonly kind: 'web' | 'wechat' | 'native-unsupported';
     share(options: ShareOptions): Promise<CapabilityResult>;
     showRewardAd(id: string): Promise<CapabilityResult>;
-    prepareRewardAds?(ids: readonly string[]): void;
     disposeRewardAds?(): void;
     request<T>(options: HttpOptions): Promise<T>;
     read(key: string): Promise<string | null>;
@@ -35,7 +34,7 @@ interface WxAd {
 }
 interface WxApi {
     shareAppMessage?(options: ShareOptions & { fail: (error: unknown) => void }): void;
-    createRewardedVideoAd?(options: { adUnitId: string; multiton: boolean }): WxAd;
+    createRewardedVideoAd?(options: { adUnitId: string; multiton: boolean; disableFallbackSharePage: boolean }): WxAd | undefined;
     request?(options: { url: string; method: string; data?: unknown; header?: Record<string, string>; timeout: number;
         success: (value: { statusCode: number; data: unknown }) => void; fail: (error: unknown) => void }): void | { abort(): void };
     getStorage?(options: { key: string; success: (value: { data: unknown }) => void; fail: (error: { errMsg?: string }) => void }): void;
@@ -65,16 +64,15 @@ class WebAdapter implements IPlatformService {
 }
 type AdAttempt = {
     finish(result: CapabilityResult): void;
-    phase: 'firstShow'|'loading'|'retryShow'|'playing';
+    phase: 'firstShow' | 'loading' | 'retryShow' | 'playing';
+    closeReceipt?: CapabilityResult;
     eventTimer?: ReturnType<typeof setTimeout>;
 };
 type CachedAd = {
     ad: WxAd;
-    close(result?: {isEnded?: boolean}): void;
+    close(result?: { isEnded?: boolean }): void;
     error(error: unknown): void;
     pending?: AdAttempt;
-    loading?: Promise<void>;
-    disposed: boolean;
 };
 class WechatAdapter implements IPlatformService {
     readonly kind = 'wechat' as const;
@@ -83,54 +81,56 @@ class WechatAdapter implements IPlatformService {
     private getAd(id: string): CachedAd {
         const existing = this.ads.get(id);
         if (existing) return existing;
-        // 同一广告位复用。切换广告位前释放旧实例，始终至多一个原生实例。
-        if (this.ads.size) this.disposeRewardAds();
-        const ad = wxApi()!.createRewardedVideoAd!({adUnitId: id, multiton: true});
-        const slot: CachedAd = {ad, disposed: false,
+        // 单例模式（multiton: false）：由微信按 adUnitId 全局复用原生广告组件，
+        // 避免 iOS 高性能模式下反复创建/销毁多例触发原生视频播放器泄漏与报错。
+        const ad = wxApi()!.createRewardedVideoAd!({ adUnitId: id, multiton: false, disableFallbackSharePage: true });
+        if (!ad) throw Error('Rewarded video component unavailable');
+        const slot: CachedAd = {
+            ad,
             close: result => {
-                const pending = slot.pending;
-                if (!pending) return;
-                pending.finish({status: result?.isEnded === true ? 'completed' : 'canceled'});
-                // 观看完成/主动取消均准备下一条；失败由下一次点击重试，不自动展示。
-                if (!slot.disposed) void this.loadAd(slot).catch(() => {});
+                const attempt = slot.pending;
+                if (!attempt || attempt.phase === 'loading' || attempt.closeReceipt) return;
+                attempt.closeReceipt = { status: result?.isEnded === true ? 'completed' : 'canceled' };
+                if (attempt.phase === 'playing') attempt.finish(attempt.closeReceipt);
             },
             error: error => {
-                const pending = slot.pending;
-                if (!pending) return;
-                if (pending.phase === 'firstShow' || pending.phase === 'loading') {
-                    if (pending.eventTimer === undefined) pending.eventTimer = setTimeout(() =>
-                        pending.finish({status:'failed', error}), pending.phase === 'loading' ? 15000 : 1500);
-                } else pending.finish({status:'failed', error, shown:pending.phase === 'playing'});
+                const attempt = slot.pending;
+                // 展示成功后，SDK 仍可能报告自动拉取的错误，继续等待本条视频的关闭回执。
+                if (!attempt || attempt.phase === 'playing' || attempt.eventTimer !== undefined) return;
+                attempt.eventTimer = setTimeout(() => {
+                    attempt.finish({ status: 'failed', error });
+                    this.retireUncertainAd(id, slot);
+                }, attempt.phase === 'loading' ? 15000 : 1500);
             },
         };
-        try { ad.onClose(slot.close); ad.onError(slot.error); }
-        catch (error) { try { ad.offClose(slot.close); ad.offError(slot.error); ad.destroy(); } catch {} throw error; }
+        try {
+            ad.onClose(slot.close);
+            ad.onError(slot.error);
+        } catch (error) {
+            this.retireUncertainAd(id, slot);
+            throw error;
+        }
         this.ads.set(id, slot);
         return slot;
     }
-    private loadAd(slot: CachedAd): Promise<void> {
-        if (slot.loading) return slot.loading;
-        const task = Promise.resolve().then(() => { if (slot.disposed) throw Error('Ad disposed'); return slot.ad.load(); });
-        slot.loading = task;
-        void task.then(() => { if (slot.loading === task) slot.loading = undefined; },
-            () => { if (slot.loading === task) slot.loading = undefined; });
-        return task;
+
+    private releaseAd(id: string, slot: CachedAd): void {
+        if (this.ads.get(id) === slot) this.ads.delete(id);
+        slot.pending?.finish({ status: 'failed', error: Error('Ad disposed') });
+        // 单例模式下仅解绑监听、不调用 destroy()，防止中断微信底层共享 VideoPlayer 状态。
+        runCleanups('Rewarded ad listener cleanup failed', [
+            () => slot.ad.offClose(slot.close), () => slot.ad.offError(slot.error),
+        ]);
     }
-    prepareRewardAds(ids: readonly string[]): void {
-        if (!wxApi()?.createRewardedVideoAd) return;
-        for (const id of Array.from(new Set(ids)).slice(0, 1)) {
-            try { void this.loadAd(this.getAd(id)).catch(() => {}); } catch {}
-        }
+
+    private retireUncertainAd(id: string, slot: CachedAd): void {
+        // 超时后解绑这次不确定的监听引用，避免迟到回执被下一次观看消费。
+        try { this.releaseAd(id, slot); }
+        catch (error) { console.warn('[RewardAd] instance cleanup failed', error); }
     }
+
     disposeRewardAds(): void {
-        const slots = Array.from(this.ads.values()); this.ads.clear();
-        runCleanups('Rewarded ad disposal failed', slots.map(slot => () => {
-            slot.disposed = true;
-            slot.pending?.finish({status:'failed', error:Error('Ad disposed')});
-            runCleanups('Rewarded ad listener cleanup failed', [
-                () => slot.ad.offClose(slot.close), () => slot.ad.offError(slot.error), () => slot.ad.destroy(),
-            ]);
-        }));
+        runCleanups('Rewarded ad disposal failed', Array.from(this.ads, ([id, slot]) => () => this.releaseAd(id, slot)));
     }
     async share(options: ShareOptions): Promise<CapabilityResult> {
         if (!wxApi()?.shareAppMessage) return { status: 'unsupported' };
@@ -139,39 +139,55 @@ class WechatAdapter implements IPlatformService {
         catch (error) { return { status: 'failed', error }; }
     }
     showRewardAd(id: string): Promise<CapabilityResult> {
-        if (!wxApi()?.createRewardedVideoAd) return Promise.resolve({status:'unsupported'});
-        if (this.adPending || !id) return Promise.resolve({status:'failed', error:Error('Ad busy or unconfigured')});
+        if (!wxApi()?.createRewardedVideoAd) return Promise.resolve({ status: 'unsupported' });
+        if (this.adPending || !id) return Promise.resolve({ status: 'failed', error: Error('Ad busy or unconfigured') });
         let slot: CachedAd;
-        try { slot = this.getAd(id); } catch (error) { return Promise.resolve({status:'failed', error}); }
+        try { slot = this.getAd(id); }
+        catch (error) { return Promise.resolve({ status: 'failed', error }); }
         this.adPending = true;
         return new Promise(resolve => {
             let settled = false;
-            let timer: ReturnType<typeof setTimeout>;
-            const clearEvent = () => { if (attempt.eventTimer !== undefined) clearTimeout(attempt.eventTimer); attempt.eventTimer = undefined; };
-            const attempt: AdAttempt = {phase:'firstShow', finish:result => {
-                if (settled) return; settled = true; clearTimeout(timer); clearEvent();
-                if (slot.pending === attempt) slot.pending = undefined;
-                this.adPending = false;
-                resolve(result);
-            }};
+            let watchdog: ReturnType<typeof setTimeout>;
+            const clearEvent = () => {
+                if (attempt.eventTimer !== undefined) clearTimeout(attempt.eventTimer);
+                attempt.eventTimer = undefined;
+            };
+            const attempt: AdAttempt = {
+                phase: 'firstShow',
+                finish: result => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(watchdog);
+                    clearEvent();
+                    slot.pending = undefined;
+                    this.adPending = false;
+                    resolve(result);
+                },
+            };
             slot.pending = attempt;
-            const fail = (error:unknown) => attempt.finish({status:'failed', error, shown:attempt.phase === 'playing'});
-            timer = setTimeout(() => fail(Error('Ad callback timed out')),120000);
+            const fail = (error: unknown) => attempt.finish({ status: 'failed', error, shown: attempt.phase === 'playing' });
+            watchdog = setTimeout(() => {
+                fail(Error('Ad callback timed out'));
+                this.retireUncertainAd(id, slot);
+            }, 120000);
             const play = async () => {
-                // 关闭后的预加载与下一次点击共享同一加载任务。
-                if (slot.loading) { attempt.phase = 'loading'; try { await slot.loading; } catch {} }
-                if (settled) return;
-                clearEvent(); attempt.phase = 'firstShow';
                 try { await slot.ad.show(); }
                 catch {
                     if (settled) return;
-                    clearEvent(); attempt.phase = 'loading';
-                    await this.loadAd(slot);
+                    clearEvent();
+                    attempt.closeReceipt = undefined;
+                    attempt.phase = 'loading';
+                    // 创建和关闭时由 SDK 自动拉取。首次展示被拒后才手动加载一次。
+                    await slot.ad.load();
                     if (settled) return;
-                    clearEvent(); attempt.phase = 'retryShow';
+                    clearEvent();
+                    attempt.phase = 'retryShow';
                     await slot.ad.show();
                 }
-                if (!settled) { clearEvent(); attempt.phase = 'playing'; }
+                if (settled) return;
+                clearEvent();
+                attempt.phase = 'playing';
+                if (attempt.closeReceipt) attempt.finish(attempt.closeReceipt);
             };
             void play().catch(fail);
         });

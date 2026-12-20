@@ -1,18 +1,12 @@
 /**
  * 桌面可选性规则。
- * 当前输入以固定几何生成的coveredBy直接块图判定；undefined仅供历史组锁回归，不读取动画/物理轨迹。
+ * 有牌桌姿态时按投影几何判断遮挡；旧关仍支持直接遮挡表和组依赖。
  */
 
 import { bodyPolygons,pileFaces,visibleArea,frontCos,containsPileFace } from './MahjongGeometry';
-import type { Placement } from './LevelDefinition';
+import type { MahjongPilePose, PilePoint } from './MahjongGeometry';
 import type { BlockID, GroupID } from './BlockTypes';
 import type { RuleBlock, RulesPosition, SelectionProbe } from './GameState';
-
-function blockMapOf(position: RulesPosition): ReadonlyMap<BlockID, RuleBlock> {
-    const blockById = new Map<BlockID, RuleBlock>();
-    for (const block of position.blocks) blockById.set(block.definition.id, block);
-    return blockById;
-}
 
 /** 阻挡组的两块都离开桌面才算移除；缺组/缺块按未满足处理。 */
 function isGroupRemoved(
@@ -34,17 +28,23 @@ export function canSelect(position: RulesPosition, blockId: BlockID): SelectionP
     if (position.phase === 'Won' || position.phase === 'Lost') {
         return { legal: false, reason: 'terminal' };
     }
-    const prepared=prepare(position),blockById=prepared.byId;
+    const prepared = prepare(position.blocks), blockById = prepared.byId;
     const block = blockById.get(blockId);
     if (!block) return { legal: false, reason: 'unknown-block' };
     if (block.location !== 'board') return { legal: false, reason: 'not-on-board' };
-    if(block.placement.pile){
-        let cache=exposureCache.get(position);if(!cache){cache=new Map();exposureCache.set(position,cache);}
-        if(cache.has(blockId)){if(!cache.get(blockId))return{legal:false,reason:'blocked'};}else{
-        const own=shape(block);
-        const nearby=prepared.items.filter(o=>o.depth>block.placement.pile!.depth+1e-6&&o.box.l<=own.box.r&&o.box.r>=own.box.l&&o.box.t<=own.box.b&&o.box.b>=own.box.t).flatMap(o=>o.body);
-        const visible=hasExposedArea(own.face,nearby);cache.set(blockId,visible);if(!visible)return{legal:false,reason:'blocked'};
+    const footprint = prepared.footprints.get(blockId);
+    if (footprint) {
+        let visible = prepared.exposure.get(blockId);
+        if (visible === undefined) {
+            const occluders: Polygon[] = [];
+            for (const upper of prepared.byDepth) {
+                if (!isAbove(upper, footprint)) break;
+                if (overlaps(upper.bodyBounds, footprint.faceBounds)) occluders.push(...upper.body);
+            }
+            visible = hasExposedArea(footprint.faces, occluders);
+            prepared.exposure.set(blockId, visible);
         }
+        if (!visible) return { legal: false, reason: 'blocked' };
     } else if(block.placement.coveredBy!==undefined){
         for(const coveringId of block.placement.coveredBy){
             const covering=blockById.get(coveringId);
@@ -59,17 +59,94 @@ export function canSelect(position: RulesPosition, blockId: BlockID): SelectionP
     return { legal: true };
 }
 
-const shapes=new WeakMap<Placement,{face:readonly (readonly {x:number;y:number}[])[];body:readonly (readonly {x:number;y:number}[])[];box:{l:number;r:number;t:number;b:number}}>();
-function shape(block:RuleBlock){let s=shapes.get(block.placement);if(!s){const pose=block.placement.pile!;const face=frontCos(pose)<.35?bodyPolygons(pose,block.definition.cards.length):pileFaces(pose,block.definition.cards.length).map(f=>f.points),points=face.flat();s={face,body:bodyPolygons(pose,block.definition.cards.length),box:{l:Math.min(...points.map(p=>p.x)),r:Math.max(...points.map(p=>p.x)),t:Math.min(...points.map(p=>p.y)),b:Math.max(...points.map(p=>p.y))}};shapes.set(block.placement,s);}return s;}
+type Polygon = readonly PilePoint[];
+interface Bounds { readonly l: number; readonly r: number; readonly t: number; readonly b: number; }
+interface Footprint {
+    readonly depth: number;
+    readonly faces: readonly Polygon[];
+    readonly body: readonly Polygon[];
+    readonly faceBounds: Bounds;
+    readonly bodyBounds: Bounds;
+}
+interface PreparedBoard {
+    readonly byId: ReadonlyMap<BlockID, RuleBlock>;
+    readonly footprints: ReadonlyMap<BlockID, Footprint>;
+    readonly byDepth: readonly Footprint[];
+    readonly exposure: Map<BlockID, boolean>;
+}
 
-const exposureCache=new WeakMap<RulesPosition,Map<BlockID,boolean>>();
+const shapes = new WeakMap<MahjongPilePose, Map<number, Footprint>>();
+const preparedPositions = new WeakMap<RulesPosition['blocks'], PreparedBoard>();
 
-/** 中文注释：一次规则状态构造一次实体索引；先矩形宽相位过滤，最高层先裁剪，避免324张每次命中展开全部圆角顶点。 */
-const preparedPositions=new WeakMap<RulesPosition,{byId:ReadonlyMap<BlockID,RuleBlock>;items:readonly {depth:number;body:readonly (readonly {x:number;y:number}[])[];box:{l:number;r:number;t:number;b:number}}[]}>();
-function prepare(p:RulesPosition){
- let result=preparedPositions.get(p);if(result)return result;
- const items=p.blocks.filter(b=>b.location==='board'&&b.placement.pile).map(b=>{const body=shape(b).body,points=body.flat();return{depth:b.placement.pile!.depth,body,box:{l:Math.min(...points.map(p=>p.x)),r:Math.max(...points.map(p=>p.x)),t:Math.min(...points.map(p=>p.y)),b:Math.max(...points.map(p=>p.y))}};}).sort((a,b)=>b.depth-a.depth);
- result={byId:blockMapOf(p),items};preparedPositions.set(p,result);return result;
+function bounds(polygons: readonly Polygon[]): Bounds {
+    let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity;
+    for (const points of polygons) for (const point of points) {
+        l = Math.min(l, point.x);
+        r = Math.max(r, point.x);
+        t = Math.min(t, point.y);
+        b = Math.max(b, point.y);
+    }
+    return { l, r, t, b };
+}
+
+function shape(pose: MahjongPilePose, count: number): Footprint {
+    let variants = shapes.get(pose);
+    if (!variants) { variants = new Map(); shapes.set(pose, variants); }
+    let footprint = variants.get(count);
+    if (!footprint) {
+        const body = bodyPolygons(pose, count);
+        const faces = frontCos(pose) < .35 ? body : pileFaces(pose, count).map(face => face.points);
+        const bodyBounds = bounds(body);
+        footprint = { depth: pose.depth, body, faces, bodyBounds, faceBounds: faces === body ? bodyBounds : bounds(faces) };
+        variants.set(count, footprint);
+    }
+    return footprint;
+}
+
+function overlaps(a: Bounds, b: Bounds): boolean {
+    return a.l <= b.r && a.r >= b.l && a.t <= b.b && a.b >= b.t;
+}
+
+function isAbove(upper: Footprint, lower: Footprint): boolean {
+    return upper.depth > lower.depth + 1e-6;
+}
+
+function prepare(blocks: RulesPosition['blocks']): PreparedBoard {
+    const cached = preparedPositions.get(blocks);
+    if (cached) return cached;
+    const byId = new Map<BlockID, RuleBlock>();
+    const footprints = new Map<BlockID, Footprint>();
+    for (const block of blocks) {
+        const id = block.definition.id;
+        byId.set(id, block);
+        const pose = block.placement.pile;
+        if (block.location === 'board' && pose) footprints.set(id, shape(pose, block.definition.cards.length));
+    }
+    const byDepth = Array.from(footprints.values()).sort((a, b) => b.depth - a.depth);
+    const prepared = { byId, footprints, byDepth, exposure: new Map<BlockID, boolean>() };
+    preparedPositions.set(blocks, prepared);
+    return prepared;
+}
+
+/** 沿同一局的牌块顺序复用露出结果；只要旧或新遮挡范围可能碰到牌面，就重新做精确判定。 */
+export function inheritBoardExposure(previous: RulesPosition, next: RulesPosition): void {
+    if (previous.blocks === next.blocks) return;
+    const before = preparedPositions.get(previous.blocks);
+    if (!before?.exposure.size) return;
+    const after = prepare(next.blocks);
+    const changed: Footprint[] = [];
+    for (const [id, old] of before.footprints) {
+        if (old !== after.footprints.get(id)) changed.push(old);
+    }
+    for (const [id, current] of after.footprints) {
+        if (current !== before.footprints.get(id)) changed.push(current);
+    }
+    for (const [id, visible] of before.exposure) {
+        const current = after.footprints.get(id);
+        if (!current || current !== before.footprints.get(id) || after.exposure.has(id)) continue;
+        if (changed.some(body => isAbove(body, current) && overlaps(body.bodyBounds, current.faceBounds))) continue;
+        after.exposure.set(id, visible);
+    }
 }
 
 /** 中文注释：内部点露出是正面积的直接证据；单个凸遮挡完整包含也是直接证据。其余仍做精确联合差集，不用采样猜全遮挡。 */

@@ -24,6 +24,8 @@ export interface WxRuntimeApi {
     offNetworkStatusChange?(listener: (value: { isConnected: boolean; networkType: string }) => void): void;
     onMemoryWarning?(listener: (value: { level?: number }) => void): void;
     offMemoryWarning?(listener: (value: { level?: number }) => void): void;
+    triggerGC?(): void;
+    setPreferredFramesPerSecond?(fps: number): void;
     loadSubpackage?(options: { name: string; success(): void; fail(error: unknown): void }): SubpackageTask;
 }
 /** Capability-detected runtime hooks. No login, analytics, ads, disk deletion or global downloader tuning. */
@@ -54,6 +56,7 @@ export class PlatformRuntime {
         const memory = () => {
             if (!scope.isActive) return; this.warnings++;
             try { ResManager.Instance.clearExpiredLRU(); } catch (error) { this.report(error); }
+            try { wx?.triggerGC?.(); } catch (error) { this.report(error); }
         };
         const network = (value: { isConnected: boolean; networkType: string }) => {
             if (scope.isActive) this.network = Object.freeze({ connected: value.isConnected, type: value.networkType });
@@ -89,6 +92,12 @@ export class PlatformRuntime {
     trimEngineDiskCache(): boolean {
         if (!assetManager.cacheManager) return false;
         assetManager.cacheManager.clearLRU(); return true;
+    }
+    triggerGC(): void {
+        try { this.backend()?.triggerGC?.(); } catch (error) { this.report(error); }
+    }
+    setPreferredFramesPerSecond(fps: number): void {
+        try { this.backend()?.setPreferredFramesPerSecond?.(fps); } catch (error) { this.report(error); }
     }
     private report(error: unknown): void { this.failure = error; try { this.onError?.(error); } catch (reporting) { this.failure = new FrameworkError('Platform observer failed', [error, reporting]); } }
     dispose(): void { const scope = this.scope; this.scope = undefined; this.network = undefined; scope?.dispose(); }

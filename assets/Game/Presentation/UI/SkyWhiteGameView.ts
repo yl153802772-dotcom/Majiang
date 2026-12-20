@@ -1,4 +1,5 @@
 import { Button, Graphics, Label, Node, Sprite, UITransform, Vec3, isValid } from 'cc';
+import type { SpriteAtlas } from 'cc';
 import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
 import { PauseController } from '../../../Framework/Kernel/PauseController';
 import { UIManager, UILayer } from '../../../Framework/Core/UIManager';
@@ -44,20 +45,23 @@ function label(root: Node, path: string): Label {
 export class SkyWhiteGameView {
     private walletStars = 0;
     private arenaMode = false;
+    private dailyToolRemaining: GameSnapshot['dailyToolRemaining'];
     setStarBalance(stars: number): void {
         this.walletStars=stars;
-        if (!this.disposed) label(this.hud, 'TopHud/Star_Value').string = String(stars);
+        if (!this.disposed) this.starValue.string = String(stars);
     }
     private readonly scope = new LifecycleScope();
     private readonly root: Node;
     private readonly remaining: Label;
     private readonly clock:Label;
+    private readonly starValue: Label;
     private readonly level: Label;
     private readonly phase: Label;
     private readonly toast: Label;
     private readonly comboRoot:Node;
     private readonly comboLabel:Label;
     private readonly comboFill:Graphics;
+    private lastComboWidth = -1;
     private readonly arenaScorePlate:Node;
     private readonly arenaScoreValue:Label;
     private readonly bufferCount: Label;
@@ -86,7 +90,9 @@ export class SkyWhiteGameView {
             this.level = label(hud, 'TopHud/Level_Text');
             // 倒计时、星星钱包和擂台积分分别绑定各自数据，不共用数值字段。
             this.clock=label(hud, 'TopHud/Clock_Value');this.clock.string = '06:00';
-            label(hud, 'TopHud/Star_Value').string = '0';
+            this.starValue = label(hud, 'TopHud/Star_Value');
+            this.starValue.string = '0';
+            this.starValue.overflow = Label.Overflow.SHRINK;
             this.arenaScorePlate=createUiNode(child(hud,'TopHud'),'ArenaScorePlate',248,44);
             this.arenaScorePlate.setPosition(0,-48,0);
             if (!this.applyStaticArt(this.arenaScorePlate, 'arena_score_face')) {
@@ -221,6 +227,9 @@ export class SkyWhiteGameView {
         placeAtDesign(this.projector, result.node, x, y);
         return result;
     }
+    bindUiCards(atlas: SpriteAtlas): void {
+        this.faces?.bindCompleteAtlas(atlas);
+    }
     async loadArt(): Promise<void> {
         // 中文注释：皮肤由场景/Prefab序列化引用持有，无运行时切图或另一套底部。
     }
@@ -245,17 +254,25 @@ export class SkyWhiteGameView {
     }
     render(snapshot: GameSnapshot, _lastTouchMs: number | null): void {
         this.arenaMode=snapshot.mode==='arena';
+        this.dailyToolRemaining = snapshot.dailyToolRemaining;
         this.refreshToolBadges();
         this.level.string = this.arenaMode ? '擂台赛' : snapshot.mode==='daily'?'每日挑战':'第' + (snapshot.levelNumber??snapshot.levelId) + '关';
-        const points=label(this.hud,'TopHud/Star_Value');points.string=String(this.walletStars);points.overflow=Label.Overflow.SHRINK;
+        this.starValue.string = String(this.walletStars);
         this.arenaScorePlate.active=this.arenaMode;
         this.arenaScoreValue.string=String(snapshot.arenaScore?.totalPoints??0);
         const score=snapshot.arenaScore;
-        this.comboRoot.active=this.arenaMode&&!!score&&score.comboCount>0&&score.comboRemainingMs>0&&!snapshot.terminal;
-        if(this.comboRoot.active&&score){
-            this.comboLabel.string=score.comboCount+' 连击';this.comboFill.clear();
-            const width=176*Math.min(1,Math.max(0,score.comboRemainingMs/ARENA_COMBO_WINDOW_MS));
-            if(width>0){this.comboFill.fillColor=hexColor('#69F0BB');this.comboFill.roundRect(-88,-4,width,8,Math.min(4,width/2));this.comboFill.fill();}
+        const showCombo=this.arenaMode&&!!score&&score.comboCount>0&&score.comboRemainingMs>0&&!snapshot.terminal;
+        this.comboRoot.active=showCombo;
+        if(showCombo&&score){
+            this.comboLabel.string=score.comboCount+' 连击';
+            const width=Math.round(176*Math.min(1,Math.max(0,score.comboRemainingMs/ARENA_COMBO_WINDOW_MS)));
+            if(width!==this.lastComboWidth){
+                this.lastComboWidth=width;
+                this.comboFill.clear();
+                if(width>0){this.comboFill.fillColor=hexColor('#69F0BB');this.comboFill.roundRect(-88,-4,width,8,Math.min(4,width/2));this.comboFill.fill();}
+            }
+        }else if(this.lastComboWidth!==-1){
+            this.lastComboWidth=-1;
         }
         const seconds=snapshot.remainingSeconds??360;this.clock.string=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
         this.remaining.string = String(snapshot.board.reduce((n, block) => n + block.definition.cards.length, 0));
@@ -265,7 +282,7 @@ export class SkyWhiteGameView {
         if(snapshot.generation?.tutorial&&!snapshot.terminal){
             this.phase.string=snapshot.phase==='Tenpai'?'四副已齐！选两张8筒作将，完成胡牌'
                 :snapshot.melds.length===0?'教学：单牌＋联牌组成吃或碰，先凑齐四副'
-                :'已凑'+snapshot.melds.length+'/4副 · 吃要相邻放入，碰可隔位';
+                :'已凑'+snapshot.melds.length+'/4副 · 吃和碰都可以隔位';
         }
         this.meldCount.string = snapshot.melds.length + '/4';
         this.bufferCount.string = snapshot.occupiedSlots + '/' + snapshot.bufferCapacity;
@@ -287,6 +304,14 @@ export class SkyWhiteGameView {
     refreshToolBadges():void {
         if(this.disposed)return;
         for(const badge of this.toolBadges){
+            const remaining = this.dailyToolRemaining?.[badge.tool];
+            if (remaining !== undefined) {
+                badge.arena.active = false;
+                badge.global.active = true;
+                badge.globalText.string = String(remaining);
+                badge.video.active = remaining > 0;
+                continue;
+            }
             const stock=this.pages?.toolStock(badge.tool)??{arena:0,global:0};
             const arena=this.arenaMode?stock.arena:0;
             badge.arena.active=arena>0;badge.arenaText.string='擂'+arena;

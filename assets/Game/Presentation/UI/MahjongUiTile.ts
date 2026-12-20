@@ -11,13 +11,11 @@ const { ccclass, property, executeInEditMode } = _decorator;
 export class HudTileFaces {
     private readonly scope = new LifecycleScope();
     private readonly frames = new Map<string, SpriteFrame>();
+    private completeAtlas?: SpriteAtlas;
     constructor(textures: ReadonlyMap<string, Texture2D>, readonly atlasV2=false, readonly delivered42=false,
-        rects?:ReadonlyMap<string,MahjongFaceRect>, private readonly completeAtlas?: SpriteAtlas) {
+        rects?:ReadonlyMap<string,MahjongFaceRect>, completeAtlas?: SpriteAtlas) {
         try {
-            if (completeAtlas) {
-                completeAtlas.addRef();
-                this.scope.add(() => completeAtlas.decRef());
-            }
+            if(completeAtlas)this.bindCompleteAtlas(completeAtlas);
             for (const [key, texture] of textures) {
                 texture.addRef(); this.scope.add(() => texture.decRef());
                 const frame = new SpriteFrame(); this.scope.add(() => { if (isValid(frame, true)) frame.destroy(); });
@@ -26,6 +24,14 @@ export class HudTileFaces {
                 frame.reset(r?{texture,rect:new Rect(r.x,r.y,r.w,r.h),originalSize:new Size(r.w,r.h)}:{ texture }); this.frames.set(key, frame);
             }
         } catch (error) { throw this.scope.rollback(error); }
+    }
+    bindCompleteAtlas(atlas: SpriteAtlas): void {
+        if(this.completeAtlas===atlas)return;
+        this.scope.assertActive();
+        if(this.completeAtlas)throw new Error('HUD tile atlas already bound');
+        atlas.addRef();
+        this.scope.add(()=>atlas.decRef());
+        this.completeAtlas=atlas;
     }
     get(key: string): SpriteFrame {
         const frame = this.frames.get(key);

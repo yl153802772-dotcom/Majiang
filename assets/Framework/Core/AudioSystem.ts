@@ -3,7 +3,8 @@ import { ResManager } from './ResManager';
 import type { ResourceHandle } from '../Kernel/ResourceCache';
 import { LifecycleScope } from '../Kernel/LifecycleScope';
 import { rollbackCleanups, runCleanups } from '../Kernel/Contracts';
-type Voice = { node: Node; source: AudioSource; clip: ResourceHandle<AudioClip>; channel: string };
+type Voice = { node: Node; source: AudioSource; clip: ResourceHandle<AudioClip>; channel: string; loop: boolean };
+type PooledVoice = { node: Node; source: AudioSource };
 /** Bounded voices; releases on AudioSource.ENDED, independent of game time scaling. */
 export class AudioSystem {
     private static instance = new AudioSystem();
@@ -12,6 +13,8 @@ export class AudioSystem {
     private scope = new LifecycleScope();
     private music?: Voice;
     private voices = new Set<Voice>();
+    private voicePool: PooledVoice[] = [];
+    private readonly maxPoolSize = 6;
     private limit = 16;
     private pendingVoices = 0;
     private channelTokens = new Map<string, number>();
@@ -44,7 +47,7 @@ export class AudioSystem {
     private stopMusicVoice(): void {
         if (!this.music) return;
         const voice = this.music; this.music = undefined;
-        this.cleanupVoice(voice);
+        this.cleanupVoice(voice, false);
     }
     stopBGM(): void { ++this.musicToken; this.stopMusicVoice(); }
     async playSound(path: string, options: { bundle?: string; channel?: string; volume?: number } = {}): Promise<boolean> {
@@ -60,24 +63,38 @@ export class AudioSystem {
         const voice = this.createVoice(root, clip, channel, clamp01((options.volume ?? 1) * this.volume), false);
         this.voices.add(voice);
         try {
-            voice.node.once(AudioSource.EventType.ENDED, () => this.release(voice));
+            voice.node.once(AudioSource.EventType.ENDED, () => this.release(voice, true));
             if (!this.suspended) voice.source.play();
-        } catch (error) { rollbackCleanups(error, 'Sound start rollback failed', [() => this.release(voice)]); }
+        } catch (error) { rollbackCleanups(error, 'Sound start rollback failed', [() => this.release(voice, false)]); }
         return true;
         } finally { if (generation === this.generation && sfxToken === this.sfxToken) this.pendingVoices--; }
     }
     playUISound(path: string, bundle?: string): Promise<boolean> { return this.playSound(path, { bundle, channel: 'ui' }); }
-    private release(voice: Voice): void {
+    private release(voice: Voice, recycle = false): void {
         if (!this.voices.delete(voice)) return;
-        this.cleanupVoice(voice);
+        this.cleanupVoice(voice, recycle);
+    }
+    private acquirePooledVoice(): PooledVoice | undefined {
+        while (this.voicePool.length > 0) {
+            const slot = this.voicePool.pop()!;
+            if (isValid(slot.node, true) && isValid(slot.source, true) && slot.source.node === slot.node) return slot;
+            if (isValid(slot.node, true)) slot.node.destroy();
+        }
+        return undefined;
     }
     private createVoice(root: Node, clip: ResourceHandle<AudioClip>, channel: string, volume: number, loop: boolean): Voice {
         let node: Node | undefined, source: AudioSource | undefined;
         try {
-            node = new Node(loop ? 'Music' : 'Voice'); node.setParent(root);
-            source = node.addComponent(AudioSource); source.clip = clip.value;
+            const pooled = !loop ? this.acquirePooledVoice() : undefined;
+            if (pooled) {
+                node = pooled.node; source = pooled.source;
+            } else {
+                node = new Node(loop ? 'Music' : 'Voice'); node.setParent(root);
+                source = node.addComponent(AudioSource);
+            }
+            source.clip = clip.value;
             source.loop = loop; source.volume = volume;
-            return { node, source, clip, channel };
+            return { node, source, clip, channel, loop };
         } catch (error) {
             rollbackCleanups(error, 'Audio construction rollback failed', [
                 () => { if (source && isValid(source, true)) source.stop(); },
@@ -86,11 +103,18 @@ export class AudioSystem {
             ]);
         }
     }
-    private cleanupVoice(voice: Voice): void {
+    private cleanupVoice(voice: Voice, recycle: boolean): void {
+        const canRecycle = recycle && !voice.loop && !!this.root && isValid(this.root) && this.voicePool.length < this.maxPoolSize;
         runCleanups('Audio voice cleanup failed', [
             () => { if (isValid(voice.source, true)) voice.source.stop(); },
             () => { if (isValid(voice.source, true)) voice.source.clip = null; },
-            () => { if (isValid(voice.node, true)) voice.node.destroy(); },
+            () => {
+                if (canRecycle && isValid(voice.node, true) && isValid(voice.source, true) && voice.source.node === voice.node) {
+                    this.voicePool.push({ node: voice.node, source: voice.source });
+                } else if (isValid(voice.node, true)) {
+                    voice.node.destroy();
+                }
+            },
             () => voice.clip.release(),
         ]);
     }
@@ -119,21 +143,23 @@ export class AudioSystem {
     }
     stopChannel(channel: string): void {
         this.channelTokens.set(channel, (this.channelTokens.get(channel) ?? 0) + 1);
-        runCleanups('Audio channel cleanup failed', Array.from(this.voices).filter(voice => voice.channel === channel).map(voice => () => this.release(voice)));
+        runCleanups('Audio channel cleanup failed', Array.from(this.voices).filter(voice => voice.channel === channel).map(voice => () => this.release(voice, false)));
     }
     stopAllSfx(): void {
         ++this.sfxToken;
         this.pendingVoices = 0;
-        runCleanups('Sound collection cleanup failed', Array.from(this.voices).map(voice => () => this.release(voice)));
+        runCleanups('Sound collection cleanup failed', Array.from(this.voices).map(voice => () => this.release(voice, false)));
     }
     dispose(): void {
-        const music = this.music, voices = Array.from(this.voices), scope = this.scope;
+        const music = this.music, voices = Array.from(this.voices), pooled = this.voicePool.splice(0), scope = this.scope;
         this.music = undefined; this.voices.clear(); this.root = undefined;
         this.channelTokens.clear();
         ++this.musicToken; ++this.generation; this.pendingVoices = 0; this.suspended = false;
         runCleanups('Audio system cleanup failed', [
-            () => { if (music) this.cleanupVoice(music); },
-            ...voices.map(voice => () => this.cleanupVoice(voice)), () => scope.dispose(),
+            () => { if (music) this.cleanupVoice(music, false); },
+            ...voices.map(voice => () => this.cleanupVoice(voice, false)),
+            ...pooled.map(slot => () => { if (isValid(slot.node, true)) slot.node.destroy(); }),
+            () => scope.dispose(),
         ]);
     }
 }

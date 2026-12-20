@@ -25,4 +25,5 @@ export type GameCommand =
     | { readonly kind: 'restart'; readonly sessionId: string };
 
 export type RejectReason = SelectionRejection | 'stale-session' | 'busy'
+    | 'daily-tool-exhausted'
     | 'no-magnet-match' | 'empty-magnet-buffer' | 'empty-buffer' | 'no-table-space' | 'no-back-tile' | 'shuffle-unavailable';

@@ -12,7 +12,7 @@ export interface RevivalPorts {
     balance?: () => RevivalBalance | null;
     showAd(): Promise<{ status: RevivalAdStatus }>;
 }
-export type RevivalResult = 'revived-resources' | 'revived-ad' | 'busy' | 'stale'
+export type RevivalResult = 'revived-resources' | 'revived-ad' | 'revived-paid-ad' | 'busy' | 'stale' | 'insufficient-resources'
     | 'unavailable' | 'save-failed' | 'refund-failed' | 'rejected' | 'canceled' | 'failed' | 'unsupported';
 
 export class RevivalFlow {
@@ -31,20 +31,26 @@ export class RevivalFlow {
         if (this.active) { this.balanceValue = Object.freeze({ ...value }); this.locked=false; }
     }
 
-    async attempt(target: RevivalTarget): Promise<RevivalResult> {
+    async attempt(target: RevivalTarget, payment: 'standard' | 'ad-and-resources' = 'standard'): Promise<RevivalResult> {
         if (this.pending) return 'busy';
         if (!this.active || !target.isCurrent()) return 'stale';
         if (!this.balance) return 'unavailable';
+        const paidAd = payment === 'ad-and-resources';
+        if (paidAd && !this.usesResources) return 'insufficient-resources';
         this.pending = true;
         try {
-            if (!this.usesResources) {
+            if (paidAd || !this.usesResources) {
                 let ad: { status: RevivalAdStatus };
                 try { ad = await this.ports.showAd(); } catch { return 'failed'; }
                 if (!this.active || !target.isCurrent()) return 'stale';
                 if (ad.status !== 'completed') return ad.status === 'requested' ? 'failed' : ad.status;
-                try { return target.commit() ? 'revived-ad' : 'rejected'; } catch { return 'rejected'; }
+                if (!paidAd) {
+                    try { return target.commit() ? 'revived-ad' : 'rejected'; } catch { return 'rejected'; }
+                }
             }
-            const before = this.balance!;
+            const before = this.balance;
+            if (!before) return 'unavailable';
+            if (before.stars < 1 || before.energy < 1) return 'insufficient-resources';
             const charged = Object.freeze({ stars: before.stars - 1, energy: before.energy - 1 });
             // 先保存单笔1+1，再提交同一次失败；拒绝/换局时退回完整原余额。
             try { await this.ports.save(charged, before); } catch { return 'save-failed'; }
@@ -52,7 +58,10 @@ export class RevivalFlow {
             try {
                 if (this.active && target.isCurrent()) result = target.commit() ? 'revived-resources' : 'rejected';
             } catch { result = 'rejected'; }
-            if (result === 'revived-resources') { this.balanceValue = charged; return result; }
+            if (result === 'revived-resources') {
+                this.balanceValue = charged;
+                return paidAd ? 'revived-paid-ad' : result;
+            }
             try { await this.ports.save(before, charged); } catch {
                 // 避免按旧余额再次消费；必须重新载入/修复存档后才能继续资源路径。
                 this.balanceValue = null;

@@ -151,10 +151,7 @@ export function enumerateCandidates(position: RulesPosition): readonly MatchCand
         for (let secondIndex = index + 1; secondIndex < position.bufferIds.length; secondIndex++) {
             const second = requireBufferBlock(blockById, position.bufferIds[secondIndex], secondIndex);
             const candidate = buildTwoBlockCandidate(position, block, second, index, secondIndex);
-            // 仅吃要求相邻整块；碰、杠和将可以跨过其他牌，保留唯一候选比较器。
-            if (candidate && (candidate.kind !== 'chi' || secondIndex === index + 1)) {
-                candidates.push(candidate);
-            }
+            if (candidate) candidates.push(candidate);
         }
     }
     return candidates;

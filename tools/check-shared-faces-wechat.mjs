@@ -1,0 +1,26 @@
+/** 实际微信渲染网格UV/材质、2D Sprite与选牌牌值联合验证，隔离夹具不改云次数。 */
+import fs from'node:fs';import path from'node:path';import{spawnSync}from'node:child_process';
+const project=path.resolve(process.argv[2]??'temp/face-title-sync-20261212/wechat-project'),out=path.resolve('temp/face-title-sync-20261212');
+const source=async function(){
+ const g=GameGlobal.__gameContextWindow,c=await g.System.import('cc'),mod=n=>g.System.import('chunks:///_virtual/'+n+'.ts'),boot=c.director.getScene()?.getComponentsInChildren(c.Component).find(x=>x.session&&x.functionalPages);
+ if(!boot?.functionalPages.home)return{ready:false};const fp=boot.functionalPages;if(!boot.boardArt){fp.showHome();await fp.host.start();fp.showHome();}
+ const {ALL_CARDS,cardKey}=await mod('CardTypes'),{MahjongModels}=await mod('MahjongModels'),{HudTileFaces,MahjongUiTile}=await mod('MahjongUiTile'),{GameSession}=await mod('GameSession'),{generateDailyLevel}=await mod('DailyConfig');
+ const art=boot.boardArt,before=JSON.stringify(boot.session.position),counts=MahjongModels.counts(),root=new c.Node('SharedFacesIsolated');root.active=false;c.director.getScene().addChild(root);let models,faces,vertices=0,renderers=0,selections=0;
+ if(art.faceStyle!=='legacy38'||art.uiStyle!=='legacy38'||art.faceRects!==art.glyphRects)throw Error('两套牌面仍混用');
+ try{
+  models=new MahjongModels(art);faces=new HudTileFaces(art.faces,true,false,art.faceRects);
+  for(const card of ALL_CARDS){const key=cardKey(card),frame=faces.get(key),r=art.glyphRects.get(key),mesh=models.variantMeshes.get(key),p=mesh.readAttribute(0,c.gfx.AttributeName.ATTR_POSITION),uv=mesh.readAttribute(0,c.gfx.AttributeName.ATTR_TEX_COORD),indices=Array.from(new Set(Array.from(mesh.readIndices(0))));
+   if(frame.texture!==art.glyphTexture||frame.rect.x!==r.x||frame.rect.y!==r.y||frame.rect.width!==r.w||frame.rect.height!==r.h)throw Error('2D/3D不是同一牌字 '+key);
+   for(const i of indices){const u=(r.x+(p[i*3]/.028+.5)*r.w)/frame.texture.width,v=(r.y+(p[i*3+2]/.038+.5)*r.h)/frame.texture.height;if(Math.abs(uv[i*2]-u)>1e-6||Math.abs(uv[i*2+1]-v)>1e-6)throw Error('3D实际UV错位 '+key);vertices++;}
+   const single=models.createCard(root,card),joined=models.createJoined(root,[card,card]);for(const face of[single.faceBody,...joined.faceBodies]){if(face.mesh!==mesh||face.getSharedMaterial(0).getProperty('mainTexture')!==frame.texture)throw Error('实际模型没有使用统一牌面 '+key);renderers++;}
+   const n=new c.Node('Ui-'+key);root.addChild(n);n.addComponent(c.UITransform);const tile=n.addComponent(MahjongUiTile);tile.body=n.addComponent(c.Graphics);const face=new c.Node('Face');n.addChild(face);face.addComponent(c.UITransform);tile.face=face.addComponent(c.Sprite);tile.setCard(card,faces);if(tile.face.spriteFrame!==frame)throw Error('UI牌值被替换 '+key);
+  }
+  // 正式Session按牌块ID选择；二条从桌面进入底槽仍为二条，不改牌/不做图片索引推断。
+  for(const rank of[1,2,3,4,5,6,7,8,9]){let checked=false;for(let seed=1;seed<=40&&!checked;seed++){const generated=generateDailyLevel(seed),session=new GameSession({level:generated.level,mode:'daily',roundId:'isolated-face',nextSessionId:()=> 'face-'+rank+'-'+seed});try{const target=session.getSnapshot().board.find(b=>b.selectable&&b.definition.cards.length===1&&cardKey(b.definition.cards[0])==='tiao:'+rank);if(!target)continue;const result=session.dispatch({kind:'select',sessionId:session.getSnapshot().sessionId,blockId:target.definition.id}),buffer=session.getSnapshot().buffer.find(b=>b.blockId===target.definition.id);if(!result.accepted||!buffer||cardKey(buffer.cards[0])!=='tiao:'+rank)throw Error('选牌前后条牌值改变 '+rank);selections++;checked=true;}finally{session.dispose();}}if(!checked)throw Error('未覆盖条牌入槽 '+rank);}
+  const s=boot.session.getSnapshot(),view=boot.skyView;try{view.renderBuffer({...s,buffer:[4,4,2].map((rank,i)=>({blockId:'isolated-'+i,cards:[{suit:'tiao',rank}],startSlot:i,slotCount:1}))});for(let i=0;i<3;i++)if(view.blocks[i].tiles[0].face.spriteFrame!==view.faces.get('tiao:'+ [4,4,2][i]))throw Error('442底槽实际组件绑定错误');}finally{view.renderBuffer(s);}
+ }finally{root.removeFromParent();root.destroy();faces?.dispose();models?.dispose();}
+ const after=MahjongModels.counts();if(after.liveMeshes!==counts.liveMeshes||after.liveMaterials!==counts.liveMaterials)throw Error('验证资源泄漏');if(JSON.stringify(boot.session.position)!==before)throw Error('玩家牌局被修改');
+ return{ready:true,faces:38,sameTextureAndRect:true,actualMeshUVVertices:vertices,actualModelRenderers:renderers,bambooSelectionsUnchanged:selections,buffer442Correct:true,liveMeshDelta:after.liveMeshes-counts.liveMeshes,liveMaterialDelta:after.liveMaterials-counts.liveMaterials,playerUnchanged:true};
+};
+let result;for(let i=0;i<8;i++){const p=spawnSync('wechatide',['-c','Codex','automation_evaluate','--project',project,'--fn-source',source.toString()],{encoding:'utf8',timeout:65000});fs.writeFileSync(out+'/shared-faces-native-'+i+'.json',p.stdout??'');if(p.status!==0)throw Error(p.stderr+p.stdout);const j=JSON.parse(p.stdout.slice(p.stdout.indexOf('{')));if(!j.ok||!j.result?.success)throw Error(JSON.stringify(j));result=j.result.result;if(result?.ready)break;}
+if(!result?.ready)throw Error('Main未就绪');fs.writeFileSync(out+'/shared-faces-result.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result));

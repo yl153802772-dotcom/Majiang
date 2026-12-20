@@ -1,0 +1,17 @@
+/** 美术交付接入验证：原图哈希、逐帧映射、2D/3D居中等比，不运行或修改玩法。 */
+import assert from'node:assert/strict';import fs from'node:fs';import path from'node:path';import crypto from'node:crypto';import{createRequire}from'node:module';import{loadTypeScript}from'./typescript.mjs';
+const require=createRequire(import.meta.url),{ts}=loadTypeScript();require.extensions['.ts']=(m,f)=>m._compile(ts.transpileModule(fs.readFileSync(f,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,f);
+const {MAHJONG_ART42_RECTS,MAHJONG_CARD_ART_IDS,face42Geometry,face42UiSize,face42Rect}=require('../assets/Game/Presentation/Table3D/MahjongFaceLayout.ts'),{ALL_CARDS,cardKey}=require('../assets/Game/Domain/CardTypes.ts');
+const out='temp/face42-centering-20261211',manifest=JSON.parse(fs.readFileSync(out+'/delivery/manifest.json')),sha=b=>crypto.createHash('sha256').update(b).digest('hex');
+assert.equal(manifest.tiles.length,42);assert.equal(Object.keys(MAHJONG_ART42_RECTS).length,42);assert.equal(Object.keys(MAHJONG_CARD_ART_IDS).length,38);assert.equal(ALL_CARDS.length,38);
+for(const tile of manifest.tiles){const r=MAHJONG_ART42_RECTS[tile.id];assert.deepEqual([r.x,r.y,r.w,r.h],tile.atlasRect);assert.equal(r.w,128);assert.equal(r.h,160);assert.ok(r.x>=0&&r.x+r.w<=1024&&r.y>=0&&r.y+r.h<=1024);assert.deepEqual(tile.anchor,[.5,.5]);}
+const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-10,`${a} != ${b}`);let meshes=0,uiSizes=0;
+for(const card of ALL_CARDS){const key=cardKey(card),r=face42Rect(key),g=face42Geometry(key);assert.equal(g.positions.length,12);near(g.positions[0]+g.positions[3],0);near(g.positions[2]+g.positions[8],0);near((g.positions[3]-g.positions[0])/(g.positions[8]-g.positions[2]),128/160);near((g.uvs[0]+g.uvs[2])/2,(r.x+64)/1024);near((g.uvs[1]+g.uvs[5])/2,(r.y+80)/1024);assert.ok(g.uvs.every(v=>v>=0&&v<=1));
+ const [a,b,c]=g.indices;const ax=g.positions[b*3]-g.positions[a*3],az=g.positions[b*3+2]-g.positions[a*3+2],bx=g.positions[c*3]-g.positions[a*3],bz=g.positions[c*3+2]-g.positions[a*3+2];assert.ok(az*bx-ax*bz>0,'字面朝向必须和牌壳正面一致');meshes++;
+ for(const [w,h]of[[64,82],[86,104],[18,26],[92,120],[52,68]]){const s=face42UiSize(w,h);assert.ok(s.width<=w&&s.height<=h);near(s.width/s.height,128/160);uiSizes++;}
+}
+assert.deepEqual(['feng:1','feng:2','feng:3','feng:4'].map(k=>MAHJONG_CARD_ART_IDS[k]),['wind_east','wind_south','wind_west','wind_north']);assert.deepEqual(['hua:1','hua:2','hua:3','hua:4'].map(k=>MAHJONG_CARD_ART_IDS[k]),['flower_plum','flower_orchid','flower_bamboo','flower_chrysanthemum']);assert.deepEqual(['jian:1','jian:2','jian:3'].map(k=>MAHJONG_CARD_ART_IDS[k]),['dragon_red','dragon_green','dragon_white']);
+const assets={};for(const name of['mahjong_faces','mahjong_glyphs']){const bytes=fs.readFileSync('assets/GameArt3D/MahjongV2/textures/atlases/'+name+'.png'),source=fs.readFileSync(out+'/delivery/atlas/'+name+'.png');assert.equal(sha(bytes),sha(source));assets[name]={sha256:sha(bytes),bytes:bytes.length};}
+const baseline=JSON.parse(fs.readFileSync(out+'/rule-baseline.json'));for(const[p,h]of Object.entries(baseline))assert.equal(sha(fs.readFileSync(p)),h,'本批不能改玩法：'+p);
+assert.throws(()=>face42Rect('feng:5'));assert.throws(()=>face42Rect('season:1'),'备用素材不自动成为玩法枚举');
+const result={frames:42,activeCards:38,reservedSeasons:4,centeredMeshes:meshes,aspectChecks:uiSizes,artPixelsUnmodified:true,rulesUnchanged:true,assets};fs.writeFileSync(out+'/layout-result.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result));

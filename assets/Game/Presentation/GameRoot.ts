@@ -80,6 +80,7 @@ function rejectText(reason: RejectReason): string {
     if (reason === 'empty-buffer') return '底槽没有可移出的牌';
     if (reason === 'no-table-space') return '桌面没有可放置的位置';
     if (reason === 'no-back-tile') return '没有可翻面的背面单牌';
+    if (reason === 'daily-tool-exhausted') return '本局该道具的使用次数已用完';
     if (reason === 'shuffle-unavailable') return '未生成可完整消除的牌局，原牌桌已保留';
     return '该牌不在桌面';
 }
@@ -131,10 +132,11 @@ export class GameRoot {
     private lastCollisionCount=0;
     private comboFx: Awaited<ReturnType<typeof mountMahjongComboFx>> | null = null;
     private readonly comboMeldTarget: GameRootOptions['comboMeldTarget'];
-    private comboLoading = false;
+    private comboScope?: LifecycleScope;
     private settlements:MahjongSettlement[]=[];
     private get settlement():MahjongSettlement|null{return this.settlements[0]??null;}
     private get readyForInput():boolean{return this.boardView.canSelect??!this.boardView.isOpening;}
+    get isBusyMotion():boolean{return this.boardView.isOpening||this.boardView.isFlying||this.settlements.length>0||!!this.comboFx?.fx.isPlaying;}
     private readonly meldLanding:GameRootOptions['meldLanding'];
     private readonly resetMeldLanding:GameRootOptions['resetMeldLanding'];
     private clockAt:number|null=null;
@@ -235,27 +237,32 @@ export class GameRoot {
 
     /** 中文注释：装饰失败保留旧提示；迟到加载由场景scope回滚，绝不复播历史事件。 */
     async loadComboFx(art: MahjongArt): Promise<void> {
-        if(this.disposed||this.comboLoading||this.comboFx)return;
-        this.comboLoading=true;
+        if(this.disposed||this.comboScope)return;
+        const scope=this.comboScope=this.lifetime.child();
         try {
-            // 同场景保留关键短音句柄，首次特效也不在撞牌拍点临时发起远程加载。
-            const [mounted, audio]=await Promise.all([mountMahjongComboFx(this.contentRoot,art,this.lifetime),
+            // 在发牌期间准备特效和短音，离局时一起释放。
+            const [mounted, audio]=await Promise.all([mountMahjongComboFx(this.contentRoot,art,scope),
                 Promise.allSettled([GameAudioCue.VoiceChi,GameAudioCue.VoicePeng,GameAudioCue.VoiceGang,
                     GameAudioCue.VoiceHu,GameAudioCue.TileCollision].map(cue=>
-                    ResManager.Instance.acquire(cue,AudioClip,{bundle:GAME_AUDIO_BUNDLE,scope:this.lifetime,timeoutMs:15000}))) ]);
-            if(!this.disposed)audio.forEach(result=>{if(result.status==='rejected')console.warn('[COMBO-FX] audio warmup unavailable',result.reason);});
-            if(this.disposed){mounted.dispose();return;}
+                    ResManager.Instance.acquire(cue,AudioClip,{bundle:GAME_AUDIO_BUNDLE,scope,timeoutMs:15000,evictWhenUnused:true}))) ]);
+            if(!scope.isActive)return;
+            audio.forEach(result=>{if(result.status==='rejected')console.warn('[COMBO-FX] audio warmup unavailable',result.reason);});
             this.comboFx=mounted;
             mounted.fx.onContact=()=>{if(this.mounted&&!this.disposed&&!this.paused)GameAudio.Instance.comboCollision();};
             mounted.node.setSiblingIndex(this.contentRoot.children.indexOf(this.resultView.node));
             mounted.bridge.setSession(this.currentSessionId);
             mounted.bridge.setPaused(this.paused);
         } catch(error) {
-            if(!this.disposed)console.error('[COMBO-FX] Optional art unavailable; keeping fallback',error);
-        } finally {this.comboLoading=false;}
+            if(!scope.isActive)return;
+            this.comboFx=null;
+            this.comboScope=undefined;
+            try { scope.dispose(); }
+            catch(cleanup){ console.error('[COMBO-FX] Optional art cleanup failed',cleanup); }
+            console.error('[COMBO-FX] Optional art unavailable; keeping fallback',error);
+        }
     }
 
-    mount(session: GameSession, scope: SceneScopeLike): void {
+    mount(session: GameSession, scope: SceneScopeLike, renderInitialSnapshot = true): void {
         if (this.disposed) throw new Error('GameRoot is disposed');
         if (this.mounted) throw new Error('GameRoot already mounted');
         try {
@@ -266,9 +273,10 @@ export class GameRoot {
             this.lifetime.add(unsubscribe);
             scope.add(() => this.unmount());
             if (this.disposed) throw new Error('Scene scope is already disposed');
-            this.currentSnapshot = session.getSnapshot();
+            const initial = session.getSnapshot();
+            this.currentSnapshot = renderInitialSnapshot ? initial : null;
             this.audioPrompts.reset();
-            this.currentSessionId = this.currentSnapshot.sessionId;
+            this.currentSessionId = initial.sessionId;
             this.comboFx?.bridge.setSession(this.currentSessionId);
             this.touchPerformance.reset(this.currentSessionId);
             view.on('canvas-resize', this.resizeHandler);
@@ -276,8 +284,8 @@ export class GameRoot {
             if (this.viewportService) this.lifetime.add(this.viewportService.subscribe(() => this.refreshViewport()));
             if (this.pauses) this.lifetime.add(this.pauses.subscribe(state => { if (state.paused) this.pause(); else this.resume(); }));
             this.refreshViewport();
-            this.renderSnapshot(this.currentSnapshot);
-            if (this.pauses?.isPaused) this.pause(); else this.input.setEnabled(this.readyForInput);
+            if (this.currentSnapshot) this.renderSnapshot(this.currentSnapshot);
+            if (this.pauses?.isPaused) this.pause(); else this.input.setEnabled(!!this.currentSnapshot && this.readyForInput);
         } catch (error) {
             this.unmount();
             throw error;
@@ -580,12 +588,37 @@ export class GameRoot {
 
     leaveFailedRound(): void {
         if (this.currentSnapshot?.terminal?.outcome !== 'Lost') return;
+        this.clearRoundPresentation();
+    }
+
+    leaveDailyRound(roundId: string): void {
+        if (this.currentSnapshot?.mode !== 'daily' || this.currentSnapshot.roundId !== roundId) return;
+        this.clearRoundPresentation();
+        this.releaseComboFx();
+    }
+
+    releaseComboFx(): void {
+        const scope=this.comboScope;
+        this.comboScope=undefined;
+        this.comboFx=null;
+        try { scope?.dispose(); }
+        catch(error){ console.error('[COMBO-FX] Round cleanup failed',error); }
+    }
+
+    private clearRoundPresentation(): void {
+        this.input.cancelGesture();
         this.input.setEnabled(false);
+        this.clockAt=null;
+        this.roundStarted=false;
+        this.audioPrompts.reset();
         this.clearResultTimer();
         this.resultView.hide();
         this.effects.cancelSession(this.currentSessionId);
         this.comboFx?.fx.cancelAll();
         this.boardView.clearRound();
+        this.flyingId=null;
+        this.settlements=[];
+        this.resetMeldLanding?.();
         this.currentSnapshot = null;
     }
 

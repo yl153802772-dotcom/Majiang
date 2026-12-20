@@ -28,6 +28,12 @@ const result = spawnSync(process.env.MAJING_CREATOR ?? '/Applications/Cocos/Crea
     ['--project', root, '--build', 'configPath=' + configFile], { cwd: root, stdio: 'inherit' });
 // Creator 的 CLI 可能以 36 结束；仍须有实际产物并通过后面的完整性与体积检查。
 if (![0,36].includes(result.status) || !fs.existsSync(path.join(destination, 'game.json'))) throw new Error('Creator 构建失败：' + result.status);
+// 同步开启 iOS 高性能+模式（微信 >= 8.0.45 生效，低版本自动回退至高性能模式），降低渲染显存占用。
+const gameJsonFile = path.join(destination, 'game.json');
+const gameJson = JSON.parse(fs.readFileSync(gameJsonFile, 'utf8'));
+gameJson.iOSHighPerformance = true;
+gameJson['iOSHighPerformance+'] = true;
+fs.writeFileSync(gameJsonFile, JSON.stringify(gameJson, null, 4));
 const homeAtlas = repackWechatHomeAtlas(destination);
 console.log(`大厅图集无损重压 ${homeAtlas.before} → ${homeAtlas.after} 字节`);
 // Creator 自带首屏进度条固定在 NDC y=-0.8，刘海屏和不同长宽比下会偏移。

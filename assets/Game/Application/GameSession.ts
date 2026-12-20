@@ -26,7 +26,8 @@ import type {
 } from '../Domain/GameState';
 import { chooseCandidate, enumerateCandidates } from '../Domain/CombinationResolver';
 import { applyCombination, selectPairCleanupTargets } from '../Domain/HandResolver';
-import { canSelect } from '../Domain/BoardRules';
+import { canSelect, inheritBoardExposure } from '../Domain/BoardRules';
+import type { MahjongPilePose } from '../Domain/MahjongGeometry';
 import { canVirtualInsert, evaluateTerminal } from '../Domain/TerminalRules';
 import { calculateFan, selectUltimateTargets } from '../Domain/UltimateResolver';
 import { planEndgame, planResidualRepair, settleUltimate, isSafeWinningPair } from '../Domain/EndgamePlanner';
@@ -73,6 +74,8 @@ export interface SessionOptions {
 
 /** 给0.4秒铺桌及帧渲染留出余量；超时保持原桌，交由道具权限层退还库存。 */
 export const SHUFFLE_PLANNING_BUDGET_MS = 2100;
+
+const DAILY_TOOL_LIMITS = Object.freeze({ magnet: 2, remove: 2, shuffle: 2, flip: 2 });
 
 export interface AcceptedCommand {
     readonly accepted: true;
@@ -130,6 +133,17 @@ function copyPlacement(placement: Placement): Placement {
         ...(placement.pile?{pile:{...placement.pile,...(placement.pile.rotation?{rotation:[placement.pile.rotation[0],placement.pile.rotation[1],placement.pile.rotation[2],placement.pile.rotation[3]] as const}:{})}}:{}),
         ...(placement.coveredBy!==undefined?{coveredBy:Array.from(placement.coveredBy)}:{}),
     };
+}
+
+function samePilePose(previous: MahjongPilePose | undefined, next: MahjongPilePose): boolean {
+    if (previous === next) return true;
+    if (!previous || !Object.is(previous.x, next.x) || !Object.is(previous.y, next.y)
+        || !Object.is(previous.depth, next.depth) || !Object.is(previous.angle, next.angle)
+        || !Object.is(previous.tilt, next.tilt) || !Object.is(previous.width, next.width)
+        || previous.joined !== next.joined || ('joined' in previous) !== ('joined' in next)) return false;
+    const a = previous.rotation, b = next.rotation;
+    return a && b ? a.every((value, index) => Object.is(value, b[index]))
+        : a === b && ('rotation' in previous) === ('rotation' in next);
 }
 
 function copyMeld(meld: MeldRecord): MeldRecord {
@@ -252,7 +266,7 @@ function recomputeGroups(position: RulesPosition): RulesPosition {
     };
 }
 
-function beginSelect(position: RulesPosition, blockId: BlockID, bufferIndex = position.bufferIds.length): RulesPosition {
+function beginSelect(position: RulesPosition, blockId: BlockID): RulesPosition {
     const enterOrder = maxEnterOrder(position) + 1;
     const blocks = position.blocks.map(block => block.definition.id === blockId
         ? { ...block, location: 'buffer' as const, enterOrder }
@@ -260,7 +274,7 @@ function beginSelect(position: RulesPosition, blockId: BlockID, bufferIndex = po
     return recomputeGroups({
         ...position,
         blocks,
-        bufferIds: position.bufferIds.slice(0, bufferIndex).concat(blockId, position.bufferIds.slice(bufferIndex)),
+        bufferIds: position.bufferIds.concat(blockId),
     });
 }
 
@@ -294,8 +308,7 @@ function transientMeld(candidate: MatchCandidate, tag: string): MeldRecord {
     };
 }
 
-function eventDisabledReason(position: RulesPosition, blockId: BlockID): 'blocked' | 'locked' | 'terminal' | null {
-    const probe = canSelect(position, blockId);
+function eventDisabledReason(probe: SelectionProbe): 'blocked' | 'locked' | 'terminal' | null {
     if (probe.legal) return null;
     if (probe.reason === 'blocked' || probe.reason === 'locked' || probe.reason === 'terminal') return probe.reason;
     return 'blocked';
@@ -407,6 +420,7 @@ export class GameSession {
             }
             if (command.kind === 'use-tool') {
                 if (this.position.phase === 'Lost' || this.position.phase === 'Won') return this.reject('terminal');
+                if (this.snapshot.dailyToolRemaining?.[command.tool] === 0) return this.reject('daily-tool-exhausted');
                 const position = command.movingFrame ? this.positionWithFrame(command.movingFrame) : this.position;
                 return position ? this.useTool(command.tool, position) : this.reject('busy');
             }
@@ -508,14 +522,24 @@ export class GameSession {
     private positionWithFrame(frame:BoardPoseFrame):RulesPosition|null {
         if(frame.baseRevision!==this.revision)return null;
         const board=this.position.blocks.filter(b=>b.location==='board');
-        if(frame.tiles.length!==board.length||new Set(frame.tiles.map(t=>t.id)).size!==board.length)return null;
+        if(frame.tiles.length!==board.length)return null;
         const poses=new Map(frame.tiles.map(t=>[t.id,t.pose]));
+        if(poses.size!==board.length)return null;
+        const changed = new Map<BlockID, Placement>();
         for(const b of board){
             const p=poses.get(b.definition.id);
             if(!p||![p.x,p.y,p.depth,p.angle,p.tilt,p.width].every(Number.isFinite)||p.x< -100||p.x>820||p.y<0||p.y>1280||p.depth< -100||p.depth>4096||p.width!==86)return null;
             if(p.rotation&&(!Array.isArray(p.rotation)||p.rotation.length!==4||!p.rotation.every(Number.isFinite)||Math.abs(p.rotation.reduce((n,v)=>n+v*v,0)-1)>.001))return null;
+            if (!samePilePose(b.placement.pile, p)) changed.set(b.definition.id, copyPlacement({ ...b.placement, pile: p }));
         }
-        return {...this.position,blocks:this.position.blocks.map(b=>b.location==='board'?{...b,placement:copyPlacement({...b.placement,pile:poses.get(b.definition.id)!})}:b)};
+        if (!changed.size) return this.position;
+        const sampled = { ...this.position, blocks: this.position.blocks.map(block => {
+            const placement = changed.get(block.definition.id);
+            return placement ? { ...block, placement } : block;
+        }) };
+        // 落稳同步有自己的最终桌面事务，首轮发牌不需要为尚未发布的姿态预热遮挡。
+        if (!this.awaitingDealPose) inheritBoardExposure(this.position, sampled);
+        return sampled;
     }
 
     private settleLayout(command:Extract<GameCommand,{kind:'settle-layout'}>):CommandResult {
@@ -540,7 +564,7 @@ export class GameSession {
             const byId = new Map(position.blocks.map(block => [block.definition.id, block]));
             const faces = position.bufferIds.flatMap(id => byId.get(id)!.definition.cards);
             const sameBase = new Set(faces.slice(1).filter((card, index) => cardsEqual(card, faces[index])).map(cardKey));
-            let first: { id: BlockID; index: number; priority: number } | undefined;
+            let first: { id: BlockID; priority: number } | undefined;
             let needsSpace = false;
             const exhausted = {};
             let pairWork = 2048;
@@ -552,23 +576,18 @@ export class GameSession {
             for (const block of position.blocks) {
                 const id = block.definition.id;
                 if (block.location !== 'board' || position.logicalLocks.includes(id)) continue;
-                // 默认先试末尾；再试与已有块相邻的插入位，避免前面的吃牌被尾部无关牌隔断。
-                const indices = [position.bufferIds.length, ...position.bufferIds.map((_, index) => index)];
-                for (const index of indices) {
-                    const prospective = beginSelect(position, id, index);
-                    // 不可能参与任何配方的牌不做深搜；只在实际搭配候选上验证将牌安全。
-                    if (!enumerateCandidates(prospective).some(candidate => candidate.blockIds.includes(id))) continue;
-                    const candidate = chooseCandidate(prospective, id, sameBase, acceptPair);
-                    if (!candidate?.blockIds.includes(id)) continue;
-                    if (!canMagnetInsert(position, id).legal) { needsSpace = true; break; }
-                    const heldPair = candidate.kind === 'pair' && candidate.blockIds.some(b => position.bufferIds.includes(b));
-                    const priority = heldPair ? 2 : Number(candidate.kind !== 'chi' && sameBase.has(cardKey(candidate.cards[0])));
-                    if (!first || priority > first.priority) first = { id, index, priority };
-                    break;
-                }
-                if (first?.priority === 2) break;
+                const prospective = beginSelect(position, id);
+                // 不可能参与任何配方的牌不做深搜；只在实际搭配候选上验证将牌安全。
+                if (!enumerateCandidates(prospective).some(candidate => candidate.blockIds.includes(id))) continue;
+                const candidate = chooseCandidate(prospective, id, sameBase, acceptPair);
+                if (!candidate?.blockIds.includes(id)) continue;
+                if (!canMagnetInsert(position, id).legal) { needsSpace = true; continue; }
+                const heldPair = candidate.kind === 'pair' && candidate.blockIds.some(b => position.bufferIds.includes(b));
+                const priority = heldPair ? 2 : Number(candidate.kind !== 'chi' && sameBase.has(cardKey(candidate.cards[0])));
+                if (!first || priority > first.priority) first = { id, priority };
+                if (priority === 2) break;
             }
-            return first ? this.select(first.id, position, sameBase, first.index)
+            return first ? this.select(first.id, position, sameBase)
                 : this.reject(needsSpace ? 'insufficient-space' : 'no-magnet-match');
         }
         if (tool !== 'remove' && tool !== 'flip' && tool !== 'shuffle') throw new Error('Unknown board tool');
@@ -581,7 +600,7 @@ export class GameSession {
             : tool === 'flip' ? 'no-back-tile' : 'shuffle-unavailable');
         assertPositionInvariants(change.next, this.level.ensureSolvableAfterWin ? isSafeWinningPair : undefined);
         const revision = this.revision + 1;
-        const snapshot = this.buildSnapshot(change.next, this.sessionId, revision);
+        const snapshot = this.withDailyToolUsed(this.buildSnapshot(change.next, this.sessionId, revision), tool);
         const event: GameEvent = { kind: 'tool-used', eventId: this.sessionId + ':' + revision + ':1',
             sessionId: this.sessionId, revision, payload: { tool, blockIds: change.blockIds,
                 ...(tool === 'shuffle' ? { clearingRoute: change.clearingRoute } : {}) } };
@@ -636,7 +655,7 @@ export class GameSession {
         return result;
     }
 
-    private select(blockId: BlockID, position: RulesPosition, magnetBase?: ReadonlySet<string>, bufferIndex = position.bufferIds.length): CommandResult {
+    private select(blockId: BlockID, position: RulesPosition, magnetBase?: ReadonlySet<string>): CommandResult {
         // 中文注释：运动采样与选牌同一事务；瞬间接触不挡别处选牌，正式落稳仍严格验交。
         const probe = magnetBase ? canMagnetInsert(position, blockId) : canVirtualInsert(position, blockId);
         if (!probe.legal) return this.reject(probe.reason);
@@ -669,7 +688,7 @@ export class GameSession {
             pushEvent('phase-changed', { from: previous, to: next });
         };
 
-        let working = beginSelect(position, blockId, bufferIndex);
+        let working = beginSelect(position, blockId);
         let pendingNewBlock: BlockID | null = blockId;
         let effectSequence = this.effectSequence;
         let repairChecked = false;
@@ -743,6 +762,7 @@ export class GameSession {
             }
         }
 
+        inheritBoardExposure(position, working);
         const evaluation = evaluateTerminal(working, true, acceptPair);
         if (evaluation.terminal?.outcome === 'Won') {
             working = removeMeldAndPairBlocks(working);
@@ -770,8 +790,7 @@ export class GameSession {
             revision: nextRevision,
             eventId: this.sessionId + ':' + nextRevision + ':1',
             kind: 'block-selected',
-            payload: { blockId, from, finalRegion, virtualInsert,
-                ...(bufferIndex !== position.bufferIds.length ? { bufferIndex } : {}) },
+            payload: { blockId, from, finalRegion, virtualInsert },
         } as GameEvent);
 
         assertPositionInvariants(working, this.level.ensureSolvableAfterWin ? isSafeWinningPair : undefined);
@@ -783,7 +802,8 @@ export class GameSession {
             }
             if(working.phase==='Lost')score=resetArenaCombo(score);
         }
-        const snapshot = this.buildSnapshot(working, this.sessionId, nextRevision,this.moveCount+1,this.level,this.remainingMs,this.context,score);
+        const nextSnapshot = this.buildSnapshot(working, this.sessionId, nextRevision,this.moveCount+1,this.level,this.remainingMs,this.context,score);
+        const snapshot = magnetBase ? this.withDailyToolUsed(nextSnapshot, 'magnet') : nextSnapshot;
         const result = deepFreeze<AcceptedCommand>({
             accepted: true,
             snapshot,
@@ -828,6 +848,11 @@ export class GameSession {
         return { ...base, ...result };
     }
 
+    private withDailyToolUsed(snapshot: GameSnapshot, tool: BoardTool): GameSnapshot {
+        const remaining = snapshot.dailyToolRemaining;
+        return remaining ? { ...snapshot, dailyToolRemaining: { ...remaining, [tool]: remaining[tool] - 1 } } : snapshot;
+    }
+
     private buildSnapshot(position: RulesPosition, sessionId: string, revision: number,moveCount=this.moveCount,level=this.level,remainingMs=this.remainingMs,context=this.context,arenaScore=this.arenaScore,arenaOutcome=this.arenaOutcome,elapsedMs=this.elapsedMs): GameSnapshot {
         const blockById = new Map(position.blocks.map(block => [block.definition.id, block]));
         const boardBlockIds = new Set(position.blocks.filter(block => block.location === 'board').map(block => block.definition.id));
@@ -839,7 +864,8 @@ export class GameSession {
             .filter(block => block.location === 'board')
             .sort((a, b) => a.definition.id < b.definition.id ? -1 : a.definition.id > b.definition.id ? 1 : 0)
             .map(block => {
-                const selectable = canSelect(position, block.definition.id).legal;
+                const probe = canSelect(position, block.definition.id);
+                const selectable = probe.legal;
                 const concealed = concealedOnBoard(position, block, level.concealedBlocks);
                 let highlight: BoardBlockSnapshot['highlight'] = 'none';
                 if (selectable && !concealed) {
@@ -861,7 +887,7 @@ export class GameSession {
                     concealed,
                     placement: copyPlacement(block.placement),
                     selectable,
-                    disabledReason: eventDisabledReason(position, block.definition.id),
+                    disabledReason: eventDisabledReason(probe),
                     highlight,
                 };
             });
@@ -908,6 +934,9 @@ export class GameSession {
             arenaScore,arenaOutcome,
             elapsedSeconds:Math.floor(elapsedMs/1000),
             mode: context.mode,
+            ...(context.mode === 'daily' ? {
+                dailyToolRemaining: (sessionId === this.sessionId ? this.snapshot?.dailyToolRemaining : undefined) ?? DAILY_TOOL_LIMITS,
+            } : {}),
             roundId: context.roundId,
             roundSeconds: context.roundSeconds,
             sessionId,

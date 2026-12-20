@@ -29,7 +29,7 @@ export class SkyWhiteModal extends UIBase {
         const render = (): void => {
             title.string = this.data?.kind === 'help' ? '玩法帮助' : '游戏暂停';
             rules.string = this.data?.kind === 'help'
-                ? '吃牌的两块须在底槽相邻，碰杠可隔位。\n四副听牌，相同双块或两单块作将。\n清空桌面与底槽即可通关。'
+                ? '单牌和联牌组成同花色连续三张即可吃，支持隔位。\n四副听牌，相同双块或两单块作将。\n清空桌面与底槽即可通关。'
                 : '游戏已暂停\n返回首页将结束本局进度';
         };
         this.renderContent = render;

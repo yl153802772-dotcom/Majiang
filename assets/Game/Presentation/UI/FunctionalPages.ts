@@ -65,6 +65,7 @@ interface OpenModal {
     transitioning?: boolean;
     failureSessionId?: string;
     failureRevision?: number;
+    normalRevivalPrompt?: FailurePresentation;
     mascot?: ChallengeMascotPlayback;
     arenaInfo?: 'rules' | 'energy';
     energySignature?: string;
@@ -76,6 +77,7 @@ interface OpenModal {
 interface FailurePresentation {
     snapshot: GameSnapshot;
     showFallback: () => void;
+    showFinalFailure?: boolean;
     retry?:boolean;
     entryFromLobby?:boolean;
     targetAttemptId?:string;
@@ -105,6 +107,8 @@ interface PageHost {
     onToolStockChanged: () => void;
     onNormalStarReward: (sessionId: string, text: string) => void;
     leaveFailedRound: () => void;
+    leaveDailyRound: (roundId:string) => void;
+    releaseTableEffects: () => void;
     setTableVisible: (visible: boolean) => void;
     showToast: (message: string) => void;
 }
@@ -204,7 +208,7 @@ export class FunctionalPages {
     private dailyEntryAge=0;
     private dailyEntering=false;
     private dailyOpening=false;
-    private dailyResult?:Node;
+    private dailyResult?:{scope:LifecycleScope; onAction(action:string):void; mascot?:ChallengeMascotPlayback};
     private activeDaily?:DailyTicket;
     private dailyToolClaimPending=false;
     private dailyToolCount?:Label;
@@ -362,7 +366,9 @@ export class FunctionalPages {
 
     private showHome(): void {
         if (!this.home || !this.scope.isActive) return;
-        this.dailyResult?.removeFromParent();this.dailyResult?.destroy();this.dailyResult=undefined;
+        const dailyResult=this.dailyResult;
+        this.dailyResult=undefined;
+        dailyResult?.scope.dispose();
         this.dailyRanking?.dispose();this.dailyRanking=undefined;
         this.dailyLobby?.dispose();this.dailyLobby=undefined;
         if(this.dailyBackground)this.dailyBackground.active=false;
@@ -521,12 +527,18 @@ export class FunctionalPages {
             return;
         }
         // 失败页可播放角色动画；广告和切后台时连同角色动画一起暂停。
-        if (modal?.mascot && !reasons.includes('background') && !reasons.some(reason => reason.startsWith('reward-ad:'))) modal.mascot.tick(dt);
+        if (!reasons.includes('background') && !reasons.some(reason => reason.startsWith('reward-ad:'))) {
+            modal?.mascot?.tick(dt);
+            this.dailyResult?.mascot?.tick(dt);
+        }
     }
 
     private updateWalletDisplay(balance = this.revival.balance): void {
         if (!this.scope.isActive || !balance) return;
         this.host.onBalanceChanged(balance);
+        const modal = this.modal;
+        if (modal?.id === 'failure' && modal.page && !modal.transitioning && !modal.arenaRetry
+            && this.host.snapshot().mode === 'normal') this.configureRevival(modal.page, this.host.snapshot());
     }
 
     private get hasRevivalAd(): boolean {
@@ -573,7 +585,13 @@ export class FunctionalPages {
 
     requestTool(tool:BoardTool):void {
         const snapshot = this.host.snapshot();
-        if (!this.scope.isActive || this.homePause || this.modal || snapshot.terminal || this.toolUsePending || !this.host.canUseTool(tool)) return;
+        if (!this.scope.isActive || this.homePause || this.modal || snapshot.terminal || this.toolUsePending) return;
+        const remaining = snapshot.dailyToolRemaining?.[tool];
+        if (remaining === 0) {
+            this.host.showToast('本局该道具的使用次数已用完');
+            return;
+        }
+        if (!this.host.canUseTool(tool)) return;
         if(tool==='flip'&&!snapshot.board.some(block => block.selectable && !!block.concealed)){
             this.host.showToast('当前没有可翻正的倒扣牌或侧立牌');
             return;
@@ -581,9 +599,16 @@ export class FunctionalPages {
         if(tool==='magnet'&&!snapshot.buffer.length){this.host.showToast('请先手动选择一张牌');return;}
         if(tool==='remove'&&!snapshot.buffer.length){this.host.showToast('底槽没有可移出的牌');return;}
         const sessionId = snapshot.sessionId;
+        const showToolAd = (): Promise<void> => this.runRewarded('tool-'+tool,
+            () => this.host.snapshot().sessionId === sessionId, () => this.host.applyTool(tool));
+        if (remaining !== undefined) {
+            this.toolUsePending = true;
+            void showToolAd().finally(() => { this.toolUsePending = false; });
+            return;
+        }
         const stock=this.toolStock(tool),arena=snapshot.mode==='arena';
         if((arena?stock.arena:0)+stock.global===0){
-            void this.runRewarded('tool-'+tool, () => this.host.snapshot().sessionId === sessionId, () => this.host.applyTool(tool));
+            void showToolAd();
             return;
         }
         this.toolUsePending=true;
@@ -621,6 +646,7 @@ export class FunctionalPages {
             try{regionId=(await this.daily.init()).region;}
             catch(error){if(this.scope.isActive)this.host.showToast(error instanceof Error?error.message:'每日云进度读取失败，请重试');return;}
             if(!this.scope.isActive||!this.homePause||this.dailyLobby)return;
+            this.host.releaseTableEffects();
             const lobby=new DailyChallengeLobby(this.safe,this.scope,{
                 regionId,titleLevel:this.daily.state!.titleLevel??1,progress:this.daily.state!,
                 toast:message=>this.host.showToast(message),
@@ -676,34 +702,125 @@ export class FunctionalPages {
             const release=this.homePause;this.homePause=undefined;release?.();
         }catch(error){
             if(ticket){try{const state=await this.daily.request({action:'daily-load'});if(state.active?.id===ticket.id&&state.active.status==='loading')await this.daily.cancel(ticket.id);}catch{}}
+            if(ticket&&this.scope.isActive&&this.dailyLobby===lobby)this.host.leaveDailyRound(ticket.id);
             if(this.scope.isActive&&this.dailyLobby===lobby)lobby.notify(error instanceof Error?error.message:'开局未完成，请重试核对次数');
         }finally{this.dailyEntering=false;if(this.scope.isActive&&this.dailyLobby===lobby)lobby.setEntryState(3-(this.daily.state?.used??0),this.daily.state?.wins??0);}
     }
     private async exitDaily(retry=false):Promise<void>{
         const snapshot=this.host.snapshot();
         if(this.activeDaily){await this.daily.settle(this.activeDaily.id,snapshot.phase==='Won'?'won':snapshot.phase==='Lost'?'lost':'quit',snapshot.elapsedSeconds,snapshot.moveCount,snapshot.board.length+snapshot.buffer.length);this.activeDaily=undefined;}
-        if(!this.scope.isActive)return;this.host.leaveFailedRound();this.showHome();await this.openDailyLobby();
+        if(!this.scope.isActive)return;this.host.leaveDailyRound(snapshot.roundId);this.showHome();await this.openDailyLobby();
         if(retry&&this.dailyLobby)await this.enterDaily();
     }
     private async showDailyResult(snapshot:GameSnapshot,outcome:'won'|'lost'):Promise<void>{
         if(this.dailyResult)return;
-        this.homePause??=this.host.pauses.hold('daily-result');this.closeModal();this.host.setTableVisible(false);
+        const scope=this.scope.child();
+        this.homePause??=this.host.pauses.hold('daily-result');
+        this.closeModal();
+        this.host.setTableVisible(false);
         this.home!.node.active=false;this.backdrop.active=this.layer.active=true;
-        const root=this.dailyResult=createUiNode(this.safe,'DailyResult',720,1280);root.addComponent(BlockInputEvents);
-        const panel=createUiNode(root,'Panel',670,560);drawPanel(panel.addComponent(Graphics),670,560,'#FFF9F0','#72C5FA',30);
-        createLabelNode(panel,'Title',outcome==='won'?'每日挑战成功':'每日挑战结束',38,hexColor('#173C6A'),620,80).node.setPosition(0,210,0);
-        const status=createLabelNode(panel,'Status','正在保存挑战结果…',27,hexColor('#214A76'),610,190);status.enableWrapText=true;status.node.setPosition(0,75,0);
+        const title=outcome==='won'?'每日挑战成功':'每日挑战结束';
+        let heading='正在保存结果';
+        let details='正在同步挑战记录…';
         let pending=false,saved=false;
+        let render=()=>{};
         const save=async():Promise<boolean>=>{
-            if(pending)return false;pending=true;
-            try{await this.daily.settle(snapshot.roundId,outcome,snapshot.elapsedSeconds,snapshot.moveCount,snapshot.board.length+snapshot.buffer.length);
-                if(!this.scope.isActive||!isValid(root,true))return false;saved=true;status.string=`结果已保存 · 累计通关 ${this.daily.state!.wins} 次\n今日免费剩余 ${3-this.daily.state!.used}/3`;return true;
-            }catch{if(this.scope.isActive&&isValid(root,true))status.string='结果待联网同步\n请点击“重试保存”，不会重复计入';return false;}finally{pending=false;}
+            if(saved)return true;
+            if(pending||!scope.isActive)return false;
+            pending=true;
+            heading='正在保存结果';
+            details='正在同步挑战记录…';
+            render();
+            try{
+                await this.daily.settle(snapshot.roundId,outcome,snapshot.elapsedSeconds,snapshot.moveCount,snapshot.board.length+snapshot.buffer.length);
+                if(!scope.isActive)return false;
+                saved=true;
+                heading='结果已保存';
+                details=`累计通关 ${this.daily.state!.wins} 次
+今日免费剩余 ${3-this.daily.state!.used}/3`;
+                return true;
+            }catch{
+                heading='结果待同步';
+                details='可重试保存，不会重复计入';
+                return false;
+            }finally{
+                pending=false;
+                if(scope.isActive)render();
+            }
         };
-        const button=(name:string,text:string,y:number,action:()=>void)=>{const n=createUiNode(panel,name,500,72);n.setPosition(0,y,0);drawPanel(n.addComponent(Graphics),500,72,'#E9F6FF','#7CBFFF',24);createLabelNode(n,'Text',text,27,hexColor('#173C6A'),480,66);n.on(Node.EventType.TOUCH_END,()=>{if(this.scope.isActive&&!pending)action();});};
-        button('RetrySave','重试保存',-65,()=>{void save();});
-        button('Back','返回挑战大厅',-155,()=>{void (async()=>{if(!saved&&!await save())return;pending=true;try{await this.exitDaily();}finally{pending=false;}})().catch(()=>{if(this.scope.isActive)status.string='返回失败，请重试';});});
+        const back=async():Promise<void>=>{
+            if(!await save()||pending||!scope.isActive)return;
+            pending=true;
+            render();
+            try{await this.exitDaily();}
+            catch{heading='返回大厅失败';details='结果已保存，请重试返回';}
+            finally{pending=false;if(scope.isActive)render();}
+        };
+        const result:NonNullable<FunctionalPages['dailyResult']>={
+            scope,
+            onAction:action=>{
+                if(pending||!scope.isActive)return;
+                if(action==='restart')void save();
+                else if(action==='resume'||action==='close')void back();
+            },
+        };
+        this.dailyResult=result;
         void save();
+        const pageScope=scope.child();
+        try{
+            const page=await this.mount('pause',pageScope);
+            pageScope.assertActive();
+            page.pageId='daily-result';
+            page.node.name='DailyResult';
+            page.setText('Content/Title',title);
+            page.setText('Content/Btn_resume/Label','返回挑战大厅');
+            page.setText('Content/Btn_restart/Label','重试保存');
+            page.node.getChildByPath('Content/Btn_settings')!.active=false;
+            page.node.getChildByPath('Content/Btn_home')!.active=false;
+            const backButton=page.node.getChildByPath('Content/Btn_resume')!;
+            const retryButton=page.node.getChildByPath('Content/Btn_restart')!;
+            retryButton.setPosition(144,-215,0);
+            const hero=page.node.getChildByPath('Content/PauseEmblem')!.getComponent(Sprite)!;
+            hero.spriteFrame=null;
+            render=()=>{
+                page.setText('Content/Message',heading);
+                page.setText('Content/ProgressWarning',details);
+                retryButton.active=!saved&&!pending;
+                backButton.setPosition(retryButton.active?-144:0,-215,0);
+                backButton.getComponent(UITransform)!.setContentSize(retryButton.active?264:330,92);
+                page.setButtonEnabled('Content/Btn_resume',!pending);
+                page.setButtonEnabled('Content/Btn_close',!pending);
+            };
+            render();
+            page.node.active=true;
+            this.resize();
+            void bindChallengeMascot(hero,outcome==='won'?'Won':'Lost',pageScope,150).then(mascot=>{
+                if(pageScope.isActive)result.mascot=mascot;
+            }).catch(error=>{if(pageScope.isActive)console.warn('[DailyResult] illustration unavailable',error);});
+        }catch(error){
+            if(!scope.isActive)return;
+            pageScope.dispose();
+            console.error('[DailyResult] panel unavailable',error);
+            const root=createUiNode(this.safe,'DailyResultFallback',620,430);
+            scope.add(()=>this.destroy(root));
+            root.addComponent(BlockInputEvents);
+            drawPanel(root.addComponent(Graphics),620,430,'#FFF9F0','#72C5FA',30);
+            createLabelNode(root,'Title',title,34,hexColor('#173C6A'),580,64).node.setPosition(0,150,0);
+            const status=createLabelNode(root,'Status','',26,hexColor('#214A76'),570,105);
+            status.node.setPosition(0,50,0);
+            const button=(name:string,text:string,y:number,action:string):Node=>{
+                const node=createUiNode(root,name,400,64);
+                node.setPosition(0,y,0);
+                drawPanel(node.addComponent(Graphics),400,64,'#E9F6FF','#7CBFFF',22);
+                createLabelNode(node,'Label',text,26,hexColor('#173C6A'),380,60);
+                node.on(Node.EventType.TOUCH_END,()=>result.onAction(action));
+                return node;
+            };
+            const retry=button('RetrySave','重试保存',-63,'restart');
+            button('Back','返回挑战大厅',-146,'resume');
+            render=()=>{status.string=heading+'\n'+details;retry.active=!saved&&!pending;};
+            render();
+        }
     }
 
     private installDailyToolButton(home:FunctionalPage):void{
@@ -763,22 +880,37 @@ export class FunctionalPages {
         const balance = this.revival.balance;
         const supported = (retry||snapshot.terminal?.reason === 'full-buffer-stable'||snapshot.mode==='arena'&&snapshot.terminal?.reason==='time-expired') && !!balance;
         page.setButtonEnabled('Content/Btn_revive_video', supported);
-        page.setText('Content/Btn_revive_video/Label', this.revival.usesResources ? entryFromLobby?'消耗资源开局':retry?'消耗资源再战':snapshot.mode==='arena'?'消耗资源复活':'1星星＋1体力复活'
-            : this.revivalTest?.startsWith('ad-') ? entryFromLobby?'模拟视频开局':retry?'模拟视频再战':snapshot.mode==='arena'?'模拟视频复活':'测试：模拟视频复活' : entryFromLobby?'▶ 观看视频免费开局':retry?'▶ 观看视频免费再战':'▶ 观看视频免费复活');
+        if (snapshot.mode === 'arena' && !retry) {
+            page.setText('Content/Btn_revive_video/Label', '▶ 观看视频复活');
+            this.updateRevivalCost(page);
+            const timing = snapshot.terminal?.reason === 'time-expired' ? ` · 复活补${ARENA_TIMEOUT_REVIVE_SECONDS}秒` : '';
+            page.setText('Content/AdHint', message ?? (snapshot.terminal?.reason === 'no-legal-moves'
+                ? '本局无法继续，结束后可重新挑战' : '是否使用移出道具进行复活' + timing));
+            return;
+        }
+        page.setText('Content/Btn_revive_video/Label', this.revival.usesResources ? entryFromLobby?'消耗资源开局':retry?'消耗资源再战':'1星星＋1体力复活'
+            : this.revivalTest?.startsWith('ad-') ? entryFromLobby?'模拟视频开局':retry?'模拟视频再战':'测试：模拟视频复活' : entryFromLobby?'▶ 观看视频免费开局':retry?'▶ 观看视频免费再战':'▶ 观看视频免费复活');
+        if (snapshot.mode === 'normal' && !retry) {
+            const prompt = page.node.getChildByPath('Content/RevivalBalance');
+            if (prompt) {
+                this.updateRevivalCost(page, this.revival.usesResources ? ARENA_RETRY_COST : { stars: 0, energy: 0 });
+                page.setText('Content/AdHint', '是否使用移出道具进行复活');
+            }
+            if (message) this.host.showToast(message);
+            return;
+        }
         const hint = snapshot.terminal?.reason === 'no-legal-moves' && !retry ? '本局已无可消除的牌，请重新挑战'
             : !balance ? '余额暂不可用，请重试或重新进入'
             : snapshot.terminal?.reason === 'time-expired' &&snapshot.mode!=='arena'? '本次仅开放满槽复活，请重新挑战'
             : `星星 ${balance.stars} · 体力 ${balance.energy}/${ENERGY_POLICY.max}\n${this.revival.usesResources ? '确认后扣除1星星和1体力' : '完整观看视频，不扣星星和体力'}`;
-        const timing=!retry&&snapshot.mode==='arena'&&snapshot.terminal?.reason==='time-expired'?` · 复活补${ARENA_TIMEOUT_REVIVE_SECONDS}秒`:'';
-        if(snapshot.mode==='arena'||retry){
+        if(retry){
             this.updateRevivalCost(page);
-            page.setText('Content/AdHint',message??(snapshot.terminal?.reason==='no-legal-moves'&&!retry
-                ? '本局无法继续，结束后可重新挑战'
-                : !balance?'余额暂不可用，请稍后重试':(this.revival.usesResources?retry?'扣除以上费用，开始新牌局':'扣除以上费用，继续本局':retry?'完整观看视频，免除以上费用开新局':'完整观看视频，免除以上费用继续')+timing));
-        }else page.setText('Content/AdHint', message ?? (this.revivalTest ? '【测试钱包】' + hint+timing : hint+timing));
+            page.setText('Content/AdHint', message ?? (!balance ? '余额暂不可用，请稍后重试'
+                : this.revival.usesResources ? '扣除以上费用，开始新牌局' : '完整观看视频，免除以上费用开新局'));
+        }else page.setText('Content/AdHint', message ?? (this.revivalTest ? '【测试钱包】' + hint : hint));
     }
 
-    private updateRevivalCost(page:FunctionalPage):void {
+    private updateRevivalCost(page:FunctionalPage, cost = ARENA_RETRY_COST):void {
         const content=page.node.getChildByName('Content')!;
         let row=content.getChildByName('RevivalBalance');
         if(!row){
@@ -794,8 +926,8 @@ export class FunctionalPages {
                 createLabelNode(plate,'Revival'+name+'Value','--',26,hexColor('#214C80'),104,42).node.setPosition(21,0,0);
             }
         }
-        page.setText('Content/RevivalBalance/Stars/RevivalStarsValue','-'+ARENA_RETRY_COST.stars);
-        page.setText('Content/RevivalBalance/Energy/RevivalEnergyValue','-'+ARENA_RETRY_COST.energy);
+        page.setText('Content/RevivalBalance/Stars/RevivalStarsValue', String(-cost.stars));
+        page.setText('Content/RevivalBalance/Energy/RevivalEnergyValue', String(-cost.energy));
     }
 
     private async reviveRound(modal: OpenModal): Promise<void> {
@@ -807,17 +939,19 @@ export class FunctionalPages {
                 && snapshot.revision === revision && (snapshot.terminal?.reason === 'full-buffer-stable'||snapshot.mode==='arena'&&snapshot.terminal?.reason==='time-expired');
         };
         if (!isCurrent()) return;
+        const paidAd = this.host.snapshot().mode === 'arena';
         modal.transitioning = true;
         this.setModalButtons(page, false);
-        page.setText('Content/AdHint', this.revival.usesResources ? '正在确认复活…' : '正在加载视频…');
+        page.setText('Content/AdHint', !paidAd && this.revival.usesResources ? '正在确认复活…' : '正在加载视频…');
         let result: RevivalResult = 'failed';
         try {
-            result = await this.revival.attempt({ isCurrent, commit: () => this.host.revive(id, revision) });
+            result = await this.revival.attempt({ isCurrent, commit: () => this.host.revive(id, revision) },
+                paidAd ? 'ad-and-resources' : 'standard');
             if (!this.scope.isActive || !modal.scope.isActive || this.modal !== modal) return;
-            if (result === 'revived-resources' || result === 'revived-ad') {
+            if (result === 'revived-resources' || result === 'revived-ad' || result === 'revived-paid-ad') {
                 this.updateWalletDisplay();
                 this.closeModal();
-                this.host.showToast(result === 'revived-resources' ? '已扣除1星星和1体力，继续本局' : '视频完成，已免费复活');
+                this.host.showToast(result === 'revived-ad' ? '视频完成，已免费复活' : '已扣除1星星和1体力，继续本局');
                 return;
             }
         } catch (error) { console.error('[Revival] revive failed', error); }
@@ -831,8 +965,11 @@ export class FunctionalPages {
                     'save-failed': '余额保存失败，未复活，请重试', 'refund-failed': '余额退款保存失败，请重新进入核对',
                     rejected: '当前牌局无法复活，费用已退回', stale: '牌局状态已变化，未执行复活',
                     unavailable: '余额暂不可用，请重新进入',
+                    'insufficient-resources': '复活需要1星星和1体力',
                 };
-                this.configureRevival(page, this.host.snapshot(), messages[result] ?? '请稍后重试',modal.arenaRetry);
+                const message = messages[result] ?? '请稍后重试';
+                if (paidAd) this.host.showToast(message);
+                this.configureRevival(page, this.host.snapshot(), paidAd ? undefined : message);
             }
         }
     }
@@ -1065,7 +1202,7 @@ export class FunctionalPages {
                     '【怎样胡牌】',
                     '先凑齐四副，再用一块同牌双块作将。',
                     '两张分开的单牌不能作将，联块不能拆。',
-                    '吃：同花色连续3张，底槽内两块须相邻。',
+                    '吃：单牌和联牌凑成同花色连续3张，可以隔位。',
                     '碰：相同3张；杠：相同4张。联块不能拆。',
                     '',
                     '【胡牌有什么收益】',
@@ -1085,10 +1222,13 @@ export class FunctionalPages {
                 this.configureArenaInfo(page,modal.arenaInfo);
             } else if (id === 'rules') {
                 page.setText('Content/Chi/Description', '同花色连续三张');
-                page.setText('Content/Notes', '◆ 只有吃要求底槽相邻，支持嵌张\n◆ 单块占1格，联块占2格且不能拆\n◆ 凑满四副后听牌，同牌双块作将可胡');
+                page.setText('Content/Notes', '◆ 吃可隔位，支持嵌张\n◆ 单块占1格，联块占2格且不能拆\n◆ 凑满四副后听牌，同牌双块作将可胡');
             } else if (failure) {
-                if(failure.snapshot.mode==='arena'||failure.retry){
-                    page.setText('Content/Title',failure.entryFromLobby?'开始擂台？':failure.retry?'再战一局？':'继续挑战？');
+                const normal = failure.snapshot.mode === 'normal' && !failure.retry;
+                const normalPrompt = normal && failure.snapshot.terminal?.reason === 'full-buffer-stable' && !failure.showFinalFailure;
+                if (normalPrompt) modal.normalRevivalPrompt = failure;
+                if(failure.snapshot.mode==='arena'||failure.retry||normalPrompt){
+                    page.setText('Content/Title',normalPrompt?'合成栏满了':failure.entryFromLobby?'开始擂台？':failure.retry?'再战一局？':'继续挑战？');
                     page.setText('Content/Btn_home/Label',failure.retry?'暂不开始':failure.snapshot.terminal?.reason==='no-legal-moves'?'结束本局':'不用了');
                     page.node.getChildByPath('Content/Btn_restart')!.active=false;
                     page.setText('Content/Encouragement',failure.retry?'使用资源或视频，开始新的牌局':failure.snapshot.terminal?.reason==='time-expired'?'时间已到，是否继续本局？':failure.snapshot.terminal?.reason==='no-legal-moves'?'没有可消除的牌，本局结束':'底槽已满，是否继续本局？');
@@ -1108,13 +1248,15 @@ export class FunctionalPages {
                         const label=button.getChildByName('Label')!;label.getComponent(UITransform)!.setContentSize(226,92);label.getComponent(Label)!.fontSize=28;label.getComponent(Label)!.enableWrapText=false;label.getComponent(Label)!.overflow=Label.Overflow.SHRINK;
                     }
                     content.getChildByName('AdHint')!.setPosition(0,-25,0);
+                    if (normalPrompt) this.updateRevivalCost(page);
                 }
-                if(failure.snapshot.mode!=='arena'&&!failure.retry)page.setText('Content/Encouragement', failure.snapshot.terminal?.reason === 'time-expired'
+                if(failure.snapshot.mode!=='arena'&&!failure.retry&&!normalPrompt)page.setText('Content/Encouragement', failure.snapshot.terminal?.reason === 'time-expired'
                     ? '时间到，休息一下再试' : failure.snapshot.terminal?.reason === 'no-legal-moves'
                         ? '没有可消除的牌，再试一次吧' : '底槽已满，休息一下再试');
                 page.node.getChildByPath('Content/Btn_close')!.active = false;
                 this.configureRevival(page, failure.snapshot,undefined,failure.retry,failure.entryFromLobby);
                 const hint = page.node.getChildByPath('Content/AdHint')!;
+                if (normal && !normalPrompt) hint.active = false;
                 hint.getComponent(UITransform)!.setContentSize(520,58);
                 hint.getComponent(Label)!.fontSize = 21;
                 hint.getComponent(Label)!.lineHeight = 27;
@@ -1177,6 +1319,10 @@ export class FunctionalPages {
         const { page, action, value } = event;
         if (!this.scope.isActive) return;
         if (action !== 'sound') GameAudio.Instance.play(GameAudioCue.UiClick, 'ui');
+        if(page==='daily-result'){
+            this.dailyResult?.onAction(action);
+            return;
+        }
         if (page === 'home') {
             if (!this.homePause || this.modal || this.entering) return;
             if (action === 'start') {
@@ -1215,6 +1361,10 @@ export class FunctionalPages {
                 return;
             }
             if (action === 'revive_video') { void this.reviveRound(modal); return; }
+            if (action === 'home' && modal.normalRevivalPrompt) {
+                void this.open('failure', { ...modal.normalRevivalPrompt, showFinalFailure: true });
+                return;
+            }
             if (action === 'restart' || action === 'home') this.leaveRound(modal, action);
             return;
         }
@@ -1330,14 +1480,14 @@ export class FunctionalPages {
                 '开始后退出不退还，主动退出不计分。',
                 '【体力】6分钟恢复1点，最多6点；',
                 '首页＋完整视频补1点，总量上限6点。',
-                '【凑副】吃需单块＋顺子双块相邻放入；',
+                '【凑副】单块＋联块组成同花色连续3张，可隔位吃；',
                 '碰为单块＋同牌双块，杠为两同牌双块；',
                 '四副后配将牌胡，双块不能拆。',
                 '【底槽】6格起步，视频逐次扩至8格。',
                 '【积分】碰6、吃7、杠7；连击窗口8秒。',
                 '10／20／30档，每次额外加1／3／5分。',
                 '【复活】满槽和超时先询问复活；',
-                '1星星＋1体力，缺一种可视频免两项费。',
+                '完整看视频后扣1星星和1体力。',
                 '不用了则结算；超时复活另补时间。',
                 '【道具】移出退回整槽；洗牌保留底槽／凑副；',
                 '翻面视频翻正当前可点击的倒扣／侧牌。',
@@ -1467,7 +1617,7 @@ export class FunctionalPages {
             await this.host.startArena(remote?{...ticket,seed:remote.seed}:ticket);
             if(!this.scope.isActive)return false;
             if(!await this.account.confirmArena(ticket.id))throw Error('开局保存失败，请重试');
-            this.warmArenaPages();
+            // 避免 3D 牌局期间同时驻留 game-arena 远程大厅/胜利页贴图，降低 iOS 峰值显存；结算时按需加载。
             this.activeChallenge=remote?.challenge??null;
             this.arenaResult=null;
             this.closeModal();this.disposeArena();

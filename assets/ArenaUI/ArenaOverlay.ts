@@ -41,6 +41,8 @@ export class ArenaOverlay {
     private readonly message: Label;
     private toastAge = 0;
     private lastData = '';
+    private lastMatch?: ArenaMatchResult | null;
+    private lastWeekly?: CloudArenaBoard | null;
     private rankingPage=0;
 
     constructor(parent: Node, fullScreen: Node, private readonly viewport: ViewportService,
@@ -108,7 +110,7 @@ export class ArenaOverlay {
             if(titleArtwork)this.view?.bindTitleArtwork(titleArtwork);
             this.resize();
             if(page==='ranking'){this.rankingPage=0;this.addRankingPager(node,next);}
-            this.lastData = '';
+            this.lastData = ''; this.lastMatch = undefined; this.lastWeekly = undefined;
             this.update();
             if(page==='victory')this.view?.playResultEntrance();
             if(page==='victory'&&this.host&&!this.host.result?.()?.challenge)this.showNotice('本局已结算；无人挑战，首摆胜利');
@@ -224,8 +226,10 @@ export class ArenaOverlay {
         this.view?.setAnimationPaused(animationsPaused);
         if(this.toastAge>0&&!this.busy){this.toastAge-=dt;if(this.toastAge<=0)this.message.node.active=false;}
         if(!this.host||!this.view)return;
-        const data=this.host.data(),match=this.host.result?.(),weekly=this.host.weekly?.(),signature=JSON.stringify({data,match,weekly,page:this.page,busy:this.busy});
-        if(signature===this.lastData)return;this.lastData=signature;
+        const data=this.host.data(),match=this.host.result?.()??null,weekly=this.host.weekly?.()??null;
+        const scalar=`${this.page}|${this.busy?1:0}|${this.rankingPage}|${data.score}|${data.energy}/${data.energyMax}|${data.cost}|${data.starCost}|${data.recoverySeconds}|${data.title.level}:${data.title.progress}`;
+        if(scalar===this.lastData&&match===this.lastMatch&&weekly===this.lastWeekly)return;
+        this.lastData=scalar;this.lastMatch=match;this.lastWeekly=weekly;
         if(this.page==='lobby'){
             this.view.setLobby(data);this.view.setPodium(weekly?.entries.slice(0,3)??[]);
             this.view.setButtonState('start',this.busy?'loading':'normal');

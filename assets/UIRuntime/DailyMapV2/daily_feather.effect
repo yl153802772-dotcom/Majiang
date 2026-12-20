@@ -18,6 +18,7 @@ CCEffect %{
       properties:
         alphaThreshold: { value: 0.5 }
         featherParams: { value: [941, 1672, 0, 2] }
+        featherOrigin: { value: [0, 0, 0, 0] }
 }%
 
 CCProgram sprite-vs %{
@@ -74,7 +75,7 @@ CCProgram sprite-fs %{
     layout(set = 2, binding = 12) uniform sampler2D cc_spriteTexture;
   #endif
 
-  uniform FeatherParams { vec4 featherParams; };
+  uniform FeatherParams { vec4 featherParams; vec4 featherOrigin; };
   float boxDistance(vec2 p, vec4 b) { return min(min(p.x-b.x,b.z-p.x),min(p.y-b.y,b.w-p.y)); }
   vec4 frag () {
     vec4 o = vec4(1, 1, 1, 1);
@@ -91,7 +92,8 @@ CCProgram sprite-fs %{
       vec2 p = uv0 * featherParams.xy;
       float mode = featherParams.z;
       if (mode > 1.5 && mode < 2.5) {
-        float d = max(boxDistance(p,vec4(642.,1202.,797.,1256.)), boxDistance(p,vec4(489.,1289.,617.,1363.)));
+        vec2 original = p + featherOrigin.xy;
+        float d = max(boxDistance(original,vec4(642.,1202.,797.,1256.)), boxDistance(original,vec4(489.,1289.,617.,1363.)));
         o.a *= smoothstep(0.,featherParams.w,d);
       } else if (mode > 2.5) {
         o.a *= smoothstep(0.,1.,min(min(p.x,featherParams.x-p.x),min(p.y,featherParams.y-p.y)));

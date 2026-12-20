@@ -12,7 +12,8 @@ import type {TableProjector} from '../TableProjector';
 import {SHUFFLE_PRESENTATION} from '../../Config/PresentationConfig';
 
 // 中文注释：物理代理采用10倍单位，降低Bullet固定接触余量相对牌面的误差；渲染/规则仍原单位。
-const UNIT=10,LIMIT=24,STEP=1/60,SUBSTEPS=4,GROUP=1<<12;
+// SUBSTEPS 限制为 2，防止 iOS 卡顿帧触发 8 次连续 WASM 子步造成 CPU 恶性循环。
+const UNIT=10,LIMIT=24,STEP=1/60,SUBSTEPS=2,GROUP=1<<12;
 const QUICK_DEAL_MIN_TILES=108;
 const AREA=PILE_PLAY_AREA;
 const RADIUS={1:Math.hypot(.5,19/28,6/28),2:Math.hypot(1.015,19/28,6/28)};

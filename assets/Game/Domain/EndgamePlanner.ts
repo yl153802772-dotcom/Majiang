@@ -302,14 +302,13 @@ function findGuidedRoute(position: RulesPosition, budget: SearchBudget, control?
         const intact = new Set(state.groups.filter(g => g.integrity === 'intact').map(g => g.definition.id));
         const choices = board.map(b => {
             const def = b.definition;
-            const last = buffer.length - 1;
             const eye = state.phase === 'Tenpai' && (def.kind === 'identicalPair'
                 || def.kind === 'single' && buffer.some(other => other.kind === 'single' && cardsEqual(other.cards[0], def.cards[0])));
-            const meld = buffer.some((other, i) => {
+            const meld = buffer.some(other => {
                 if (def.kind === 'identicalPair' && other.kind === 'identicalPair') return cardsEqual(def.cards[0], other.cards[0]);
                 const match = def.kind === 'single' ? matchSingleWithPair(def.cards[0], other.cards)
                     : other.kind === 'single' ? matchSingleWithPair(other.cards[0], def.cards) : null;
-                return match?.kind === 'peng' || match?.kind === 'chi' && i === last;
+                return match !== null;
             });
             return { block: b, priority: eye ? 3 : meld ? 2 : intact.has(def.groupId) ? 1 : 0 };
         }).sort((a, b) => b.priority - a.priority

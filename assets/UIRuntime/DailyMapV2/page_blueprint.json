@@ -106,10 +106,10 @@
     {
       "name": "RegionVariableRepair",
       "rect": [
-        0,
-        0,
-        941,
-        1672
+        487,
+        1200,
+        312,
+        165
       ],
       "sprite": "ui_variable_erase.png",
       "visible": "regionId !== chongqing"
