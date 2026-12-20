@@ -35,12 +35,14 @@ function dailyBoard(week,records,region,ownPoints,now){
  return{version:1,week:week.id,weekStart:week.start,weekEnd:week.end,serverNow:now,entries,mine:mine?{...mine,contribution:ownPoints}:null};
 }
 async function loadDailyBoard(db,owner,now){
- return db.runTransaction(async tx=>{const row=await read(tx.collection('world_scores').doc(owner));
-  if(Math.max(row?.level??0,row?.normalCompleted??0)<3)throw Error('成功通关普通模式3关后解锁每日挑战');
-  const week=dailyWeek(now),region=row?.daily?.region??null;
-  const [totals,own]=await Promise.all([tx.collection('daily_region_weeks').where({week:week.id}).limit(100).get(),region?read(tx.collection('daily_player_weeks').doc(hash(owner,week.id,region))):Promise.resolve(null)]);
-  if(own&&!natural(own.points))throw Error('Invalid player contribution');
-  return dailyBoard(week,totals.data,region,own?.points??0,now);
- });
+ const row=await read(db.collection('world_scores').doc(owner));
+ if(Math.max(row?.level??0,row?.normalCompleted??0)<3)throw Error('成功通关普通模式3关后解锁每日挑战');
+ const week=dailyWeek(now),region=row?.daily?.region??null;
+ const [totals,own]=await Promise.all([
+  db.collection('daily_region_weeks').where({week:week.id}).limit(100).get(),
+  region?read(db.collection('daily_player_weeks').doc(hash(owner,week.id,region))):null,
+ ]);
+ if(own&&!natural(own.points))throw Error('Invalid player contribution');
+ return dailyBoard(week,totals.data,region,own?.points??0,now);
 }
 module.exports={dailyWeek,awardDailyWin,dailyBoard,loadDailyBoard};

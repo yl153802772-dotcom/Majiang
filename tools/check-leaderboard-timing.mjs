@@ -97,7 +97,8 @@ try {
     assert.deepEqual(board.entries.map(row => [row.level, row.seconds, row.rank]), [[3, 840, 1], [2, 0, 2]]);
     assert.equal(board.self.rank, 1);
     assert.deepEqual(ranking.rows.get('old-fast'), oldRow, '读取新榜不得改写历史score');
-    await ranking.call({ action: 'submit', level: 2, seconds: 0 });
+    assert.equal((await ranking.call({ action: 'submit', level: 2, seconds: 0 })).ok, false, '历史零秒保留，新提交须拒绝');
+    assert.equal((await ranking.call({ action: 'submit', level: 2, seconds: 5 })).ok, true);
     assert.equal(ranking.rows.get('new-slow').level, 3, '低关最快不能覆盖高关最慢');
     await ranking.call({ action: 'submit', level: 3, seconds: 600 });
     assert.equal(ranking.rows.get('new-slow').seconds, 600);
@@ -165,6 +166,7 @@ try {
 const key = 'majing_friend_best_v1', writes = [], drawn = [], sent = [];
 let onMessage, current = JSON.stringify({ level: 2, seconds: 90 }), friends = [];
 const canvas = { width: 640, height: 960, getContext: () => ({
+    measureText: value => ({ width: Array.from(value).length * 25 }),
     clearRect() {}, fillRect() {}, fillText: text => drawn.push(text), beginPath() {}, arc() {}, fill() {},
 }) };
 const wx = { getSharedCanvas: () => canvas, onMessage: callback => { onMessage = callback; },

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';import{createRequire}from'node:module';import{createHash}from'node:crypto';import{loadTypeScript}from'./typescript.mjs';
 const require=createRequire(import.meta.url),cloudRequire=createRequire(new URL('../cloudfunctions/arenaWeekly/index.js',import.meta.url)),{ts}=loadTypeScript();require.extensions['.ts']=(m,f)=>m._compile(ts.transpileModule(fs.readFileSync(f,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,f);
-const{GameSession}=require('../assets/Game/Application/GameSession.ts'),{generateArenaLevel}=require('../assets/Game/Config/ArenaConfig.ts'),{ArenaCloudQueue}=require('../assets/Framework/Core/ArenaCloudQueue.ts');
+// chunks 只承接旧版本待同步操作，按该版本冻结的牌局生成回放。现版走下方 compact 成绩通道。
+const {GameSession,generateArenaLevel}=cloudRequire('./rules');
+const {ArenaCloudQueue}=require('../assets/Framework/Core/ArenaCloudQueue.ts');
 let state={},owner='player-a',now=Date.parse('2026-11-29T23:59:00+08:00'),seed=17,tail=Promise.resolve();
 function database(data){return{collection:name=>{
  const values=()=>Object.entries(data[name]??{}).map(([id,r])=>({_id:id,...structuredClone(r)}));
@@ -9,7 +11,7 @@ function database(data){return{collection:name=>{
   return{get:async()=>({data:rows()}),limit:n=>({get:async()=>({data:rows().slice(0,n)})}),orderBy:field=>({limit:n=>({get:async()=>({data:rows().sort((a,b)=>(b[field]??0)-(a[field]??0)).slice(0,n)})})}),count:async()=>({total:rows().length})};
  }}; }}; }
 const db={collection:name=>database(state).collection(name),command:{gt:n=>({gt:n}),in:n=>({in:n})},runTransaction:work=>{const task=tail.then(async()=>{const next=structuredClone(state),r=await work(database(next));state=next;return r;});tail=task.catch(()=>{});return task;}};
-const exports={};vm.runInNewContext(fs.readFileSync(new URL('../cloudfunctions/arenaWeekly/index.js',import.meta.url),'utf8'),{exports,Buffer,Date:{now:()=>now},console:{error(){}},require:n=>n==='wx-server-sdk'?{init(){},database:()=>db,getWXContext:()=>({OPENID:owner})}:n==='crypto'?{createHash,randomInt:()=>seed++}:cloudRequire(n)});
+const exports={};vm.runInNewContext(fs.readFileSync(new URL('../cloudfunctions/arenaWeekly/index.js',import.meta.url),'utf8'),{exports,Buffer,Date:{now:()=>now},console:{error(){},warn(){}},require:n=>n==='wx-server-sdk'?{init(){},database:()=>db,getWXContext:()=>({OPENID:owner})}:n==='crypto'?{createHash,randomInt:()=>seed++}:cloudRequire(n)});
 const api=async event=>{const r=await exports.main(event);if(!r.ok)throw Error(r.error);return r;};
 function routeTrace(attempt){const g=generateArenaLevel(attempt.seed,attempt.id),s=new GameSession({level:g.level,mode:'arena',roundId:attempt.id,recordArenaTrace:true,nextSessionId:()=> 'local-test'});for(const blockId of g.route)assert.equal(s.dispatch({kind:'select',sessionId:s.getSnapshot().sessionId,blockId}).accepted,true);assert.equal(s.getSnapshot().phase,'Won');return{trace:s.getArenaTrace(),points:s.getSnapshot().arenaScore.totalPoints};}
 let storage=null,nonce=0,drop=false,dropPublication=false;const calls=[];const ports={read:async()=>storage,write:async value=>{storage=value;},nonce:()=> 'nonce-'+(++nonce),call:async event=>{calls.push(event.action);const r=await api(event);if(drop&&event.action==='submit'){drop=false;throw Error('lost response');}if(dropPublication&&event.action==='publish'){dropPublication=false;throw Error('lost publish response');}return r;}};
@@ -74,9 +76,11 @@ assert.equal((await exports.main({action:'publish',attemptId:c.id})).ok,false);c
 owner='player-c';const beforeCalls=calls.length,compact=new ArenaCloudQueue(ports);
 const compactAttempt=await compact.begin('compact-round');
 const score={basePoints:14,comboPoints:3,totalPoints:17,moveCount:12,elapsedMs:60000};
-const localLevel=generateArenaLevel(compactAttempt.seed,compactAttempt.id),localRound=new GameSession({level:localLevel.level,mode:'arena',roundId:compactAttempt.id,nextSessionId:()=> 'compact-session'});
+const current=require('../assets/Game/Application/GameSession.ts'),config=require('../assets/Game/Config/ArenaConfig.ts');
+const localLevel=config.generateArenaLevel(compactAttempt.seed,compactAttempt.id),localRound=new current.GameSession({level:localLevel.level,mode:'arena',roundId:compactAttempt.id,nextSessionId:()=> 'compact-session'});
 assert.equal(localRound.dispatch({kind:'select',sessionId:'compact-session',blockId:localLevel.route[0]}).accepted,true);
 assert.equal(localRound.getArenaTrace().length,0);localRound.dispose();
+now+=score.elapsedMs; // 服务端模拟时钟也经过本局的 60 秒。
 await compact.capture('compact-round',score);assert.equal(await compact.hasPending(),true);
 assert.ok(JSON.stringify(JSON.parse(storage).find(r=>r.roundId==='compact-round').score).length<130);
 drop=true;await assert.rejects(()=>compact.flush(),/lost response/);
@@ -89,4 +93,23 @@ assert.equal((await exports.main({action:'submit',attemptId:compactAttempt.id,sc
 const badStart=(await api({action:'start',nonce:'invalid-compact'})).attempt;
 assert.equal((await exports.main({action:'submit',attemptId:badStart.id,score:{...score,totalPoints:-1}})).ok,false);
 console.log('PASS compact local score, no chunk upload, lost response retry is idempotent, invalid score rejected');
-console.log(JSON.stringify({checks:12,firstPoints:played.points,secondPoints:second.points,realCloud:false}));
+const live=await compact.begin('current-round');
+const generated=config.generateArenaLevel(live.seed,live.id);
+const session=new current.GameSession({level:generated.level,mode:'arena',roundId:live.id,nextSessionId:()=> 'current'});
+try{
+ assert.equal(session.getSnapshot().audit.totalTileCount,180);
+ for(const blockId of generated.route){
+  if(session.getSnapshot().phase==='Won')break;
+  assert.ok(session.dispatch({kind:'advance-time',sessionId:'current',elapsedMs:1000}).accepted);
+  now+=1000;
+  assert.ok(session.dispatch({kind:'select',sessionId:'current',blockId}).accepted);
+ }
+ const snapshot=session.getSnapshot(),{basePoints,comboPoints,totalPoints}=snapshot.arenaScore;
+ assert.equal(snapshot.phase,'Won');assert.ok(totalPoints>0);
+ await compact.capture('current-round',{basePoints,comboPoints,totalPoints,moveCount:snapshot.moveCount,elapsedMs:snapshot.elapsedSeconds*1000});
+ const receipt=(await compact.flush()).find(r=>r.attemptId===live.id);
+ assert.equal(receipt.points,totalPoints);
+ assert.equal((await compact.board()).self.score,17+totalPoints);
+ console.log('PASS 现版 180 张擂台整局生成、计时、操作、成绩上传与周榜累加',totalPoints);
+}finally{session.dispose();}
+console.log(JSON.stringify({checks:13,firstPoints:played.points,secondPoints:second.points,realCloud:false}));

@@ -4,6 +4,15 @@ cloud.init({env:cloud.DYNAMIC_CURRENT_ENV});
 const db=cloud.database(),scores=db.collection('world_scores');
 // 中文注释：协议上限与客户端、开放数据域一致；本常量不参与历史 score 编码。
 const NORMAL_LEADERBOARD_MAX_SECONDS=840;
+const LEGACY_PROGRESS_LIMIT=5000;
+const SUBMIT_LEVEL_STEP=20;
+function progressionLimit(previous,revision,highest,now){
+  // 旧云档已有的成绩始终保留，只对本次新增的进度设限。
+  if(!revision)return Math.max(highest,LEGACY_PROGRESS_LIMIT);
+  const updated=previous.progressUpdatedAt;
+  const elapsedMs=Number.isSafeInteger(updated)&&updated>0?Math.max(0,now-updated):0;
+  return highest+Math.max(30,Math.ceil(elapsedMs/60000));
+}
 // 中文注释：360 保留为历史排序偏移。最大用时 840 < 关卡权重 1000，仍保证关卡优先。
 const scoreOf=(level,seconds)=>level*1000+360-seconds;
 const valid=(level,seconds)=>Number.isSafeInteger(level)&&level>=1&&level<=1000000&&Number.isInteger(seconds)&&seconds>=0&&seconds<=NORMAL_LEADERBOARD_MAX_SECONDS;
@@ -42,11 +51,14 @@ exports.main=async(event)=>{
           if(!(error.errCode===-501001||error.code===-501001||/document not found|does not exist/i.test(String(error.errMsg||error.message||''))))throw error;
         }
         const checked=n=>n===undefined?0:Number.isSafeInteger(n)&&n>=0&&n<=1000000?n:(()=>{throw Error('Invalid cloud progress');})();
-        const completed=Math.max(checked(previous?.level),checked(previous?.normalCompleted),merge?event.completed:0);
+        const highest=Math.max(checked(previous?.level),checked(previous?.normalCompleted));
         const revision=previous?.progressRevision??0;if(!Number.isSafeInteger(revision)||revision<0)throw Error('Invalid progress revision');
+        const now=Date.now();
+        if(merge&&event.completed>progressionLimit(previous,revision,highest,now))return{ok:false,error:'普通关进度增幅异常'};
+        const completed=Math.max(highest,merge?event.completed:0);
         const changed=merge&&completed!==(previous?.normalCompleted??-1);
         if(changed){
-          const fields={normalCompleted:completed,progressRevision:revision+1,progressUpdatedAt:Date.now()};
+          const fields={normalCompleted:completed,progressRevision:revision+1,progressUpdatedAt:now};
           if(previous)await doc.update({data:fields});
           else await doc.set({data:{level:0,seconds:360,score:0,...fields}});
         }
@@ -71,9 +83,9 @@ exports.main=async(event)=>{
     }
     if(event.action==='submit'){
       const {level,seconds}=event;
-      if(!valid(level,seconds))return{ok:false,error:'无效通关成绩'};
+      if(!valid(level,seconds)||seconds<(level===1?1:5))return{ok:false,error:'无效通关成绩'};
       const score=scoreOf(level,seconds);
-      await db.runTransaction(async tx=>{
+      return await db.runTransaction(async tx=>{
         const doc=tx.collection('world_scores').doc(openid);
         let previous;
         try{previous=(await doc.get()).data;}catch(error){
@@ -81,14 +93,18 @@ exports.main=async(event)=>{
           const missing=error.errCode===-1||error.errCode===-501001||error.code===-501001||/document not found|does not exist/i.test(String(error.errMsg||error.message||''));
           if(!missing)throw error;
         }
+        // 无云档时沿用旧档迁移上限，避免绕过 progress-merge 直接提交极高关卡。
+        const maxLevel=previous?Math.max(previous.level??0,previous.normalCompleted??0)+SUBMIT_LEVEL_STEP:LEGACY_PROGRESS_LIMIT;
+        if(level>maxLevel)return{ok:false,error:'通关关卡跨度异常'};
         if(!previous)await doc.set({data:{level,seconds,score,updatedAt:Date.now()}});
         else if(score>previous.score)await doc.update({data:{level,seconds,score,updatedAt:Date.now()}});
+        return{ok:true};
       });
-      return{ok:true};
     }
     if(event.action==='list'){
+      const limit=Number.isInteger(event.limit)&&event.limit>=1&&event.limit<=50?event.limit:20;
       const [top,own]=await Promise.all([
-        scores.where({level:db.command.gt(0)}).orderBy('score','desc').limit(50).get(),
+        scores.where({level:db.command.gt(0)}).orderBy('score','desc').limit(limit).get(),
         scores.doc(openid).get().then(value=>value.data).catch(()=>null),
       ]);
       let lastScore=null,lastRank=0;
@@ -96,8 +112,8 @@ exports.main=async(event)=>{
         if(row.score!==lastScore){lastScore=row.score;lastRank=i+1;}
         return publicRow(row,lastRank,row._id===openid);
       });
-      let self=null;
-      if(own&&own.level>0){
+      let self=own?.level>0?entries.find(entry=>entry.self)??null:null;
+      if(own?.level>0&&!self){
         const higher=await scores.where({level:db.command.gt(0),score:db.command.gt(own.score)}).count();
         self=publicRow(own,higher.total+1,true);
       }
