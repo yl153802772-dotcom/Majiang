@@ -135,6 +135,8 @@ export class GameBootstrap extends Component {
     private driving = false;
     private tableVisible = false;
     private currentFps = 60;
+    private tableIdleSeconds = 0;
+    private gcTimer: ReturnType<typeof setTimeout> | null = null;
     private starting = false;
     private retrying = false;
     private gameCleaned = false;
@@ -228,12 +230,20 @@ export class GameBootstrap extends Component {
         }
     }
 
-    private syncDynamicFrameRate(): void {
+    private syncDynamicFrameRate(dt = 0): void {
         if (sys.platform !== sys.Platform.WECHAT_GAME) return;
         const tier = (globalThis as { __majingDeviceTier?: string }).__majingDeviceTier ?? 'high';
-        // low / mid 档在牌桌静止思考时降至 30 FPS 降 CPU 与发热，出牌/飞牌/物理/特效时立即恢复 60 FPS。
+        // 避免牌局中每点一张牌就在 60/30 FPS 之间高频切换导致 Android VSync 卡顿判定（Jank）：
+        // 仅在连续无操作满 5 秒后才平滑降为 30 FPS，操作/动效时立刻回 60 FPS 并重置计时。
+        if (!this.tableVisible) {
+            this.tableIdleSeconds = 0;
+        } else if (this.gameRoot?.isBusyMotion) {
+            this.tableIdleSeconds = 0;
+        } else if (dt > 0) {
+            this.tableIdleSeconds += Math.min(dt, 0.25);
+        }
         const throttleIdle = tier === 'low' || tier === 'mid';
-        const desired = this.tableVisible && (!throttleIdle || !!this.gameRoot?.isBusyMotion) ? 60 : 30;
+        const desired = this.tableVisible && (!throttleIdle || this.tableIdleSeconds < 5) ? 60 : 30;
         if (desired === this.currentFps) return;
         this.currentFps = desired;
         game.frameRate = desired;
@@ -246,7 +256,7 @@ export class GameBootstrap extends Component {
             App.Instance.update(Math.min(dt, 0.25));
             this.gameRoot?.update(dt);
             this.functionalPages?.update(dt);
-            this.syncDynamicFrameRate();
+            this.syncDynamicFrameRate(dt);
             if (DEBUG && this.diagnosticsEnabled && this.diagnosticReportFrames > 0 && --this.diagnosticReportFrames === 0) {
                 this.reportDiagnostics();
             }
@@ -263,6 +273,7 @@ export class GameBootstrap extends Component {
         this.lifecycleToken = null;
         if (GameBootstrap.owner === this) GameBootstrap.owner = null;
         this.driving = false;
+        if (this.gcTimer !== null) { clearTimeout(this.gcTimer); this.gcTimer = null; }
         if (game && typeof game.off === 'function') {
             game.off(Game.EVENT_HIDE, this.hide, this);
             game.off(Game.EVENT_SHOW, this.show, this);
@@ -545,7 +556,7 @@ export class GameBootstrap extends Component {
             pauses: this.pauses ?? undefined,
             onFailure: (snapshot, showFallback) => this.functionalPages?.showFailure(snapshot, showFallback) ?? false,
             onVictory: snapshot => snapshot.mode==='daily'?(this.functionalPages?.showDailyVictory(snapshot)??false):(this.functionalPages?.showArenaVictory(snapshot)??false),
-            onSelection: () => this.functionalPages?.onSelection(),
+            onSelection: () => { this.tableIdleSeconds = 0; this.functionalPages?.onSelection(); },
             diagnostics: this.diagnosticsEnabled,
             inputRect: this.boardArt?{x:PILE_TABLE.left,y:PILE_TABLE.top,width:PILE_TABLE.right-PILE_TABLE.left,height:PILE_TABLE.bottom-PILE_TABLE.top}:this.sceneHud ? SKY_BOARD : undefined,
             meldLanding:(index,progress)=>this.skyView?.meldLanding(index,progress),
@@ -650,17 +661,22 @@ export class GameBootstrap extends Component {
                     const setTableVisible = (visible: boolean): void => {
                         const wasVisible = this.tableVisible;
                         this.tableVisible = visible;
+                        this.tableIdleSeconds = 0;
                         authoredHud.active = table.active = visible;
                         if (this.sceneBoardCamera) this.sceneBoardCamera.enabled = visible;
                         if(this.sceneBackground)this.sceneBackground.active=visible;
-                        this.syncDynamicFrameRate();
+                        this.syncDynamicFrameRate(0);
+                        if (this.gcTimer !== null) { clearTimeout(this.gcTimer); this.gcTimer = null; }
                         if (visible && !wasVisible) {
-                            // 进 3D 牌局时互斥释放已退出的远程大厅/地图 Bundle，避免与牌桌贴图叠加占用峰值显存。
+                            // 进 3D 牌局时仅释放已退出的远程大厅/地图 Bundle，不在此刻同步 triggerGC，避免发牌首帧 BigJank。
                             ResManager.Instance.releaseBundle('game-daily');
                             ResManager.Instance.releaseBundle('game-arena');
-                            PlatformRuntime.Instance.triggerGC();
                         } else if (!visible && wasVisible) {
-                            PlatformRuntime.Instance.triggerGC();
+                            // 退回静态首页/结算页后再延迟 500ms 触发 GC，避开场景切换敏感帧。
+                            this.gcTimer = setTimeout(() => {
+                                this.gcTimer = null;
+                                if (this.owns && !this.tableVisible) PlatformRuntime.Instance.triggerGC();
+                            }, 500);
                         }
                         if(visible && session!.getSnapshot().mode==='daily'){
                             const roundId=session!.getSnapshot().roundId;
