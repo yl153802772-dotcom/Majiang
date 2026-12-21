@@ -4,8 +4,17 @@ export const ARENA_BASE_POINTS: Readonly<Record<MeldKind,number>> = { peng:6, ch
 export const ARENA_COMBO_WINDOW_MS=8000;
 /** 测试包候选补时值，待负责人最终确认；规则集中配置，禁止UI自行决定时长。 */
 export const ARENA_TIMEOUT_REVIVE_SECONDS=120;
-/** 胡牌八型分值尚未定稿：显式空配置，不把暂缺规则冒充平胡0分正式规则。 */
-export const ARENA_HU_POINTS:Readonly<Partial<Record<Fan,number>>>=Object.freeze({});
+/** 胡牌八型擂台加分：平胡10，小番（碰碰胡/断幺九）25，中番（全带幺/一条龙）45，大番（清一色/清碰/四杠）80。 */
+export const ARENA_HU_POINTS:Readonly<Record<Fan,number>>=Object.freeze({
+    pinghu:10,
+    pengpenghu:25,
+    duanyaojiu:25,
+    quandaiyao:45,
+    yitiaolong:45,
+    qingyise:80,
+    qingpeng:80,
+    sigang:80,
+});
 export interface ArenaScore {
     readonly basePoints:number;
     readonly comboPoints:number;
@@ -20,7 +29,7 @@ export interface ArenaOutcome { readonly outcome:'won';readonly reason:ArenaFini
 export function initialArenaScore():ArenaScore {
     return Object.freeze({basePoints:0,comboPoints:0,totalPoints:0,comboCount:0,comboRemainingMs:0,bestCombo:0,combinations:0});
 }
-export function comboBonus(count:number):number {return count>=30?5:count>=20?3:count>=10?1:0;}
+export function comboBonus(count:number):number {return count>=20?5:count>=10?3:count>=6?2:count>=3?1:0;}
 export function awardArenaMeld(score:ArenaScore,kind:MeldKind):ArenaScore {
     const count=score.comboRemainingMs>0?score.comboCount+1:1;
     const base=score.basePoints+ARENA_BASE_POINTS[kind],bonus=score.comboPoints+comboBonus(count);

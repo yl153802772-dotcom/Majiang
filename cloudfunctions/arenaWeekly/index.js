@@ -9,9 +9,9 @@ const key=(...parts)=>createHash('sha256').update(JSON.stringify(parts)).digest(
 const missing=e=>e.errCode===-501001||e.code===-501001||/document not found|does not exist/i.test(String(e.errMsg||e.message||''));
 async function read(ref){try{const data=(await ref.get()).data??null;if(data&&Object.prototype.hasOwnProperty.call(data,'_openid'))throw Error('Client-authored arena record rejected');return data;}catch(e){if(missing(e))return null;throw e;}}
 const attemptRef=(store,id)=>store.collection('arena_attempts').doc(key(id));
-// 180 张牌，每组至少 3 张，常规最多 60 组，每组基础分至多 7、连击至多 5。
-// 按交接文档为历史版本留余量，限制单局分项与总分，不限制周累计。
-const MAX_BASE=1000,MAX_COMBO=1000,MAX_TOTAL=2000;
+// 180 张牌，每组至少 3 张，常规最多 60 组，每组基础分至多 7、连击至多 5；V1.1 起胡牌八型额外加 10~80 分计入 basePoints。
+// 按交接文档为高番胡牌与历史版本留足余量，限制单局分项与总分，不限制周累计。
+const MAX_BASE=2000,MAX_COMBO=1000,MAX_TOTAL=3000;
 function localScore(value,createdAt,now){
  const reject=reason=>{
   console.warn('[arenaWeekly] rejected suspicious score',{reason});

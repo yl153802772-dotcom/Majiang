@@ -37,7 +37,7 @@ import type { StarRewardResult } from '../../Application/PlayerAccount';
 import type { ArenaTicket,ArenaEntryPayment } from '../../Application/PlayerAccount';
 import {arenaRewardTool} from '../../Domain/ArenaRewards';
 import type { ArenaFinishReason } from '../../Domain/ArenaScoring';
-import { ARENA_TIMEOUT_REVIVE_SECONDS, ARENA_BASE_POINTS } from '../../Domain/ArenaScoring';
+import { ARENA_TIMEOUT_REVIVE_SECONDS, ARENA_BASE_POINTS, ARENA_HU_POINTS } from '../../Domain/ArenaScoring';
 import { FAN_RULES } from '../../Domain/GameState';
 import type {ArenaRewardSettlement} from '../../Domain/ArenaRewards';
 import { createGraphicsNode, createLabelNode, createUiNode, drawPanel, hexColor } from './HudView';
@@ -90,7 +90,7 @@ interface PageHost {
     storage: StorageAdapter;
     snapshot: () => GameSnapshot;
     start: () => Promise<void>;
-    startArena: (ticket: ArenaTicket) => Promise<void>;
+    startArena: (ticket: ArenaTicket, challengeTargetScore?: number | null) => Promise<void>;
     startDaily: (ticket:DailyTicket) => Promise<void>;
     finishArena: (reason:ArenaFinishReason) => boolean;
     normalLevel: () => number;
@@ -1235,7 +1235,7 @@ export class FunctionalPages {
                     '根据余牌动态选择，实际清除组数可能减少。',
                     '',
                     this.host.snapshot().mode==='arena'
-                        ? `【擂台积分】吃${ARENA_BASE_POINTS.chi}分、碰${ARENA_BASE_POINTS.peng}分、杠${ARENA_BASE_POINTS.kong}分，连击另加分；胡牌当前不另加固定分。`
+                        ? `【擂台积分】吃${ARENA_BASE_POINTS.chi}分、碰${ARENA_BASE_POINTS.peng}分、杠${ARENA_BASE_POINTS.kong}分，连击3/6/10/20档另加1/2/3/5分；胡牌另加分：平胡${ARENA_HU_POINTS.pinghu}，碰碰胡/断幺九${ARENA_HU_POINTS.pengpenghu}，全带幺/一条龙${ARENA_HU_POINTS.quandaiyao}，清一色/清碰/四杠${ARENA_HU_POINTS.qingyise}。`
                         : '【通关】清空桌面和底槽即可通关。胡牌本身不直接增加星星，星星按现有通关奖励发放。',
                 ].join('\n');
             } else if (id === 'rules' && (arenaInfo || this.host.snapshot().mode==='arena')) {
@@ -1506,7 +1506,9 @@ export class FunctionalPages {
                 '四副后配将牌胡，双块不能拆。',
                 '【底槽】6格起步，视频逐次扩至8格。',
                 '【积分】碰6、吃7、杠7；连击窗口8秒。',
-                '10／20／30档，每次额外加1／3／5分。',
+                '3／6／10／20连击，每次额外加1／2／3／5分。',
+                '【胡牌加分】平胡10、碰碰胡／断幺九25、',
+                '全带幺／一条龙45、清一色／清碰／四杠80。',
                 '【复活】满槽和超时先询问复活；',
                 '完整看视频后扣1星星和1体力。',
                 '不用了则结算；超时复活另补时间。',
@@ -1515,7 +1517,7 @@ export class FunctionalPages {
                 '【称号】真正清桌或严格突破个人最高分，',
                 '获得1次有效进度；同局最多记录1次。',
                 '仅开局、主动退出不推进；未清桌且未破纪录不推进。',
-                '广告、暂停期间计时停止；胡牌分值待定。',
+                '广告、暂停期间计时停止；挑战他人时需高于擂主分才算反超。',
             ].join('\n'));
         }else{
             label.verticalAlign=Label.VerticalAlign.CENTER;label.horizontalAlign=Label.HorizontalAlign.CENTER;
@@ -1635,7 +1637,7 @@ export class FunctionalPages {
             if(targetAttemptId&&!this.cloudArena)throw Error('云端挑战暂不可用');
             const remote=this.cloudArena?await this.cloudArena.begin(ticket.id,targetAttemptId):null;
             if(targetAttemptId&&remote?.challenge?.targetAttemptId!==targetAttemptId)throw Error('挑战目标无效');
-            await this.host.startArena(remote?{...ticket,seed:remote.seed}:ticket);
+            await this.host.startArena(remote?{...ticket,seed:remote.seed}:ticket, remote?.challenge?.targetScore ?? null);
             if(!this.scope.isActive)return false;
             if(!await this.account.confirmArena(ticket.id))throw Error('开局保存失败，请重试');
             // 避免 3D 牌局期间同时驻留 game-arena 远程大厅/胜利页贴图，降低 iOS 峰值显存；结算时按需加载。

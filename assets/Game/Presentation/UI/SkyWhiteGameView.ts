@@ -45,6 +45,7 @@ function label(root: Node, path: string): Label {
 export class SkyWhiteGameView {
     private walletStars = 0;
     private arenaMode = false;
+    private arenaTargetScore: number | null = null;
     private dailyToolRemaining: GameSnapshot['dailyToolRemaining'];
     setStarBalance(stars: number): void {
         this.walletStars = stars;
@@ -53,6 +54,16 @@ export class SkyWhiteGameView {
             this.lastStarText = text;
             this.starValue.string = text;
         }
+    }
+    setArenaTargetScore(targetScore: number | null): void {
+        const normalized = typeof targetScore === 'number' && Number.isSafeInteger(targetScore) && targetScore >= 0 ? targetScore : null;
+        if (this.arenaTargetScore === normalized) return;
+        this.arenaTargetScore = normalized;
+        this.lastTargetBarActive = null;
+        this.lastTargetBarText = '';
+        this.lastTargetBarWidth = -1;
+        this.lastTargetBarColor = '';
+        if (!this.disposed) this.updateArenaTargetBar(this.lastArenaScore >= 0 ? this.lastArenaScore : 0);
     }
     private readonly scope = new LifecycleScope();
     private readonly root: Node;
@@ -74,6 +85,10 @@ export class SkyWhiteGameView {
     private lastStarText = '0';
     private lastArenaActive: boolean | null = null;
     private lastArenaScore = -1;
+    private lastTargetBarActive: boolean | null = null;
+    private lastTargetBarText = '';
+    private lastTargetBarWidth = -1;
+    private lastTargetBarColor = '';
     private lastShowCombo: boolean | null = null;
     private lastComboCount = -1;
     private lastClockSeconds = -1;
@@ -85,6 +100,9 @@ export class SkyWhiteGameView {
     private lastTerminal: boolean | null = null;
     private readonly arenaScorePlate:Node;
     private readonly arenaScoreValue:Label;
+    private readonly arenaTargetBar:Node;
+    private readonly arenaTargetLabel:Label;
+    private readonly arenaTargetFill:Graphics;
     private readonly bufferCount: Label;
     private readonly meldCount: Label;
     private readonly blocks: Array<{ node: Node; labels: Label[]; tiles: MahjongUiTile[] }> = [];
@@ -126,6 +144,21 @@ export class SkyWhiteGameView {
             this.arenaScoreValue.node.setPosition(54,0,0);this.arenaScoreValue.isBold=true;
             this.arenaScorePlate.active=false;
             this.scope.add(()=>{if(isValid(this.arenaScorePlate,true)){this.arenaScorePlate.active=false;this.arenaScorePlate.removeFromParent();this.arenaScorePlate.destroy();}});
+            this.arenaTargetBar=createUiNode(child(hud,'TopHud'),'ArenaTargetBar',276,34);
+            this.arenaTargetBar.setPosition(0,-89,0);
+            drawPanel(this.arenaTargetBar.addComponent(Graphics),276,34,'#F3FAFF','#8FCDF1',15);
+            this.arenaTargetLabel=createLabelNode(this.arenaTargetBar,'ArenaTargetLabel','',15,hexColor('#1F4A78'),256,20);
+            this.arenaTargetLabel.node.setPosition(0,6,0);
+            this.arenaTargetLabel.overflow=Label.Overflow.SHRINK;
+            this.arenaTargetLabel.isBold=true;
+            const targetTrack=createUiNode(this.arenaTargetBar,'ArenaTargetTrack',248,8);
+            targetTrack.setPosition(0,-9,0);
+            drawPanel(targetTrack.addComponent(Graphics),248,8,'#D7EBF7','#B6DCF2',4);
+            const targetFillNode=createUiNode(this.arenaTargetBar,'ArenaTargetFill',244,6);
+            targetFillNode.setPosition(0,-9,0);
+            this.arenaTargetFill=targetFillNode.addComponent(Graphics);
+            this.arenaTargetBar.active=false;
+            this.scope.add(()=>{if(isValid(this.arenaTargetBar,true)){this.arenaTargetBar.active=false;this.arenaTargetBar.removeFromParent();this.arenaTargetBar.destroy();}});
             const native = child(hud, 'FooterExactReference/OriginalImageMapping/FooterExactNative');
             const bindings = native.getComponent(SkyWhiteFooterBindings);
             if (!bindings?.meldCount || !bindings.bufferCount || bindings.meldSlots.length !== 4
@@ -302,6 +335,7 @@ export class SkyWhiteGameView {
             this.lastArenaScore = arenaScore;
             this.arenaScoreValue.string = String(arenaScore);
         }
+        this.updateArenaTargetBar(arenaScore);
         const score = snapshot.arenaScore;
         const showCombo = this.arenaMode && !!score && score.comboCount > 0 && score.comboRemainingMs > 0 && !snapshot.terminal;
         if (showCombo !== this.lastShowCombo) {
@@ -368,6 +402,36 @@ export class SkyWhiteGameView {
                 lock.node.active = snapshot.bufferCapacity <= i + 6;
                 lock.button.interactable = !!this.pages && !terminal && snapshot.bufferCapacity === i + 6;
             });
+        }
+    }
+    private updateArenaTargetBar(currentScore: number): void {
+        const show = this.arenaMode && this.arenaTargetScore !== null;
+        if (show !== this.lastTargetBarActive) {
+            this.lastTargetBarActive = show;
+            this.arenaTargetBar.active = show;
+        }
+        if (!show || this.arenaTargetScore === null) return;
+        const target = this.arenaTargetScore;
+        const needed = Math.max(0, target + 1 - currentScore);
+        const overtaken = needed === 0;
+        const text = overtaken ? '已反超擂主 · +' + (currentScore - target) : '目标 ' + target + ' · 差' + needed + '分反超';
+        if (text !== this.lastTargetBarText) {
+            this.lastTargetBarText = text;
+            this.arenaTargetLabel.string = text;
+            this.arenaTargetLabel.color = hexColor(overtaken ? '#1C7C4B' : '#1F4A78');
+        }
+        const ratio = Math.min(1, Math.max(0, currentScore / (target + 1)));
+        const width = currentScore > 0 ? Math.max(6, Math.round(244 * ratio)) : 0;
+        const colorHex = overtaken ? '#3CC983' : ratio >= 0.75 ? '#F5A623' : '#3FA8F5';
+        if (width !== this.lastTargetBarWidth || colorHex !== this.lastTargetBarColor) {
+            this.lastTargetBarWidth = width;
+            this.lastTargetBarColor = colorHex;
+            this.arenaTargetFill.clear();
+            if (width > 0) {
+                this.arenaTargetFill.fillColor = hexColor(colorHex);
+                this.arenaTargetFill.roundRect(-122, -3, width, 6, Math.min(3, width / 2));
+                this.arenaTargetFill.fill();
+            }
         }
     }
     private applyStaticArt(node: Node, name: string): boolean {

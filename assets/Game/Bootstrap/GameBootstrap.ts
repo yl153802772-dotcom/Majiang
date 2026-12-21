@@ -757,21 +757,24 @@ export class GameBootstrap extends Component {
                         releaseTableEffects: () => ownedRoot?.releaseComboFx(),
                         start: async () => {
                             const wasEntered=entered;await ensureMounted();if(!current())return;
+                            this.skyView?.setArenaTargetScore(null);
                             const snapshot=session!.getSnapshot();
                             if(snapshot.mode!=='normal'||snapshot.levelNumber!==this.levelNumber) {
                                 const result=session!.dispatch({kind:'start-round',sessionId:snapshot.sessionId,mode:'normal',roundId:'normal-'+(this.sessionCounter+1),level:this.makeNormalLevel()});
                                 if(!result.accepted)throw Error('Normal round restore failed');
                             }else if(wasEntered&&!ownedRoot?.restart())throw Error('Round restart failed');
                         },
-                        startArena: async ticket => {
+                        startArena: async (ticket, challengeTargetScore = null) => {
                             const generated=generateArenaLevel(ticket.seed,ticket.id);
                             await ensureMounted();if(!current())throw Error('Game view closed');
+                            this.skyView?.setArenaTargetScore(challengeTargetScore);
                             const snapshot=session!.getSnapshot();
                             const result=session!.dispatch({kind:'start-round',sessionId:snapshot.sessionId,level:generated.level,mode:'arena',roundId:ticket.id});
                             if(!result.accepted)throw Error('Arena round rejected');
                         },
                         startDaily: async ticket => {
                             const generated=generateDailyLevel(ticket.seed);await ensureMounted(true);if(!current())throw Error('页面已关闭');
+                            this.skyView?.setArenaTargetScore(null);
                             const snap=session!.getSnapshot();const r=session!.dispatch({kind:'start-round',sessionId:snap.sessionId,mode:'daily',roundId:ticket.id,level:generated.level});
                             if(!r.accepted)throw Error('每日牌局启动失败');
                         },
