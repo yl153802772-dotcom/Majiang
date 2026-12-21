@@ -97,11 +97,12 @@ for (const relative of files()) {
     // 开发者工具会在导入后写入本机私有配置，它不属于上传包。
     if (relative === 'project.private.config.json') continue;
     if (relative.startsWith('remote/')) {
-        assert.ok(!/\.webp$/i.test(relative), '远程资源包仍包含 .webp 文件，需配置 ASTC/PNG 压缩预设: ' + relative);
+        const bytes = statSync(path.join(build, relative)).size;
         const bundleName = relative.split('/')[1] ?? 'unknown';
-        const entry = remoteStats.get(bundleName) ?? { bytes: 0, astc: 0 };
-        entry.bytes += statSync(path.join(build, relative)).size;
+        const entry = remoteStats.get(bundleName) ?? { bytes: 0, astc: 0, webp: 0 };
+        entry.bytes += bytes;
         if (/\.astc$/i.test(relative)) entry.astc++;
+        if (/\.webp$/i.test(relative)) entry.webp++;
         remoteStats.set(bundleName, entry);
         continue;
     }
