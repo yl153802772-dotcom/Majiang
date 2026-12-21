@@ -107,27 +107,22 @@ export class SkyWhiteGameView {
                     art.uiStyle !== 'legacy38' && art.faceStyle === 'delivered42', art.faceRects, art.uiCards);
                 this.scope.add(() => this.faces!.dispose());
             }
-            const applyCharMode = (l: Label): void => { l.overflow = Label.Overflow.NONE; l.cacheMode = Label.CacheMode.CHAR; };
             this.remaining = label(hud, 'TopHud/Remaining_Value');
-            applyCharMode(this.remaining);
             this.level = label(hud, 'TopHud/Level_Text');
-            applyCharMode(this.level);
             // 倒计时、星星钱包和擂台积分分别绑定各自数据，不共用数值字段。
-            this.clock=label(hud, 'TopHud/Clock_Value');
-            applyCharMode(this.clock);
-            this.clock.string = '06:00';
+            this.clock=label(hud, 'TopHud/Clock_Value');this.clock.string = '06:00';
             this.starValue = label(hud, 'TopHud/Star_Value');
-            applyCharMode(this.starValue);
             this.starValue.string = '0';
+            this.starValue.overflow = Label.Overflow.SHRINK;
             this.arenaScorePlate=createUiNode(child(hud,'TopHud'),'ArenaScorePlate',248,44);
             this.arenaScorePlate.setPosition(0,-48,0);
             if (!this.applyStaticArt(this.arenaScorePlate, 'arena_score_face')) {
                 drawPanel(this.arenaScorePlate.addComponent(Graphics),248,44,'#F5FBFF','#8FCDF1',22);
                 const accent=createUiNode(this.arenaScorePlate,'GoldRim',236,34);
                 const rim=accent.addComponent(Graphics);rim.strokeColor=hexColor('#E6C987');rim.lineWidth=1;rim.roundRect(-118,-17,236,34,17);rim.stroke();
-                createLabelNode(this.arenaScorePlate,'ArenaScoreTitle','本局积分',18,hexColor('#214C80'),100,36,true).node.setPosition(-54,0,0);
+                createLabelNode(this.arenaScorePlate,'ArenaScoreTitle','本局积分',18,hexColor('#214C80'),100,36).node.setPosition(-54,0,0);
             }
-            this.arenaScoreValue=createLabelNode(this.arenaScorePlate,'ArenaScoreValue','0',26,hexColor('#B7802F'),106,38,true);
+            this.arenaScoreValue=createLabelNode(this.arenaScorePlate,'ArenaScoreValue','0',26,hexColor('#B7802F'),106,38);
             this.arenaScoreValue.node.setPosition(54,0,0);this.arenaScoreValue.isBold=true;
             this.arenaScorePlate.active=false;
             this.scope.add(()=>{if(isValid(this.arenaScorePlate,true)){this.arenaScorePlate.active=false;this.arenaScorePlate.removeFromParent();this.arenaScorePlate.destroy();}});
@@ -137,9 +132,7 @@ export class SkyWhiteGameView {
                 || bindings.bufferBlocks.length !== 8 || (art ? bindings.firstTiles.length !== 8 || bindings.secondTiles.length !== 8 : bindings.firstCards.length !== 8 || bindings.secondCards.length !== 8))
                 throw new Error('Footer prefab bindings incomplete');
             this.meldCount = bindings.meldCount;
-            applyCharMode(this.meldCount);
             this.bufferCount = bindings.bufferCount;
-            applyCharMode(this.bufferCount);
             if (bindings.addButton) {
                 const button=bindings.addButton,node=button.node,sprite=node.getComponent(Sprite),wasEnabled=sprite?.enabled;
                 if(sprite)sprite.enabled=false;
@@ -167,10 +160,10 @@ export class SkyWhiteGameView {
                 }
                 const arena=createUiNode(node,'ArenaStockBadge',42,26);arena.setPosition(17,29,0);
                 drawPanel(arena.addComponent(Graphics),42,26,'#FFF4D1','#D9A955',13);
-                const arenaText=createLabelNode(arena,'ArenaStockCount','',17,hexColor('#174C83'),38,25,true);
+                const arenaText=createLabelNode(arena,'ArenaStockCount','',17,hexColor('#174C83'),38,25);
                 const global=createUiNode(node,'GlobalStockBadge',42,25);global.setPosition(-17,-13,0);
                 drawPanel(global.addComponent(Graphics),42,25,'#E7F6FF','#7BBBEF',12);
-                const globalText=createLabelNode(global,'GlobalStockCount','',16,hexColor('#174C83'),39,24,true);
+                const globalText=createLabelNode(global,'GlobalStockCount','',16,hexColor('#174C83'),39,24);
                 this.toolBadges.push({tool:name,video,arena,arenaText,global,globalText});
                 const click = (): void => { if (!this.disposed) pages.tool(name); };
                 node.on(Button.EventType.CLICK, click);
@@ -210,8 +203,8 @@ export class SkyWhiteGameView {
             this.toast = this.text('Toast', '', 325, 192, 22, 600, 40);
             this.toast.node.active = false;
             this.comboRoot=createUiNode(this.root,'ArenaCombo',210,92);placeAtDesign(projector,this.comboRoot,126,255);
-            this.comboLabel=createLabelNode(this.comboRoot,'ArenaComboLabel','',38,hexColor('#FFFFFF'),210,62,true);
-            this.comboLabel.node.setPosition(0,15,0);
+            this.comboLabel=createLabelNode(this.comboRoot,'ArenaComboLabel','',38,hexColor('#FFFFFF'),210,62);
+            this.comboLabel.node.setPosition(0,15,0);this.comboLabel.overflow=Label.Overflow.SHRINK;
             this.comboLabel.enableOutline=true;this.comboLabel.outlineColor=hexColor('#168F9A');this.comboLabel.outlineWidth=3;
             const back=createUiNode(this.comboRoot,'ArenaComboTrack',182,12);back.setPosition(0,-29,0);
             drawPanel(back.addComponent(Graphics),182,12,'#568A9D','#D5FAFF',6);

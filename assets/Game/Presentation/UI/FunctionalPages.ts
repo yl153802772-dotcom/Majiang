@@ -853,7 +853,7 @@ export class FunctionalPages {
         g.fillColor=hexColor('#F7D777');g.roundRect(-25,-20,50,38,8);g.fill();
         g.fillColor=hexColor('#65B9EF');g.rect(-5,-20,10,47);g.fill();
         g.fillColor=hexColor('#FFF4D1');g.roundRect(-30,15,60,10,5);g.fill();
-        this.dailyToolCount=createLabelNode(node,'DailyGiftCount','3/3',17,hexColor('#174C83'),58,23,true);
+        this.dailyToolCount=createLabelNode(node,'DailyGiftCount','3/3',17,hexColor('#174C83'),58,23);
         this.dailyToolCount.node.setPosition(38,52,0);
         this.refreshDailyToolButton();
     }

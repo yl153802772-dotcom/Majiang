@@ -1,7 +1,7 @@
 import {generateDailyLevel} from '../Config/DailyConfig';
 import {createNormalProgressSync} from '../Presentation/NormalProgressSync';
 import type {NormalProgressSync} from '../Presentation/NormalProgressSync';
-import { loadMahjongArt, loadMahjongUiCards, warmUpMahjongShaders } from '../Presentation/Table3D/MahjongModels';
+import { loadMahjongArt, loadMahjongUiCards } from '../Presentation/Table3D/MahjongModels';
 import type { MahjongArt } from '../Presentation/Table3D/MahjongModels';
 import { createMahjongEntrance, MahjongEntranceStyle } from '../Presentation/Table3D/MahjongEntrance';
 import { PILE_TABLE } from '../Presentation/Table3D/MahjongPileLayout';
@@ -808,13 +808,11 @@ export class GameBootstrap extends Component {
             this.clearError();
             if (sys.platform === sys.Platform.WECHAT_GAME && this.sceneHud) {
                 if (this.prefetchTimer !== null) clearTimeout(this.prefetchTimer);
-                // 首页渲染稳定后 1.5s 利用空闲带宽静默预取 game-3d 分包，随后分帧预编译 3D 核心 Shader，消除首进局编译卡顿。
+                // 首页渲染稳定后 1.5s 利用空闲带宽静默预取 game-3d 分包，缩短首次开局等待。
                 this.prefetchTimer = setTimeout(() => {
                     this.prefetchTimer = null;
                     if (current() && !this.tableVisible) {
-                        void SubpackageLoader.Instance.load('game-3d', { scope, timeoutMs: 30000 })
-                            .then(() => { if (current() && !this.tableVisible) return warmUpMahjongShaders(scope, () => !current() || this.tableVisible); })
-                            .catch(() => {});
+                        void SubpackageLoader.Instance.load('game-3d', { scope, timeoutMs: 30000 }).catch(() => {});
                     }
                 }, 1500);
             }

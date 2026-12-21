@@ -118,61 +118,6 @@ export async function loadMahjongArt(scope: LifecycleScope, loadUiCards=true): P
         glyphTexture:faceAtlas.texture,faceStyle:'legacy38',faces:new Map(ALL_CARDS.map(c=>[cardKey(c),faceAtlas.texture]))};
 }
 
-let mahjongShadersWarmed = false;
-/**
- * 首页空闲时分帧静默预编译 3D 麻将核心 Shader，避免首次进牌桌触发 500ms+ 同步 getProgramParameter 卡顿。
- * 临时 Material 编译完成后立即销毁，已编译的 WebGL Program 会留在引擎 programLib 全局缓存中。
- */
-export async function warmUpMahjongShaders(scope: LifecycleScope, isCancelled: () => boolean): Promise<void> {
-    if (mahjongShadersWarmed || !scope.isActive || isCancelled()) return;
-    mahjongShadersWarmed = true;
-    const steps: Array<() => void> = [
-        () => {
-            const mat = new Material();
-            try {
-                mat.initialize({ effectName: 'builtin-standard', defines: { USE_INSTANCING: true, USE_PBR_MAP: false, USE_EMISSIVE_MAP: false } });
-                for (const pass of mat.passes) pass.getShaderVariant();
-            } finally { if (isValid(mat, true)) mat.destroy(); }
-        },
-        () => {
-            const mat = new Material();
-            try {
-                mat.initialize({ effectName: 'builtin-unlit', technique: 1, defines: { USE_VERTEX_COLOR: true, USE_INSTANCING: true } });
-                for (const pass of mat.passes) pass.getShaderVariant();
-            } finally { if (isValid(mat, true)) mat.destroy(); }
-        },
-        () => {
-            const mat = new Material();
-            try {
-                mat.initialize({ effectName: 'builtin-unlit', defines: { USE_INSTANCING: true } });
-                for (const pass of mat.passes) pass.getShaderVariant();
-            } finally { if (isValid(mat, true)) mat.destroy(); }
-        },
-    ];
-    if (director.root?.device.hasFeature(gfx.Feature.INSTANCED_ARRAYS)) {
-        const effectHandle = await ResManager.Instance.acquire('materials/face_atlas_instanced', EffectAsset, { bundle: 'game-3d', scope, timeoutMs: 15000 }).catch(() => undefined);
-        if (effectHandle && scope.isActive && !isCancelled()) {
-            steps.push(() => {
-                const mat = new Material();
-                try {
-                    mat.initialize({ effectAsset: effectHandle.value, defines: { USE_INSTANCING: true } });
-                    for (const pass of mat.passes) pass.getShaderVariant();
-                } finally {
-                    if (isValid(mat, true)) mat.destroy();
-                    effectHandle.release();
-                }
-            });
-        } else {
-            effectHandle?.release();
-        }
-    }
-    for (const run of steps) {
-        if (!scope.isActive || isCancelled()) return;
-        try { run(); } catch {}
-        await new Promise<void>(resolve => setTimeout(resolve, 80));
-    }
-}
-
 /** 共用模型/材质由场景owner持有；节点移除后帧末释放，资源句柄提前关闭也不会悬空。 */
 export class MahjongModels {
     // 中文注释：统计本场景持有/释放次数（含借用共享资产），不是引擎GPU新建次数。

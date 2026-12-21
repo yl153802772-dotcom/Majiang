@@ -14,8 +14,6 @@ export class AudioSystem {
     private music?: Voice;
     private voices = new Set<Voice>();
     private voicePool: PooledVoice[] = [];
-    private sfxOneShot?: PooledVoice;
-    private oneShotTimers = new Map<ReturnType<typeof setTimeout>, ResourceHandle<AudioClip>>();
     private readonly maxPoolSize = 6;
     private limit = 16;
     private pendingVoices = 0;
@@ -34,30 +32,6 @@ export class AudioSystem {
         this.root = root; this.limit = maxVoices; this.scope = new LifecycleScope(); ++this.generation;
     }
     private requireRoot(): Node { if (!this.root || !isValid(this.root)) throw new Error('Audio not initialized'); return this.root; }
-    private ensureOneShotSource(root: Node): PooledVoice | undefined {
-        if (this.sfxOneShot && isValid(this.sfxOneShot.node, true) && isValid(this.sfxOneShot.source, true)) {
-            return this.sfxOneShot;
-        }
-        if (this.sfxOneShot && isValid(this.sfxOneShot.node, true)) this.sfxOneShot.node.destroy();
-        this.sfxOneShot = undefined;
-        const node = new Node('SfxOneShot');
-        node.setParent(root);
-        const source = node.addComponent(AudioSource);
-        source.playOnAwake = false;
-        if (typeof (source as { playOneShot?: unknown }).playOneShot !== 'function') {
-            node.destroy();
-            return undefined;
-        }
-        this.sfxOneShot = { node, source };
-        return this.sfxOneShot;
-    }
-    private clearOneShotTimers(): void {
-        for (const [timer, clip] of Array.from(this.oneShotTimers.entries())) {
-            clearTimeout(timer);
-            this.oneShotTimers.delete(timer);
-            clip.release();
-        }
-    }
     async playBGM(path: string, bundle?: string): Promise<void> {
         const root = this.requireRoot(), token = ++this.musicToken, scope = this.scope;
         if (!this.enabled) return;
@@ -79,37 +53,14 @@ export class AudioSystem {
     async playSound(path: string, options: { bundle?: string; channel?: string; volume?: number } = {}): Promise<boolean> {
         const root = this.requireRoot(), scope = this.scope, generation = this.generation, sfxToken = this.sfxToken, requestedAt = Date.now();
         const channel = options.channel ?? 'effect', channelToken = this.channelTokens.get(channel) ?? 0;
-        const activeCount = this.voices.size + this.oneShotTimers.size;
-        if (!this.enabled || this.suspended || activeCount + this.pendingVoices >= this.limit) return false;
+        if (!this.enabled || this.suspended || this.voices.size + this.pendingVoices >= this.limit) return false;
         this.pendingVoices++;
         try {
         const clip = await ResManager.Instance.acquire(path, AudioClip, { bundle: options.bundle, scope, timeoutMs: 15000 });
         if (generation !== this.generation || sfxToken !== this.sfxToken || channelToken !== (this.channelTokens.get(channel) ?? 0)
             || Date.now() - requestedAt > (channel === 'voice' ? 3000 : 1500)
-            || !this.enabled || this.suspended || !scope.isActive || !isValid(root) || clip.released
-            || this.voices.size + this.oneShotTimers.size >= this.limit) { clip.release(); return false; }
-        const finalVolume = clamp01((options.volume ?? 1) * this.volume);
-        // 短音效（effect / ui）复用常驻 AudioSource.playOneShot，避免微信 Android 反复拆建 InnerAudioContext 引发 115ms 主线程卡顿。
-        if (channel !== 'voice') {
-            const oneShot = this.ensureOneShotSource(root);
-            if (oneShot) {
-                try {
-                    oneShot.source.playOneShot(clip.value, finalVolume);
-                    const durationSec = typeof clip.value.getDuration === 'function' ? clip.value.getDuration() : 1;
-                    const releaseMs = Math.max(200, Math.min(8000, Math.ceil((Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 1) * 1000) + 150));
-                    const timer = setTimeout(() => {
-                        this.oneShotTimers.delete(timer);
-                        clip.release();
-                    }, releaseMs);
-                    this.oneShotTimers.set(timer, clip);
-                    return true;
-                } catch (error) {
-                    clip.release();
-                    throw error;
-                }
-            }
-        }
-        const voice = this.createVoice(root, clip, channel, finalVolume, false);
+            || !this.enabled || this.suspended || !scope.isActive || !isValid(root) || clip.released || this.voices.size >= this.limit) { clip.release(); return false; }
+        const voice = this.createVoice(root, clip, channel, clamp01((options.volume ?? 1) * this.volume), false);
         this.voices.add(voice);
         try {
             voice.node.once(AudioSource.EventType.ENDED, () => this.release(voice, true));
@@ -157,7 +108,7 @@ export class AudioSystem {
         const canRecycle = recycle && !voice.loop && !!this.root && isValid(this.root) && this.voicePool.length < this.maxPoolSize;
         runCleanups('Audio voice cleanup failed', [
             () => { if (isValid(voice.source, true)) voice.source.stop(); },
-            () => { if (!canRecycle && isValid(voice.source, true)) voice.source.clip = null; },
+            () => { if (isValid(voice.source, true)) voice.source.clip = null; },
             () => {
                 if (canRecycle && isValid(voice.node, true) && isValid(voice.source, true) && voice.source.node === voice.node) {
                     this.voicePool.push({ node: voice.node, source: voice.source });
@@ -212,20 +163,17 @@ export class AudioSystem {
     stopAllSfx(): void {
         ++this.sfxToken;
         this.pendingVoices = 0;
-        this.clearOneShotTimers();
         runCleanups('Sound collection cleanup failed', Array.from(this.voices).map(voice => () => this.release(voice, false)));
     }
     dispose(): void {
-        const music = this.music, voices = Array.from(this.voices), pooled = this.voicePool.splice(0), oneShot = this.sfxOneShot, scope = this.scope;
-        this.music = undefined; this.sfxOneShot = undefined; this.voices.clear(); this.root = undefined;
+        const music = this.music, voices = Array.from(this.voices), pooled = this.voicePool.splice(0), scope = this.scope;
+        this.music = undefined; this.voices.clear(); this.root = undefined;
         this.channelTokens.clear();
         ++this.musicToken; ++this.generation; this.pendingVoices = 0; this.suspended = false;
-        this.clearOneShotTimers();
         runCleanups('Audio system cleanup failed', [
             () => { if (music) this.cleanupVoice(music, false); },
             ...voices.map(voice => () => this.cleanupVoice(voice, false)),
-            ...pooled.map(slot => () => { if (isValid(slot.source, true)) slot.source.clip = null; if (isValid(slot.node, true)) slot.node.destroy(); }),
-            () => { if (oneShot && isValid(oneShot.node, true)) oneShot.node.destroy(); },
+            ...pooled.map(slot => () => { if (isValid(slot.node, true)) slot.node.destroy(); }),
             () => scope.dispose(),
         ]);
     }
