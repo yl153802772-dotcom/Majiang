@@ -23,7 +23,10 @@
     "removeTextureInBundle": true,
     "removeImageInBundle": true,
     "removeSpriteAtlasInBundle": true,
-    "compressSettings": {},
+    "compressSettings": {
+      "useCompressTexture": true,
+      "presetId": "wechat-astc-6x6-rgba"
+    },
     "textureSetting": {
       "wrapModeS": "clamp",
       "wrapModeT": "clamp",

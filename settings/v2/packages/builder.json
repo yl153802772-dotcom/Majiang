@@ -107,5 +107,49 @@
         }
       }
     }
+  },
+  "textureCompressConfig": {
+    "genMipmaps": false,
+    "userPreset": {
+      "wechat-astc-5x5-rgba": {
+        "name": "WeChat ASTC 5x5 RGBA (High Quality)",
+        "options": {
+          "miniGame": {
+            "astc_5x5": {
+              "quality": "fast"
+            },
+            "png": {
+              "quality": 80
+            }
+          }
+        }
+      },
+      "wechat-astc-6x6-rgba": {
+        "name": "WeChat ASTC 6x6 RGBA",
+        "options": {
+          "miniGame": {
+            "astc_6x6": {
+              "quality": "fast"
+            },
+            "png": {
+              "quality": 80
+            }
+          }
+        }
+      },
+      "wechat-astc-6x6-jpg": {
+        "name": "WeChat ASTC 6x6 JPG",
+        "options": {
+          "miniGame": {
+            "astc_6x6": {
+              "quality": "fast"
+            },
+            "jpg": {
+              "quality": 82
+            }
+          }
+        }
+      }
+    }
   }
 }

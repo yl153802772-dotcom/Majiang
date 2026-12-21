@@ -14,8 +14,6 @@ const requiredPaths = {
     'game-home': ['Prefabs/Pages/HomePage', 'Prefabs/Pages/FailurePage', 'Textures/sky_home/spriteFrame'],
     'game-3d': ['prefabs/white', 'prefabs/characters_1', 'textures/atlases/glyphs_38/texture', 'textures/atlases/legacy_faces'],
     'game-vfx': ['Prefabs/MahjongComboFx', 'Textures/combo_atlas_v6/texture'],
-    'game-result-success': [0, 1, 2].map(index => 'success_' + index + '/texture'),
-    'game-result-failure': [0, 1, 2].map(index => 'failure_' + index + '/texture'),
 };
 const { subpackages, openDataContext } = read('game.json');
 assert.equal(openDataContext, 'openDataContext', '好友榜缺少微信开放数据域入口');
@@ -37,14 +35,26 @@ assert.ok(settingsFile, '引擎资源配置缺失');
 const settings = read('src/' + settingsFile);
 assert.equal(settings.engine.platform, 'wechatgame');
 const remoteBundles = settings.assets.remoteBundles;
-assert.deepEqual([...remoteBundles].sort(), ['game-arena', 'game-audio', 'game-daily'], '擂台、音频与每日地图应使用独立远程 Bundle');
+assert.deepEqual([...remoteBundles].sort(), ['game-arena', 'game-audio', 'game-daily', 'game-result-failure', 'game-result-success'], '擂台、音频、每日地图与结算动画应使用独立远程 Bundle');
 assert.ok(!packages.has('game-daily'), '地图不能重复进入微信分包');
 assert.ok(!packages.has('game-arena'), '远程擂台不能重复进入微信分包');
 assert.ok(!packages.has('game-audio'), '远程音频不能重复进入微信分包');
+assert.ok(!packages.has('game-result-success'), '远程胜利结算动画不能重复进入微信分包');
+assert.ok(!packages.has('game-result-failure'), '远程失败结算动画不能重复进入微信分包');
 assert.ok(read('project.config.json').packOptions?.ignore?.some(rule => rule.type === 'folder' && rule.value === 'remote'), '远程资源必须从微信上传包排除');
 const arena = bundleConfig('remote/game-arena');
 const audio = bundleConfig('remote/game-audio');
 const daily = bundleConfig('remote/game-daily');
+const resultSuccess = bundleConfig('remote/game-result-success');
+const resultFailure = bundleConfig('remote/game-result-failure');
+assert.deepEqual(resultSuccess.deps, [], '胜利结算 Bundle 不应跨包引用');
+assert.deepEqual(resultFailure.deps, [], '失败结算 Bundle 不应跨包引用');
+const resultSuccessPaths = new Set(Object.values(resultSuccess.paths).map(([p]) => p));
+const resultFailurePaths = new Set(Object.values(resultFailure.paths).map(([p]) => p));
+for (const index of [0, 1, 2]) {
+    assert.ok(resultSuccessPaths.has('success_' + index + '/texture'), '远程胜利结算缺少 success_' + index);
+    assert.ok(resultFailurePaths.has('failure_' + index + '/texture'), '远程失败结算缺少 failure_' + index);
+}
 assert.deepEqual(daily.deps, [], '地图Bundle不应跨包引用');
 const dailyPaths=new Set(Object.values(daily.paths).map(([p])=>p));
 for(const p of ['regions','region_ids','china_regions','map_material/spriteFrame','page_base_locked/spriteFrame','ui_protected_overlay/spriteFrame','ui_variable_erase/spriteFrame','labels/chongqing/spriteFrame','ui/selected_pin/spriteFrame'])assert.ok(dailyPaths.has(p),'每日地图资源缺失 '+p);

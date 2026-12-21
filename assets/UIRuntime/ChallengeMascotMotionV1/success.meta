@@ -7,7 +7,7 @@
   "subMetas": {},
   "userData": {
     "isBundle": true,
-    "bundleConfigID": "wechat-local-subpackage",
+    "bundleConfigID": "wechat-remote-assets",
     "bundleName": "game-result-success",
     "priority": 1
   }

@@ -198,7 +198,9 @@ export class BoardView {
     private tableParent:Node;
     private readonly resources: BoardResources;
     private readonly views = new Map<BlockID, BlockView | MahjongBlockView>();
+    private readonly pendingEntries = new Map<BlockID, BoardBlockSnapshot>();
     private readonly viewPool = new Map<string, MahjongBlockView[]>();
+    private readonly tmpFlightQuat = new Quat();
     private pooledViewCount = 0;
     private static readonly MAX_POOLED_VIEWS = 200;
     private readonly labelRoot: Node | null;
@@ -280,10 +282,19 @@ export class BoardView {
         if (!this.hintIds.length) this.hintAge = 0;
         this.resources.artwork?.setHintOpacity(mahjongHintOpacity(this.hintAge));
         if(this.resources.artwork&&newSession){
-            this.recycleAllViews();this.rigid?.clear();
-            for(const entry of boardEntries){const model=this.acquireBlockView(entry);this.views.set(entry.definition.id,model);}
+            this.recycleAllViews();this.pendingEntries.clear();this.rigid?.clear();
+            if(this.resources.artwork.art.variants){
+                // 延迟到发牌物理真正 spawn 显隐时再按帧逐批取/建 3D 牌节点，避免开局首帧同步创建 190 块牌引发 BigJank。
+                for(const entry of boardEntries)this.pendingEntries.set(entry.definition.id,entry);
+            }else{
+                for(const entry of boardEntries){const model=this.acquireBlockView(entry);this.views.set(entry.definition.id,model);}
+            }
         }
         const entryById = new Map(boardEntries.map(entry => [entry.definition.id, entry]));
+        if(this.pendingEntries.size){
+            for(const id of Array.from(this.pendingEntries.keys()))if(!entryById.has(id))this.pendingEntries.delete(id);
+            for(const entry of boardEntries)if(!this.views.has(entry.definition.id))this.pendingEntries.set(entry.definition.id,entry);
+        }
 
         for (const [blockId, view] of this.views) {
             const entry = entryById.get(blockId);
@@ -293,7 +304,7 @@ export class BoardView {
         if (this.resources.artwork) {
             if(this.resources.artwork.art.variants){
                 if(!this.rigid)this.rigid=new EngineMahjongTable(this.tableRootForRigid(),this.projector);
-                const toTile=(entry:BoardBlockSnapshot)=>{const id=entry.definition.id;return{id,concealed:entry.concealed,count:entry.definition.cards.length as 1|2,pose:entry.placement.pile??getMahjongPilePose(id),apply:(pose:MahjongPilePose,visible=true)=>{const v=this.views.get(id) as MahjongBlockView;v.setPose(pose,this.projector);v.node.active=visible;}};};
+                const toTile=(entry:BoardBlockSnapshot)=>{const id=entry.definition.id;return{id,concealed:entry.concealed,count:entry.definition.cards.length as 1|2,pose:entry.placement.pile??getMahjongPilePose(id),apply:(pose:MahjongPilePose,visible=true)=>{let v=this.views.get(id) as MahjongBlockView|undefined;if(!v){if(!visible)return;v=this.ensureBlockView(this.pendingEntries.get(id)??entry);}v.setPose(pose,this.projector);v.node.active=visible;}};};
                 if(newSession){this.opened=false;this.cancelFlight();this.settled=false;const opening=this.dealSessionId!==snapshot.sessionId;this.dealSessionId=snapshot.sessionId;this.rigid.start(boardEntries.map(toTile),opening);}
                 else if (this.toolLayout) {
                     const { ids, redeal, drop } = this.toolLayout;
@@ -310,7 +321,7 @@ export class BoardView {
                 } else if(previous){const ids=new Set(boardEntries.map(e=>e.definition.id)),removed=previous.board.filter(e=>!ids.has(e.definition.id)).map(e=>e.definition.id);if(removed.length)this.rigid.remove(removed);}
                 if(this.rigid.running){
                     // 中文注释：HUD秒跳/事件重绘不得把活动刚体瞬间拉回旧快照姿态；直接遍历零拷贝，不克隆位姿数组。
-                    this.rigid.forEachPose((id, pose) => {const v=this.views.get(id) as MahjongBlockView|undefined;if(v&&this.rigid!.isRevealed(id)){v.setPose(pose,this.projector);v.node.active=true;}});
+                    this.rigid.forEachPose((id, pose) => {if(!this.rigid!.isRevealed(id))return;let v=this.views.get(id) as MahjongBlockView|undefined;if(!v){const pending=this.pendingEntries.get(id);if(pending)v=this.ensureBlockView(pending);}if(v){v.setPose(pose,this.projector);v.node.active=true;}});
                     const visibleFacts=new Set((this.inputSnapshot?.board??boardEntries).map(e=>e.definition.id));
                     for(const [id,view]of this.views)if(visibleFacts.has(id)&&!this.rigid.isRevealed(id))view.node.active=false;
                 }
@@ -393,7 +404,7 @@ export class BoardView {
         }
     }
     update(dt:number):void {this.entrance?.update(dt);this.neighbours.update(dt);if(this.rigid?.update(dt)){this.settled=true;this.opened=true;}
-        if(this.flight){this.syncFlightCamera();const f=this.flight;f.age+=Math.min(dt,.05);const t=Math.min(1,f.age/.16),q=1-Math.pow(1-t,3);if(f.rotation){const sign=f.rotation[3]<0?-1:1,v=f.rotation.map((n,i)=>n*sign*(1-q)+(i===3?q:0)),d=Math.hypot(...v);f.node.setRotation(new Quat(v[0]/d,v[1]/d,v[2]/d,v[3]/d));}else f.node.setRotationFromEuler(f.tilt*(1-q),0,f.angle*(1-q));f.node.setPosition(f.from.x+(f.to.x-f.from.x)*q,f.from.y+(f.to.y-f.from.y)*q,f.from.z+(f.to.z-f.from.z)*q+Math.sin(t*Math.PI)*.22);if(t===1)this.cancelFlight();}}
+        if(this.flight){this.syncFlightCamera();const f=this.flight;f.age+=Math.min(dt,.05);const t=Math.min(1,f.age/.16),q=1-Math.pow(1-t,3);if(f.rotation){const sign=f.rotation[3]<0?-1:1,v=f.rotation.map((n,i)=>n*sign*(1-q)+(i===3?q:0)),d=Math.hypot(...v);this.tmpFlightQuat.set(v[0]/d,v[1]/d,v[2]/d,v[3]/d);f.node.setRotation(this.tmpFlightQuat);}else f.node.setRotationFromEuler(f.tilt*(1-q),0,f.angle*(1-q));f.node.setPosition(f.from.x+(f.to.x-f.from.x)*q,f.from.y+(f.to.y-f.from.y)*q,f.from.z+(f.to.z-f.from.z)*q+Math.sin(t*Math.PI)*.22);if(t===1)this.cancelFlight();}}
     hitTest(x:number,y:number):BlockID|null {
         const snapshot=this.inputSnapshot??this.lastSnapshot;if(!snapshot||!this.canSelect)return null;
         if(this.opened&&this.rigid?.running){
@@ -407,7 +418,7 @@ export class BoardView {
         return this.geometry?this.geometry.hit(snapshot.board,x,y):hitMahjongPile(snapshot.board,x,y);
     }
 
-    private tableRootForRigid():Node {return this.views.values().next().value!.node.parent!;}
+    private tableRootForRigid():Node {return this.tableParent;}
     get isFlying(){return !!this.flight;}
     takeMovingLayout(){return this.opened&&this.rigid?.running?this.rigid.poses():null;}
     takeSettled(){if(!this.settled)return null;this.settled=false;return this.rigid!.poses();}
@@ -424,6 +435,7 @@ export class BoardView {
         this.toolLayout = null;
         this.lastSnapshot = this.inputSnapshot = this.geometry = null;
         this.lastGeometryBoard = null;
+        this.pendingEntries.clear();
         this.hintIds = []; this.hintAge = 0; this.hintSession = null;
         this.resources.artwork?.setHintOpacity(0);
         if (this.resources.artwork) {
@@ -431,6 +443,16 @@ export class BoardView {
         } else {
             for (const tile of this.views.values()) tile.reset();
         }
+    }
+    private ensureBlockView(entry: BoardBlockSnapshot): MahjongBlockView {
+        const existing = this.views.get(entry.definition.id);
+        if (existing instanceof MahjongBlockView) return existing;
+        const model = this.acquireBlockView(entry);
+        this.views.set(entry.definition.id, model);
+        this.pendingEntries.delete(entry.definition.id);
+        model.node.setScale(1, 1, 1);
+        model.render(entry, this.projector, this.hintIds.includes(entry.definition.id));
+        return model;
     }
     private recycleAllViews(): void {
         for (const tile of this.views.values()) {
@@ -539,6 +561,7 @@ export class BoardView {
         this.rigid?.dispose();this.cancelFlight();if(this.flightCamera){if(isValid(this.flightCamera.node,true))this.flightCamera.node.destroy();this.flightCamera=null;}
         this.neighbours.dispose();
         this.lastSnapshot=null;
+        this.pendingEntries.clear();
         for (const view of this.views.values()) view.dispose();
         this.views.clear();
         this.disposeViewPool();
