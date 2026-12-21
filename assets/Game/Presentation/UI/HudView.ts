@@ -38,6 +38,7 @@ export function createLabelNode(
     color: Color,
     width: number,
     height: number,
+    charMode = false,
 ): Label {
     const node = createUiNode(parent, name, width, height);
     const label = node.addComponent(Label);
@@ -48,7 +49,13 @@ export function createLabelNode(
     label.fontFamily = 'Arial';
     label.horizontalAlign = Label.HorizontalAlign.CENTER;
     label.verticalAlign = Label.VerticalAlign.CENTER;
-    label.overflow = Label.Overflow.SHRINK;
+    if (charMode) {
+        label.overflow = Label.Overflow.NONE;
+        label.cacheMode = Label.CacheMode.CHAR;
+    } else {
+        label.overflow = Label.Overflow.SHRINK;
+        label.cacheMode = Label.CacheMode.BITMAP;
+    }
     label.enableWrapText = false;
     return label;
 }

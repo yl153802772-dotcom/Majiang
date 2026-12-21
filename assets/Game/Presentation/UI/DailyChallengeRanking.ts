@@ -13,14 +13,14 @@ export class DailyChallengeRanking {
     private backgrounds:SpriteFrame[]=[];private medals:SpriteFrame[]=[];private fallback?:SpriteFrame;
     private background?:Node;private backgroundFrame?:SpriteFrame;private reloadAt=0;
     private page=0;private board?:DailyBoard;private receivedAt=0;private busy=false;
-    private status?:Label;private countdown?:Label;private pager?:Label;private summary?:Label;private contribution?:Label;
+    private status?:Label;private countdown?:Label;private lastCountdownText='';private pager?:Label;private summary?:Label;private contribution?:Label;
     constructor(parent:Node,owner:LifecycleScope,private readonly loadBoard:()=>Promise<DailyBoard>,private readonly onClose:()=>void){
         this.scope=owner.child();this.node=createUiNode(parent,'DailyChallengeRanking',720,1280);
         const block=createUiNode(this.node,'ModalBlocker',1600,2800);block.addComponent(BlockInputEvents);
         this.scope.add(()=>this.clearView());
     }
     private text(parent:Node,name:string,value:string,x:number,y:number,w:number,h:number,size:number):Label{
-        const l=createLabelNode(parent,name,value,size,ink(),w,h);l.fontFamily='serif';l.overflow=Label.Overflow.SHRINK;l.node.setPosition(x,y,0);return l;
+        const l=createLabelNode(parent,name,value,size,ink(),w,h);l.fontFamily='serif';l.node.setPosition(x,y,0);return l;
     }
     private sprite(parent:Node,name:string,frame:SpriteFrame,x:number,y:number,w:number,h:number):Node{
         const n=createUiNode(parent,name,w,h);n.setPosition(x,y,0);const s=n.addComponent(Sprite);s.spriteFrame=frame;s.sizeMode=Sprite.SizeMode.CUSTOM;s.trim=false;return n;
@@ -109,7 +109,8 @@ export class DailyChallengeRanking {
     private tick():void{
         if(!this.board||!this.scope.isActive)return;const seconds=Math.max(0,Math.ceil((this.board.weekEnd-this.board.serverNow-(Date.now()-this.receivedAt))/1000));
         const days=Math.floor(seconds/86400),hours=Math.floor(seconds%86400/3600),minutes=Math.floor(seconds%3600/60);
-        this.countdown!.string=seconds>0?`本周结束还剩 ${days}天${hours}小时${minutes}分`:'新一周已开始，正在更新…';
+        const nextText=seconds>0?`本周结束还剩 ${days}天${hours}小时${minutes}分`:'新一周已开始，正在更新…';
+        if(nextText!==this.lastCountdownText){this.lastCountdownText=nextText;this.countdown!.string=nextText;}
         if(seconds===0&&!this.busy&&Date.now()>=this.reloadAt)void this.refresh();
     }
     fit(width:number,height:number,x:number,y:number):void{

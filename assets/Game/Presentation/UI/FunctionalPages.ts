@@ -853,7 +853,7 @@ export class FunctionalPages {
         g.fillColor=hexColor('#F7D777');g.roundRect(-25,-20,50,38,8);g.fill();
         g.fillColor=hexColor('#65B9EF');g.rect(-5,-20,10,47);g.fill();
         g.fillColor=hexColor('#FFF4D1');g.roundRect(-30,15,60,10,5);g.fill();
-        this.dailyToolCount=createLabelNode(node,'DailyGiftCount','3/3',17,hexColor('#174C83'),58,23);
+        this.dailyToolCount=createLabelNode(node,'DailyGiftCount','3/3',17,hexColor('#174C83'),58,23,true);
         this.dailyToolCount.node.setPosition(38,52,0);
         this.refreshDailyToolButton();
     }
@@ -863,7 +863,8 @@ export class FunctionalPages {
         const day=Math.floor((Date.now()+8*60*60*1000)/(24*60*60*1000));
         const remaining=state.dailyGlobalToolDay!==null&&day<state.dailyGlobalToolDay?0
             :3-(state.dailyGlobalToolDay===day?state.dailyGlobalToolClaims:0);
-        this.dailyToolCount.string=remaining+'/3';
+        const nextText=remaining+'/3';
+        if(this.dailyToolCount.string!==nextText)this.dailyToolCount.string=nextText;
         home.setButtonEnabled('Content/Btn_skin',remaining>0&&!this.dailyToolClaimPending);
     }
     private async claimDailyTool():Promise<void>{
