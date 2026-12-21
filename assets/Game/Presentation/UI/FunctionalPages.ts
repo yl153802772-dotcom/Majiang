@@ -1235,7 +1235,7 @@ export class FunctionalPages {
                     '根据余牌动态选择，实际清除组数可能减少。',
                     '',
                     this.host.snapshot().mode==='arena'
-                        ? `【擂台积分】吃${ARENA_BASE_POINTS.chi}分、碰${ARENA_BASE_POINTS.peng}分、杠${ARENA_BASE_POINTS.kong}分，连击3/6/10/20档另加1/2/3/5分；胡牌另加分：平胡${ARENA_HU_POINTS.pinghu}，碰碰胡/断幺九${ARENA_HU_POINTS.pengpenghu}，全带幺/一条龙${ARENA_HU_POINTS.quandaiyao}，清一色/清碰/四杠${ARENA_HU_POINTS.qingyise}。`
+                        ? `【擂台积分】吃${ARENA_BASE_POINTS.chi}分、碰${ARENA_BASE_POINTS.peng}分、杠${ARENA_BASE_POINTS.kong}分，连击3/6/10/20档另加1/2/3/5分；胡牌另加分：平胡${ARENA_HU_POINTS.pinghu}，碰碰胡/断幺九${ARENA_HU_POINTS.pengpenghu}，全带幺/一条龙${ARENA_HU_POINTS.quandaiyao}，清一色/清碰/四杠${ARENA_HU_POINTS.qingyise}；挑战他人时需高于擂主分才算反超。`
                         : '【通关】清空桌面和底槽即可通关。胡牌本身不直接增加星星，星星按现有通关奖励发放。',
                 ].join('\n');
             } else if (id === 'rules' && (arenaInfo || this.host.snapshot().mode==='arena')) {
