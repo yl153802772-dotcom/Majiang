@@ -98,6 +98,8 @@ function repackPng(png) {
     assert.equal(chunks[0]?.type, 'IHDR');
     assert.equal(chunks.at(-1)?.type, 'IEND');
     const header = chunks[0].data;
+    // 开启纹理压缩（PNG quality < 100）后，Cocos 已通过 sharp 量化为非隔行 8-bit 索引色 PNG（colorType=3），无需再做 RGBA8 无损重压。
+    if (header[8] === 8 && header[9] === 3 && header[10] === 0 && header[11] === 0 && header[12] === 0) return png;
     assert.deepEqual([...header.subarray(8)], [8, 6, 0, 0, 0], '大厅图集应为非隔行 RGBA8 PNG');
     const scanlines = chunks.filter(chunk => chunk.type === 'IDAT').map(chunk => chunk.data);
     const width = header.readUInt32BE(0);
