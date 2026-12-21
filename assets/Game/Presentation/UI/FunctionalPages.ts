@@ -1,5 +1,5 @@
 import {createDailyService} from '../DailyChallengeService';
-import type {DailyChallengeService,DailyTicket} from '../DailyChallengeService';
+import type {DailyChallengeService,DailyState,DailyTicket} from '../DailyChallengeService';
 import { DailyChallengeLobby } from './DailyChallengeLobby';
 import { BlockInputEvents, Color, Graphics, Label, Layers, Node, Prefab, Sprite, SpriteFrame, UITransform, instantiate, isValid, sys, view } from 'cc';
 import { DEBUG } from 'cc/env';
@@ -669,7 +669,7 @@ export class FunctionalPages {
             catch(error){if(this.scope.isActive)this.host.showToast(error instanceof Error?error.message:'每日云进度读取失败，请重试');return;}
             if(!this.scope.isActive||!this.homePause||this.dailyLobby)return;
             this.host.releaseTableEffects();
-            const lobby=new DailyChallengeLobby(this.safe,this.scope,{
+            const lobby:DailyChallengeLobby=new DailyChallengeLobby(this.safe,this.scope,{
                 regionId,titleLevel:this.daily.state!.titleLevel??1,progress:this.daily.state!,
                 toast:message=>this.host.showToast(message),
                 onRanking:()=>{void this.openDailyRanking();},
@@ -677,13 +677,14 @@ export class FunctionalPages {
                 onConfirmRegion:async id=>{await this.daily.select(id);lobby.setProgress(this.daily.state!);},
                 onChallenge:()=>{void this.enterDaily();},
                 onClaimChest:chestIndex=>this.claimDailyChest(lobby,chestIndex),
+                fulfilledChests:day=>this.account.dailyChestFulfilledMaskForDay(day),
             });
             this.dailyLobby=lobby;this.home.node.active=this.backdrop.active=false;
             if(!this.dailyBackground){
                 const bg=createUiNode(this.layer,'DailyFullScreenBackground',941,1672);bg.setSiblingIndex(this.safe.getSiblingIndex());this.dailyBackground=bg;
             }
             this.dailyBackground.active=true;this.resize();
-            try{await lobby.load();if(this.scope.isActive&&this.dailyLobby===lobby){this.clearHomeTitle();this.resize();lobby.setEntryState(3-this.daily.state!.used,this.daily.state!.wins);}}
+            try{await lobby.load();if(this.scope.isActive&&this.dailyLobby===lobby){this.clearHomeTitle();this.resize();lobby.setEntryState(3-this.daily.state!.used,this.daily.state!.wins);const recovered=await this.reconcileDailyChests(this.daily.state!,lobby);if(recovered>0&&this.scope.isActive&&this.dailyLobby===lobby)lobby.notify('已自动补发未到账宝箱奖励');}}
             catch(error){if(this.scope.isActive&&this.dailyLobby===lobby){console.error('[DailyLobby] load failed',error);this.showHome();this.host.showToast('地图加载失败，请重试');}}
         } finally {
             this.dailyOpening = false;
@@ -729,12 +730,63 @@ export class FunctionalPages {
             if(this.scope.isActive&&this.dailyLobby===lobby)lobby.notify(error instanceof Error?error.message:'开局未完成，请重试核对次数');
         }finally{this.dailyEntering=false;if(this.scope.isActive&&this.dailyLobby===lobby)lobby.setEntryState(3-(this.daily.state?.used??0),this.daily.state?.wins??0);}
     }
+    private async fulfillDailyChestLocally(state:DailyState,chestIndex:0|1|2,doubled:boolean,lobby?:DailyChallengeLobby,retrying=false):Promise<void>{
+        const result=await this.account.applyDailyChestReward(state.day,chestIndex,doubled,Date.now());
+        if(chestIndex===0)this.updateWalletDisplay();
+        else if(chestIndex===1)this.host.onToolStockChanged();
+        if(!this.scope.isActive||(lobby&&this.dailyLobby!==lobby))return;
+        lobby?.setProgress(state);
+        if(!lobby)return;
+        if(result.status==='duplicate'){lobby.notify('今日该宝箱已领取');return;}
+        const prefix=retrying?'补发成功：':'领取成功：';
+        if(chestIndex===0){
+            lobby.notify(result.status==='awarded'?prefix+'体力 +1':`宝箱已领取（当前体力已满 ${ENERGY_POLICY.max}/${ENERGY_POLICY.max}）`);
+        }else if(chestIndex===1){
+            lobby.notify(prefix+'翻面券×1（次日0点过期）');
+        }else{
+            lobby.notify(doubled?`${retrying?'补发':'双倍领取'}成功：每日印章 +2（累计 ${result.stamps} 枚）`:`${prefix}每日印章 +1（累计 ${result.stamps} 枚）`);
+        }
+    }
+    private async reconcileDailyChests(state:DailyState,lobby?:DailyChallengeLobby):Promise<number>{
+        const claimed=state.claimedChests??0,fulfilled=this.account.dailyChestFulfilledMaskForDay(state.day);
+        let count=0;
+        for(const idx of [0,1,2] as const){
+            const bit=1<<idx;
+            if((claimed&bit)===0||(fulfilled&bit)!==0)continue;
+            const doubled=idx===2&&state.chestReceipts?.[String(idx)]?.doubled===true;
+            try{
+                const result=await this.account.applyDailyChestReward(state.day,idx,doubled,Date.now());
+                if(result.status!=='duplicate'){
+                    count++;
+                    if(idx===0)this.updateWalletDisplay();
+                    else if(idx===1)this.host.onToolStockChanged();
+                }
+            }catch(error){console.warn('[DailyChest] pending local fulfillment retained',idx,error);}
+        }
+        if(lobby&&this.scope.isActive&&this.dailyLobby===lobby)lobby.setProgress(state);
+        return count;
+    }
     private async claimDailyChest(lobby:DailyChallengeLobby,chestIndex:0|1|2):Promise<void>{
         if(this.dailyChestClaimPending||!this.scope.isActive||this.dailyLobby!==lobby)return;
+        const bit=1<<chestIndex;
+        const existing=this.daily.state;
+        if(existing&&((existing.claimedChests??0)&bit)!==0){
+            // 云端已记录领取但本地未落盘：直接按云端凭据幂等补发，不重复调用云端领奖或重看视频。
+            this.dailyChestClaimPending=true;
+            try{
+                const doubled=chestIndex===2&&existing.chestReceipts?.['2']?.doubled===true;
+                await this.fulfillDailyChestLocally(existing,chestIndex,doubled,lobby,true);
+            }catch(error){
+                console.error('[DailyChest] local retry failed',error);
+                if(this.scope.isActive&&this.dailyLobby===lobby){lobby.setProgress(existing);lobby.notify('本地保存失败，请再次点击宝箱补发');}
+            }finally{this.dailyChestClaimPending=false;}
+            return;
+        }
         if(chestIndex===2){
             const finish=async(doubled:boolean):Promise<boolean>=>{
                 if(this.dailyChestClaimPending||!this.scope.isActive||this.dailyLobby!==lobby)return false;
                 this.dailyChestClaimPending=true;
+                let claimedState:DailyState|null=null;
                 try{
                     if(doubled){
                         const ad=await this.showRewardAd('daily-chest-double');
@@ -744,14 +796,15 @@ export class FunctionalPages {
                             return false;
                         }
                     }
-                    const state=await this.daily.claimChest(2,doubled);
+                    claimedState=await this.daily.claimChest(2,doubled);
                     if(!this.scope.isActive||this.dailyLobby!==lobby)return true;
-                    const total=await this.account.grantDailyCalendarStamp(doubled?2:1);
-                    lobby.setProgress(state);
-                    lobby.notify(doubled?`双倍领取成功：每日印章 +2（累计 ${total} 枚）`:`领取成功：每日印章 +1（累计 ${total} 枚）`);
+                    await this.fulfillDailyChestLocally(claimedState,2,doubled,lobby,false);
                     return true;
                 }catch(error){
-                    if(this.scope.isActive&&this.dailyLobby===lobby)lobby.notify(error instanceof Error?error.message:'宝箱领取失败，请重试');
+                    if(this.scope.isActive&&this.dailyLobby===lobby){
+                        if(claimedState){lobby.setProgress(claimedState);lobby.notify('本地保存失败，请点击宝箱补发奖励');return true;}
+                        lobby.notify(error instanceof Error?error.message:'宝箱领取失败，请重试');
+                    }
                     return false;
                 }finally{this.dailyChestClaimPending=false;}
             };
@@ -759,23 +812,16 @@ export class FunctionalPages {
             return;
         }
         this.dailyChestClaimPending=true;
+        let claimedState:DailyState|null=null;
         try{
-            const state=await this.daily.claimChest(chestIndex,false);
+            claimedState=await this.daily.claimChest(chestIndex,false);
             if(!this.scope.isActive||this.dailyLobby!==lobby)return;
-            const now=Date.now();
-            if(chestIndex===0){
-                const added=await this.account.addAdEnergy(now);
-                this.updateWalletDisplay();
-                lobby.setProgress(state);
-                lobby.notify(added?'领取成功：体力 +1':`宝箱已领取（当前体力已满 ${ENERGY_POLICY.max}/${ENERGY_POLICY.max}）`);
-            }else{
-                await this.account.grantExpiringToolTicket('flip',now,1);
-                this.host.onToolStockChanged();
-                lobby.setProgress(state);
-                lobby.notify('领取成功：翻面券×1（次日0点过期）');
-            }
+            await this.fulfillDailyChestLocally(claimedState,chestIndex,false,lobby,false);
         }catch(error){
-            if(this.scope.isActive&&this.dailyLobby===lobby)lobby.notify(error instanceof Error?error.message:'宝箱领取失败，请重试');
+            if(this.scope.isActive&&this.dailyLobby===lobby){
+                if(claimedState){lobby.setProgress(claimedState);lobby.notify('本地保存失败，请点击宝箱补发奖励');}
+                else lobby.notify(error instanceof Error?error.message:'宝箱领取失败，请重试');
+            }
         }finally{this.dailyChestClaimPending=false;}
     }
     private async exitDaily(retry=false):Promise<void>{

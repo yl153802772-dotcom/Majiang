@@ -23,6 +23,7 @@ export interface DailyLobbyOptions {
     readonly onRanking?:()=>void;
     readonly onChallenge:(id:string)=>void;
     readonly onClaimChest?:(chestIndex:0|1|2)=>Promise<void>;
+    readonly fulfilledChests?:(day:number)=>number;
     readonly toast:(message:string)=>void;
 }
 export const DAILY_REGION_RULES = [
@@ -81,18 +82,20 @@ export class DailyChallengeLobby {
         const state=this.progress,wins=state?.region?state.regionProgress?.[state.region]?.wins??0:0;
         const count=state?.completedRegions?.length??0;
         const todayWins=state?.todayWins??0,claimedMask=state?.claimedChests??0;
+        const fulfilledMask=state&&this.options.fulfilledChests?this.options.fulfilledChests(state.day):claimedMask;
         const nextTier=dailyTierForWins(todayWins);
         this.tierTitle!.string=`今日阶梯 ${Math.min(todayWins,3)}/3`;
         this.tierSub!.string=todayWins>=3?'已达3阶 · 可继续挑战':`下局：${nextTier.label} ${nextTier.tiles}张`;
         for(let i=0;i<3;i++){
             const tier=DAILY_TIERS[i],card=this.chestCards[i];
-            const unlocked=todayWins>=i+1,claimed=(claimedMask&(1<<i))!==0;
-            const fill=claimed?'#E2F8EC':unlocked?'#FFF2C6':'#E8F1F8';
-            const stroke=claimed?'#6AC795':unlocked?'#E5AE3C':'#B8CFE3';
+            const unlocked=todayWins>=i+1,cloudClaimed=(claimedMask&(1<<i))!==0,localDone=(fulfilledMask&(1<<i))!==0;
+            const done=cloudClaimed&&localDone,pendingRetry=cloudClaimed&&!localDone;
+            const fill=done?'#E2F8EC':(unlocked||pendingRetry)?'#FFF2C6':'#E8F1F8';
+            const stroke=done?'#6AC795':(unlocked||pendingRetry)?'#E5AE3C':'#B8CFE3';
             drawPanel(card.bg,196,58,fill,stroke,14);
             card.title.string=`${tier.tiles}张 · ${CHEST_REWARD_LABELS[i]}`;
-            card.status.string=claimed?'已领取':unlocked?'点击领取':'未解锁';
-            card.status.color=hexColor(claimed?'#1F7A4D':unlocked?'#B86B00':'#5F7E9A');
+            card.status.string=done?'已领取':pendingRetry?'点击补发':unlocked?'点击领取':'未解锁';
+            card.status.color=hexColor(done?'#1F7A4D':(unlocked||pendingRetry)?'#B86B00':'#5F7E9A');
         }
         this.progressText.string=state?.region?`本地区累计进度  ${Math.min(wins,23)} / 23`:'请选择一个地区开始挑战';
         this.progressStats!.string=`累计进度 ${state?.wins??0}    ·    已通关 ${count} 个地区`;
@@ -101,9 +104,11 @@ export class DailyChallengeLobby {
     }
     private onTapChest(chestIndex:0|1|2):void{
         if(this.dialog||this.entryBusy)return;
-        const todayWins=this.progress?.todayWins??0,claimedMask=this.progress?.claimedChests??0;
-        if(todayWins<chestIndex+1){this.showNotice(`通关今日第${chestIndex+1}阶（${DAILY_TIERS[chestIndex].tiles}张）后可领取`);return;}
-        if((claimedMask&(1<<chestIndex))!==0){this.showNotice('今日该宝箱已领取');return;}
+        const state=this.progress,todayWins=state?.todayWins??0,claimedMask=state?.claimedChests??0;
+        const fulfilledMask=state&&this.options.fulfilledChests?this.options.fulfilledChests(state.day):claimedMask;
+        const bit=1<<chestIndex,cloudClaimed=(claimedMask&bit)!==0,localDone=(fulfilledMask&bit)!==0;
+        if(cloudClaimed&&localDone){this.showNotice('今日该宝箱已领取');return;}
+        if(!cloudClaimed&&todayWins<chestIndex+1){this.showNotice(`通关今日第${chestIndex+1}阶（${DAILY_TIERS[chestIndex].tiles}张）后可领取`);return;}
         void this.options.onClaimChest?.(chestIndex);
     }
     private zoom=1;

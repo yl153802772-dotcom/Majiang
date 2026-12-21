@@ -51,6 +51,8 @@ export interface PlayerAccountState {
     readonly expiringToolDay:number|null;
     readonly expiringToolInventory:ArenaToolInventory;
     readonly dailyCalendarStamps:number;
+    readonly dailyChestFulfilledDay:number|null;
+    readonly dailyChestFulfilledMask:number;
     readonly dailyGlobalToolDay:number|null;
     readonly dailyGlobalToolClaims:number;
     readonly pendingToolUse:{readonly tool:BoardTool;readonly source:ToolSource}|null;
@@ -99,9 +101,9 @@ export class PlayerAccount {
         const balance = raw?.balance ?? { stars: 0, energy: ENERGY_POLICY.max };
         if (!validBalance(balance) || raw && raw.version !== 2 && (raw as {version?:number}).version !== 1) throw new Error('Invalid player account');
         if(raw?.energyRecoveryIntervalMs!==undefined&&raw.energyRecoveryIntervalMs!==INTERVAL)throw Error('Invalid energy policy');
-        let next: PlayerAccountState = raw?.version === 2 ? {...raw,energyRecoveryIntervalMs:INTERVAL,arenaIntroPlayed:raw.arenaIntroPlayed??((raw.arenaStarts??0)>(raw.activeArena?.status==='loading'?1:0)),dailyNormalMeldDay:raw.dailyNormalMeldDay??null,rewardedNormalLevel:raw.rewardedNormalLevel??completedNormalLevel,arenaPoints:raw.arenaPoints??0,arenaChallengeSettlements:raw.arenaChallengeSettlements??{},toolInventory:raw.toolInventory??emptyArenaToolInventory(),globalToolInventory:raw.globalToolInventory??emptyArenaToolInventory(),expiringToolDay:raw.expiringToolDay??null,expiringToolInventory:raw.expiringToolInventory??emptyArenaToolInventory(),dailyCalendarStamps:raw.dailyCalendarStamps??0,dailyGlobalToolDay:raw.dailyGlobalToolDay??null,dailyGlobalToolClaims:raw.dailyGlobalToolClaims??0,pendingToolUse:raw.pendingToolUse??null,arenaDefenseRewards:raw.arenaDefenseRewards??{}} as PlayerAccountState : {
+        let next: PlayerAccountState = raw?.version === 2 ? {...raw,energyRecoveryIntervalMs:INTERVAL,arenaIntroPlayed:raw.arenaIntroPlayed??((raw.arenaStarts??0)>(raw.activeArena?.status==='loading'?1:0)),dailyNormalMeldDay:raw.dailyNormalMeldDay??null,rewardedNormalLevel:raw.rewardedNormalLevel??completedNormalLevel,arenaPoints:raw.arenaPoints??0,arenaChallengeSettlements:raw.arenaChallengeSettlements??{},toolInventory:raw.toolInventory??emptyArenaToolInventory(),globalToolInventory:raw.globalToolInventory??emptyArenaToolInventory(),expiringToolDay:raw.expiringToolDay??null,expiringToolInventory:raw.expiringToolInventory??emptyArenaToolInventory(),dailyCalendarStamps:raw.dailyCalendarStamps??0,dailyChestFulfilledDay:raw.dailyChestFulfilledDay??null,dailyChestFulfilledMask:raw.dailyChestFulfilledMask??0,dailyGlobalToolDay:raw.dailyGlobalToolDay??null,dailyGlobalToolClaims:raw.dailyGlobalToolClaims??0,pendingToolUse:raw.pendingToolUse??null,arenaDefenseRewards:raw.arenaDefenseRewards??{}} as PlayerAccountState : {
             version: 2, balance, energyRecoveryAt: balance.energy < ENERGY_POLICY.max ? now + INTERVAL : null,energyRecoveryIntervalMs:INTERVAL,
-            arenaIntroPlayed:false,dailyNormalMeldDay:null,rewardedNormalLevel:completedNormalLevel,arenaStarts: 0, arenaWins: 0, arenaPoints:0,arenaTitle:initialArenaTitleProgress(),arenaChallengeSettlements:{},toolInventory:emptyArenaToolInventory(),globalToolInventory:emptyArenaToolInventory(),expiringToolDay:null,expiringToolInventory:emptyArenaToolInventory(),dailyCalendarStamps:0,dailyGlobalToolDay:null,dailyGlobalToolClaims:0,pendingToolUse:null,arenaDefenseRewards:{}, activeArena: null,
+            arenaIntroPlayed:false,dailyNormalMeldDay:null,rewardedNormalLevel:completedNormalLevel,arenaStarts: 0, arenaWins: 0, arenaPoints:0,arenaTitle:initialArenaTitleProgress(),arenaChallengeSettlements:{},toolInventory:emptyArenaToolInventory(),globalToolInventory:emptyArenaToolInventory(),expiringToolDay:null,expiringToolInventory:emptyArenaToolInventory(),dailyCalendarStamps:0,dailyChestFulfilledDay:null,dailyChestFulfilledMask:0,dailyGlobalToolDay:null,dailyGlobalToolClaims:0,pendingToolUse:null,arenaDefenseRewards:{}, activeArena: null,
         };
         if(next.balance.stars>MAX_STARS)next={...next,balance:{...next.balance,stars:MAX_STARS}};
         if(raw?.version===2&&raw.energyRecoveryIntervalMs===undefined){
@@ -119,6 +121,8 @@ export class PlayerAccount {
             ||!ARENA_REWARD_TOOLS.every(tool=>Number.isSafeInteger(next.globalToolInventory[tool])&&next.globalToolInventory[tool]>=0)
             ||!ARENA_REWARD_TOOLS.every(tool=>Number.isSafeInteger(next.expiringToolInventory[tool])&&next.expiringToolInventory[tool]>=0)
             ||next.expiringToolDay!==null&&(!Number.isSafeInteger(next.expiringToolDay)||next.expiringToolDay<0)
+            ||next.dailyChestFulfilledDay!==null&&(!Number.isSafeInteger(next.dailyChestFulfilledDay)||next.dailyChestFulfilledDay<0)
+            ||!Number.isSafeInteger(next.dailyChestFulfilledMask)||next.dailyChestFulfilledMask<0||next.dailyChestFulfilledMask>7
             ||next.dailyGlobalToolDay!==null&&(!Number.isSafeInteger(next.dailyGlobalToolDay)||next.dailyGlobalToolDay<0)
             ||!Number.isSafeInteger(next.dailyGlobalToolClaims)||next.dailyGlobalToolClaims<0||next.dailyGlobalToolClaims>3
             ||next.pendingToolUse!==null&&(!ARENA_REWARD_TOOLS.includes(next.pendingToolUse.tool)||!['expiring','arena','global'].includes(next.pendingToolUse.source))
@@ -293,7 +297,7 @@ export class PlayerAccount {
         return applied?Object.freeze(reward):null;
     }
     /** 查询当前北京时间自然日内仍有效的次日过期体验券数量；跨日自动视作 0。 */
-    expiringToolStock(tool:BoardTool,now=Date.now()):number{
+    expiringToolStock(tool:BoardTool,now:number):number{
         const state=this.state;if(!state)return 0;
         return state.expiringToolDay===rewardDay(now)?state.expiringToolInventory[tool]:0;
     }
@@ -318,8 +322,44 @@ export class PlayerAccount {
         });
         return applied?total:(this.state?.dailyCalendarStamps??0);
     }
+    /** 查询指定自然日已在本机原子落盘的每日宝箱位图（0..7），用于断网/保存失败后的幂等补发。 */
+    dailyChestFulfilledMaskForDay(day:number):number{
+        const state=this.state;
+        return state&&state.dailyChestFulfilledDay===day?state.dailyChestFulfilledMask:0;
+    }
+    /** 按云端宝箱凭据单次原子落盘本地奖励与已兑现位图；同一日同一档位重复调用严格幂等不重复发奖。 */
+    async applyDailyChestReward(day:number,chestIndex:0|1|2,doubled:boolean,now:number):Promise<{status:'awarded'|'capped'|'duplicate';stamps:number}>{
+        if(!Number.isSafeInteger(day)||day<0||(chestIndex!==0&&chestIndex!==1&&chestIndex!==2))throw Error('Invalid daily chest receipt');
+        const today=rewardDay(now),bit=1<<chestIndex;
+        let status:'awarded'|'capped'|'duplicate'='duplicate';
+        await this.update(state=>{
+            const currentMask=state.dailyChestFulfilledDay===day?state.dailyChestFulfilledMask:0;
+            if((currentMask&bit)!==0){status='duplicate';return null;}
+            const nextMask=currentMask|bit;
+            if(chestIndex===0){
+                if(state.balance.energy>=ENERGY_POLICY.max){
+                    status='capped';
+                    return{...state,dailyChestFulfilledDay:day,dailyChestFulfilledMask:nextMask};
+                }
+                status='awarded';
+                return{...changedBalance(state,{...state.balance,energy:state.balance.energy+1},now),dailyChestFulfilledDay:day,dailyChestFulfilledMask:nextMask};
+            }
+            if(chestIndex===1){
+                status='awarded';
+                if(today!==day)return{...state,dailyChestFulfilledDay:day,dailyChestFulfilledMask:nextMask};
+                const base=state.expiringToolDay===day?state.expiringToolInventory:emptyArenaToolInventory();
+                const nextCount=base.flip+1;if(!Number.isSafeInteger(nextCount))throw Error('Expiring tool overflow');
+                return{...state,expiringToolDay:day,expiringToolInventory:{...base,flip:nextCount},dailyChestFulfilledDay:day,dailyChestFulfilledMask:nextMask};
+            }
+            const gain=doubled?2:1,total=state.dailyCalendarStamps+gain;
+            if(!Number.isSafeInteger(total))throw Error('Calendar stamp overflow');
+            status='awarded';
+            return{...state,dailyCalendarStamps:total,dailyChestFulfilledDay:day,dailyChestFulfilledMask:nextMask};
+        });
+        return{status,stamps:this.state?.dailyCalendarStamps??0};
+    }
     /** 消耗顺序：当日有效次日过期券 > 擂台库存（仅擂台局） > 通用库存。 */
-    async consumeTool(tool:BoardTool,arena:boolean,now=Date.now()):Promise<ToolSource|null>{
+    async consumeTool(tool:BoardTool,arena:boolean,now:number):Promise<ToolSource|null>{
         if(!ARENA_REWARD_TOOLS.includes(tool))throw Error('Invalid tool');
         const day=rewardDay(now);
         let source:ToolSource|null=null;
@@ -338,7 +378,7 @@ export class PlayerAccount {
         return applied?source:null;
     }
     /** 游戏会话拒绝使用时退回刚扣除的道具。 */
-    async restoreTool(tool:BoardTool,source:ToolSource,now=Date.now()):Promise<void>{
+    async restoreTool(tool:BoardTool,source:ToolSource,now:number):Promise<void>{
         if(!ARENA_REWARD_TOOLS.includes(tool)||!['expiring','arena','global'].includes(source))throw Error('Invalid tool refund');
         const day=rewardDay(now);
         const ok=await this.update(state=>{

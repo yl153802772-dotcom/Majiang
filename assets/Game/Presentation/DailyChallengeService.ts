@@ -1,7 +1,8 @@
 import type {StorageAdapter} from '../../Framework/Kernel/StorageStore';
 import {callWechatCloud} from '../../Framework/Core/Platform/WechatCloudClient';
 export interface DailyTicket {id:string;requestId:string;region:string;seed:number;tier?:0|1|2;status:'loading'|'playing';payment:'free'|'ad';}
-export interface DailyState {version:1;region:string|null;titleLevel:number|null;sequence:number;day:number;used:number;wins:number;todayWins?:number;claimedChests?:number;active:DailyTicket|null;last:{id:string;outcome:string;tier?:0|1|2;points?:number}|null;
+export interface DailyChestReceipt {chestIndex:0|1|2;day:number;doubled:boolean;claimedAt:number;}
+export interface DailyState {version:1;region:string|null;titleLevel:number|null;sequence:number;day:number;used:number;wins:number;todayWins?:number;claimedChests?:number;chestReceipts?:Record<string,DailyChestReceipt>;active:DailyTicket|null;last:{id:string;outcome:string;tier?:0|1|2;points?:number}|null;
     progressVersion:1;regionProgress:Record<string,{wins:number;completedAt:number|null}>;completedRegions:string[];earnedTitles:Array<{region:string;level:number;unlockedAt:number|null}>;}
 export interface DailyRegionScore {region:string;name:string;rank:number|null;points:number;leader:{name:string;avatarUrl:string;points:number;tied:boolean}|null;}
 export interface DailyBoard {version:1;week:string;weekStart:number;weekEnd:number;serverNow:number;entries:DailyRegionScore[];mine:(DailyRegionScore&{contribution:number})|null;}
