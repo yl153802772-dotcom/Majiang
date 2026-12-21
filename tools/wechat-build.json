@@ -71,9 +71,9 @@
       "uuid": "6f81ed5b-0a4a-4ffc-b7d0-fabc1906c359"
     }
   ],
-  "wasmCompressionMode": false,
+  "wasmCompressionMode": "brotli",
   "binGroupConfig": {
     "threshold": 16,
-    "enable": false
+    "enable": true
   }
 }

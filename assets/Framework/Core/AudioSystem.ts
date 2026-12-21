@@ -35,7 +35,7 @@ export class AudioSystem {
     async playBGM(path: string, bundle?: string): Promise<void> {
         const root = this.requireRoot(), token = ++this.musicToken, scope = this.scope;
         if (!this.enabled) return;
-        const clip = await ResManager.Instance.acquire(path, AudioClip, { bundle, scope, timeoutMs: 15000 });
+        const clip = await ResManager.Instance.acquire(path, AudioClip, { bundle, scope, timeoutMs: 15000, evictWhenUnused: true });
         if (token !== this.musicToken || !this.enabled || !scope.isActive || !isValid(root) || clip.released) { clip.release(); return; }
         try { this.stopMusicVoice(); }
         catch (error) { rollbackCleanups(error, 'Music replacement failed', [() => clip.release()]); }

@@ -56,7 +56,7 @@ export class ResManager {
                 try { loaded.asset.decRef(); } finally { this.dropBundle(loaded.bundle); }
             },
             onError: error => { this.failure = error; },
-        }, options.concurrency ?? 4, options.maxIdle ?? 16);
+        }, options.concurrency ?? 4, options.maxIdle ?? 8);
     }
     private dropBundle(name: string): void {
         const count = (this.bundles.get(name) ?? 1) - 1;

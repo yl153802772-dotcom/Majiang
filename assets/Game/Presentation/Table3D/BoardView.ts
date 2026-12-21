@@ -228,7 +228,9 @@ export class BoardView {
     private settled=false;
     private toolLayout: { readonly ids: ReadonlySet<BlockID>; readonly redeal: boolean; readonly drop: boolean } | null = null;
     private flightCamera:Camera|null=null;
-    private flight:{node:Node;age:number;tilt:number;angle:number;rotation?:readonly [number,number,number,number];from:{x:number;y:number;z:number};to:{x:number;y:number;z:number}}|null=null;
+    private flight:{node:Node;pooled:boolean;age:number;tilt:number;angle:number;rotation?:readonly [number,number,number,number];from:{x:number;y:number;z:number};to:{x:number;y:number;z:number}}|null=null;
+    private flightPool: { single?: { node: Node; card: ReturnType<MahjongModels['createCard']> }; joined?: { node: Node; card: ReturnType<MahjongModels['createJoined']> } } = {};
+    private readonly hitTilesBuffer: Array<MahjongPilePose & { id: BlockID; count: 1 | 2 }> = [];
     private readonly neighbours=new MahjongNeighbourMotion();
     private readonly entrance:MahjongEntranceEffect|null;
 
@@ -408,7 +410,8 @@ export class BoardView {
     hitTest(x:number,y:number):BlockID|null {
         const snapshot=this.inputSnapshot??this.lastSnapshot;if(!snapshot||!this.canSelect)return null;
         if(this.opened&&this.rigid?.running){
-            const tiles:Array<MahjongPilePose&{id:BlockID;count:1|2}>=[];
+            const tiles=this.hitTilesBuffer;
+            tiles.length=0;
             for(const b of snapshot.board){
                 const p=this.rigid.getPose(b.definition.id);
                 if(p)tiles.push({...p,id:b.definition.id,count:b.definition.cards.length as 1|2});
@@ -497,28 +500,88 @@ export class BoardView {
         this.viewPool.clear();
         this.pooledViewCount = 0;
     }
+    trimViewPool(maxKeep: number): number {
+        let removed = 0;
+        const target = Math.max(0, maxKeep);
+        if (this.pooledViewCount <= target) return 0;
+        for (const [key, bucket] of Array.from(this.viewPool.entries())) {
+            while (bucket.length > 0 && this.pooledViewCount > target) {
+                const tile = bucket.pop()!;
+                tile.dispose();
+                this.pooledViewCount--;
+                removed++;
+            }
+            if (!bucket.length) this.viewPool.delete(key);
+            if (this.pooledViewCount <= target) break;
+        }
+        return removed;
+    }
+    private disposeFlightPool(): void {
+        if (this.flightPool.single && isValid(this.flightPool.single.node, true)) this.flightPool.single.node.destroy();
+        if (this.flightPool.joined && isValid(this.flightPool.joined.node, true)) this.flightPool.joined.node.destroy();
+        this.flightPool = {};
+    }
     cancelFlight(): void {
         if (this.flightCamera?.node && this.flightCamera.node.isValid !== false) this.flightCamera.enabled = false;
         if (!this.flight) return;
         if (isValid(this.flight.node, true)) {
             this.flight.node.active = false;
-            this.flight.node.destroy();
+            if (!this.flight.pooled) this.flight.node.destroy();
         }
         this.flight = null;
     }
     fly(entry:BoardBlockSnapshot,target:{x:number;y:number}):void{
         const models=this.resources.artwork;if(!models?.art.variants)return;this.cancelFlight();
         this.ensureFlightCamera();
-        const root=new Node('FlyingMahjong');this.tableRootForRigid().addChild(root);
         const pose=entry.placement.pile??getMahjongPilePose(entry.definition.id);
-        const highest=Math.max(pose.depth,...(this.lastSnapshot?.board.map(b=>b.placement.pile?.depth??0)??[]))/100+.8;
+        let maxDepth=pose.depth;
+        if(this.lastSnapshot){for(const b of this.lastSnapshot.board){const d=b.placement.pile?.depth??0;if(d>maxDepth)maxDepth=d;}}
+        const highest=maxDepth/100+.8;
         const from=this.projector.designToWorld(pose.x,pose.y,highest),to=this.projector.designToWorld(target.x,target.y,highest);
-        const owner=models;
-        if(!owner){root.destroy();return;}
-        const cards=entry.definition.cards.length===2?[owner.createJoined(root,entry.definition.cards)]:[owner.createCard(root,entry.definition.cards[0])];
-        for(const c of cards){const scale=this.projector.designToWorldScale(70)/.028;c.root.setScale(scale,scale,scale);c.edgeNode.active=false;c.shadowNode.active=false;}
-        const layer=(node:Node):void=>{node.layer=1<<21;for(const child of node.children)layer(child);};layer(root);
-        root.setPosition(from.x,from.y,from.z);if(pose.rotation)root.setRotation(new Quat(...pose.rotation));else root.setRotationFromEuler(pose.tilt,0,pose.angle);this.flight={node:root,age:0,tilt:pose.tilt,angle:pose.angle,rotation:pose.rotation,from,to};
+        const scale=this.projector.designToWorldScale(70)/.028;
+        const isJoined=entry.definition.cards.length===2;
+        const applyLayer=(node:Node):void=>{node.layer=1<<21;for(const child of node.children)applyLayer(child);};
+        let root:Node|null=null, pooled=false;
+        if(isJoined){
+            let slot=this.flightPool.joined;
+            if(slot&&!isValid(slot.node,true)){this.flightPool.joined=undefined;slot=undefined;}
+            if(!slot){
+                const node=new Node('FlyingMahjongJoined');this.tableRootForRigid().addChild(node);
+                const card=models.createJoined(node,entry.definition.cards);
+                card.edgeNode.active=false;card.shadowNode.active=false;applyLayer(node);
+                slot=this.flightPool.joined={node,card};
+                root=node;pooled=true;
+            } else if(slot.card.faceBodies.length===2
+                &&models.updateFaceKey(slot.card.faceBodies[0],entry.definition.cards[0].suit+entry.definition.cards[0].rank)
+                &&models.updateFaceKey(slot.card.faceBodies[1],entry.definition.cards[1].suit+entry.definition.cards[1].rank)){
+                root=slot.node;pooled=true;
+            }
+            if(root&&slot){slot.card.root.setScale(scale,scale,scale);}
+        } else {
+            let slot=this.flightPool.single;
+            if(slot&&!isValid(slot.node,true)){this.flightPool.single=undefined;slot=undefined;}
+            if(!slot){
+                const node=new Node('FlyingMahjongSingle');this.tableRootForRigid().addChild(node);
+                const card=models.createCard(node,entry.definition.cards[0]);
+                card.edgeNode.active=false;card.shadowNode.active=false;applyLayer(node);
+                slot=this.flightPool.single={node,card};
+                root=node;pooled=true;
+            } else if(models.updateFaceKey(slot.card.faceBody,entry.definition.cards[0].suit+entry.definition.cards[0].rank)){
+                root=slot.node;pooled=true;
+            }
+            if(root&&slot){slot.card.root.setScale(scale,scale,scale);}
+        }
+        if(!root){
+            root=new Node('FlyingMahjong');this.tableRootForRigid().addChild(root);
+            const cards=isJoined?[models.createJoined(root,entry.definition.cards)]:[models.createCard(root,entry.definition.cards[0])];
+            for(const c of cards){c.root.setScale(scale,scale,scale);c.edgeNode.active=false;c.shadowNode.active=false;}
+            applyLayer(root);
+        }
+        root.active=true;
+        root.setPosition(from.x,from.y,from.z);
+        if(pose.rotation){this.tmpFlightQuat.set(pose.rotation[0],pose.rotation[1],pose.rotation[2],pose.rotation[3]);root.setRotation(this.tmpFlightQuat);}
+        else root.setRotationFromEuler(pose.tilt,0,pose.angle);
+        this.flight={node:root,pooled,age:0,tilt:pose.tilt,angle:pose.angle,rotation:pose.rotation,from,to};
     }
 
     private ensureFlightCamera():void {
@@ -565,6 +628,7 @@ export class BoardView {
         for (const view of this.views.values()) view.dispose();
         this.views.clear();
         this.disposeViewPool();
+        this.disposeFlightPool();
         if (isValid(this.labelRoot, true)) this.labelRoot!.destroy();
         if (isValid(this.highlightRoot, true)) this.highlightRoot!.destroy();
     }

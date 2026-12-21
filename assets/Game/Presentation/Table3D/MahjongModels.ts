@@ -88,9 +88,7 @@ export async function loadMahjongUiCards(scope: LifecycleScope): Promise<SpriteA
 export async function loadMahjongArt(scope: LifecycleScope, loadUiCards=true): Promise<MahjongArt> {
     // 微信本地原生贴图必须等分包下载完成；仅加载 Bundle 清单时模拟器可能尚未挂载 native 目录。
     if (sys.platform === sys.Platform.WECHAT_GAME) {
-        const loader = new SubpackageLoader();
-        scope.add(() => loader.dispose());
-        await loader.load('game-3d', { scope, timeoutMs: 30000 });
+        await SubpackageLoader.Instance.load('game-3d', { scope, timeoutMs: 30000 });
     }
     // 所有牌身均复用 shell_low / white 同一瓷壳材质，字面走 legacy_faces 图集与 Instancing，
     // 不再冗余加载 27 个独立牌面 3D Prefab（节省约 27 份网格与资产常驻内存）。
@@ -401,6 +399,13 @@ export class MahjongModels {
         const shadow=shadowNode.addComponent(MeshRenderer);shadow.mesh=this.shadowMesh;shadow.setSharedMaterial(this.shadowMaterial,0);
         shadow.shadowCastingMode=MeshRenderer.ShadowCastingMode.OFF;shadow.receiveShadow=MeshRenderer.ShadowReceivingMode.OFF;
         return { root, body, edge, edgeNode,shadowNode, faceMesh,faceBody };
+    }
+    updateFaceKey(faceBody: MeshRenderer | undefined, key: string): boolean {
+        if (!(faceBody instanceof MahjongFaceAtlasRenderer)) return false;
+        const rect = this.art.glyphRects?.get(key) ?? MAHJONG_ALL_RECTS[key];
+        if (!rect) return false;
+        faceBody.setAtlasRect(rect.x, rect.y, rect.w, rect.h);
+        return true;
     }
     highlight(kind: string): Material { return this.edges.get(kind) ?? this.edgeMaterial; }
     setHintOpacity(opacity: number): void {

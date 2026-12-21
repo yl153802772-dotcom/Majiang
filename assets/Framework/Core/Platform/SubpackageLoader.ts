@@ -6,6 +6,11 @@ import type { SubpackageProgress, SubpackageTask } from './PlatformRuntime';
 type Pending = { ready: Promise<void>; listeners: Set<(progress: SubpackageProgress) => void> };
 /** Native code-subpackages only. Cocos asset subpackages continue to use BundleManager/loadBundle. */
 export class SubpackageLoader {
+    private static shared?: SubpackageLoader;
+    static get Instance(): SubpackageLoader {
+        if (!this.shared || this.shared.closed) this.shared = new SubpackageLoader();
+        return this.shared;
+    }
     private pending = new Map<string, Pending>();
     private loaded = new Set<string>();
     private closed = false;

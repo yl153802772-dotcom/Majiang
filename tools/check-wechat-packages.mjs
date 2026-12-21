@@ -92,10 +92,19 @@ function* files(directory = '') {
 }
 let main = 0;
 let total = 0;
+const remoteStats = new Map();
 for (const relative of files()) {
     // 开发者工具会在导入后写入本机私有配置，它不属于上传包。
     if (relative === 'project.private.config.json') continue;
-    if (relative.startsWith('remote/')) continue;
+    if (relative.startsWith('remote/')) {
+        assert.ok(!/\.webp$/i.test(relative), '远程资源包仍包含 .webp 文件，需配置 ASTC/PNG 压缩预设: ' + relative);
+        const bundleName = relative.split('/')[1] ?? 'unknown';
+        const entry = remoteStats.get(bundleName) ?? { bytes: 0, astc: 0 };
+        entry.bytes += statSync(path.join(build, relative)).size;
+        if (/\.astc$/i.test(relative)) entry.astc++;
+        remoteStats.set(bundleName, entry);
+        continue;
+    }
     // 开发者工具的本地资源路径会按扩展名索引；即使内容是 PNG，.webp 路径也曾返回文件不存在。
     assert.ok(!/\.webp$/i.test(relative), '本地微信包含 .webp 文件，需改为 PNG 并保留资源 UUID: ' + relative);
     const bytes = statSync(path.join(build, relative)).size;
@@ -109,5 +118,8 @@ console.table(Object.fromEntries([
     ...[...packages].map(([name, entry]) => [name, { bytes: entry.bytes }]),
     ['总计', { bytes: total }],
 ]));
+if (remoteStats.size) {
+    console.table(Object.fromEntries([...remoteStats.entries()].sort()));
+}
 assert.ok(main <= limits.main, '微信主包超出 4 MB');
 assert.ok(total <= limits.total, '微信总包超出 30 MB');

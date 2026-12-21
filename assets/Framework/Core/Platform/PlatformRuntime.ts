@@ -37,6 +37,7 @@ export class PlatformRuntime {
     private network?: NetworkState;
     private warnings = 0;
     private failure?: unknown;
+    private readonly memoryListeners = new Set<(level: number) => void>();
     constructor(private readonly injected?: WxRuntimeApi, private readonly onError?: (error: unknown) => void) {}
     backend(): WxRuntimeApi | undefined {
         return this.injected ?? (sys.platform === sys.Platform.WECHAT_GAME ? (globalThis as unknown as { wx?: WxRuntimeApi }).wx : undefined);
@@ -50,11 +51,19 @@ export class PlatformRuntime {
     get state(): Readonly<{ network?: NetworkState; memoryWarnings: number; lastError?: unknown }> {
         return Object.freeze({ network: this.network, memoryWarnings: this.warnings, lastError: this.failure });
     }
+    subscribeMemoryWarning(listener: (level: number) => void): () => void {
+        this.memoryListeners.add(listener);
+        return () => { this.memoryListeners.delete(listener); };
+    }
     init(): void {
         if (this.scope) throw new Error('Platform runtime already initialized');
         const scope = this.scope = new LifecycleScope(), wx = this.backend();
-        const memory = () => {
+        const memory = (res?: { level?: number }) => {
             if (!scope.isActive) return; this.warnings++;
+            const level = typeof res?.level === 'number' && Number.isFinite(res.level) ? res.level : 10;
+            for (const listener of Array.from(this.memoryListeners)) {
+                try { listener(level); } catch (error) { this.report(error); }
+            }
             try { ResManager.Instance.clearExpiredLRU(); } catch (error) { this.report(error); }
             try { wx?.triggerGC?.(); } catch (error) { this.report(error); }
         };

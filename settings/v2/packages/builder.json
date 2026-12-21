@@ -81,13 +81,13 @@
         }
       },
       "wechat-audio-zip": {
-        "displayName": "游戏音频整包",
+        "displayName": "游戏音频按需远程包",
         "configs": {
           "miniGame": {
             "configMode": "fallback",
             "fallbackOptions": {
               "isRemote": true,
-              "compressionType": "zip"
+              "compressionType": "merge_dep"
             }
           },
           "web": {

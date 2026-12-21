@@ -613,6 +613,10 @@ export class GameRoot {
         catch(error){ console.error('[COMBO-FX] Round cleanup failed',error); }
     }
 
+    trimMemory(aggressive: boolean): void {
+        this.boardView.trimViewPool(aggressive ? 0 : 40);
+    }
+
     private clearRoundPresentation(): void {
         this.input.cancelGesture();
         this.input.setEnabled(false);

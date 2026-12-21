@@ -56,6 +56,7 @@ import type {CompletionMetric,DifficultyProfile} from '../Config/DifficultyProfi
 import {StorageStore} from '../../Framework/Kernel/StorageStore';
 import {PlatformManager} from '../../Framework/Core/Platform/PlatformManager';
 import { PlatformRuntime } from '../../Framework/Core/Platform/PlatformRuntime';
+import { SubpackageLoader } from '../../Framework/Core/Platform/SubpackageLoader';
 import { COLORS, UI_LAYOUT } from '../Config/PresentationConfig';
 import { GameRoot } from '../Presentation/GameRoot';
 import { FunctionalPages } from '../Presentation/UI/FunctionalPages';
@@ -137,6 +138,8 @@ export class GameBootstrap extends Component {
     private currentFps = 60;
     private tableIdleSeconds = 0;
     private gcTimer: ReturnType<typeof setTimeout> | null = null;
+    private comboFxTimer: ReturnType<typeof setTimeout> | null = null;
+    private prefetchTimer: ReturnType<typeof setTimeout> | null = null;
     private starting = false;
     private retrying = false;
     private gameCleaned = false;
@@ -233,8 +236,8 @@ export class GameBootstrap extends Component {
     private syncDynamicFrameRate(dt = 0): void {
         if (sys.platform !== sys.Platform.WECHAT_GAME) return;
         const tier = (globalThis as { __majingDeviceTier?: string }).__majingDeviceTier ?? 'high';
-        // 避免牌局中每点一张牌就在 60/30 FPS 之间高频切换导致 Android VSync 卡顿判定（Jank）：
-        // 仅在连续无操作满 5 秒后才平滑降为 30 FPS，操作/动效时立刻回 60 FPS 并重置计时。
+        // 避免云测 3-6 秒自动点击或对局思考期间反复 60/30 FPS 切换触发 Android VSync 卡顿（Jank）：
+        // 连续无操作满 15 秒后再平滑降为 30 FPS，操作/动效时立刻回 60 FPS 并重置计时。
         if (!this.tableVisible) {
             this.tableIdleSeconds = 0;
         } else if (this.gameRoot?.isBusyMotion) {
@@ -243,7 +246,7 @@ export class GameBootstrap extends Component {
             this.tableIdleSeconds += Math.min(dt, 0.25);
         }
         const throttleIdle = tier === 'low' || tier === 'mid';
-        const desired = this.tableVisible && (!throttleIdle || this.tableIdleSeconds < 5) ? 60 : 30;
+        const desired = this.tableVisible && (!throttleIdle || this.tableIdleSeconds < 15) ? 60 : 30;
         if (desired === this.currentFps) return;
         this.currentFps = desired;
         game.frameRate = desired;
@@ -274,6 +277,8 @@ export class GameBootstrap extends Component {
         if (GameBootstrap.owner === this) GameBootstrap.owner = null;
         this.driving = false;
         if (this.gcTimer !== null) { clearTimeout(this.gcTimer); this.gcTimer = null; }
+        if (this.comboFxTimer !== null) { clearTimeout(this.comboFxTimer); this.comboFxTimer = null; }
+        if (this.prefetchTimer !== null) { clearTimeout(this.prefetchTimer); this.prefetchTimer = null; }
         if (game && typeof game.off === 'function') {
             game.off(Game.EVENT_HIDE, this.hide, this);
             game.off(Game.EVENT_SHOW, this.show, this);
@@ -637,7 +642,24 @@ export class GameBootstrap extends Component {
                     let entered = false;
                     let uiCardsLoading: Promise<void> | undefined;
                     const authoredHud = this.sceneHud, table = this.tableRoot!;
-                    const loadComboFx = (): void => { if(this.boardArt)void ownedRoot?.loadComboFx(this.boardArt); };
+                    scope.add(PlatformRuntime.Instance.subscribeMemoryWarning(level => {
+                        if (!current()) return;
+                        const severe = level >= 10;
+                        ownedRoot?.trimMemory(severe);
+                        if (severe && this.tableVisible) {
+                            ResManager.Instance.releaseBundle('game-daily');
+                            ResManager.Instance.releaseBundle('game-arena');
+                        }
+                    }));
+                    const loadComboFx = (): void => {
+                        if (!this.boardArt) return;
+                        if (this.comboFxTimer !== null) clearTimeout(this.comboFxTimer);
+                        // 错峰 350ms 预热连击特效与语音，避免与开局物理发牌首帧撞车造成单帧卡顿。
+                        this.comboFxTimer = setTimeout(() => {
+                            this.comboFxTimer = null;
+                            if (current() && this.boardArt) void ownedRoot?.loadComboFx(this.boardArt);
+                        }, 350);
+                    };
                     const ensureUiCards = async (): Promise<void> => {
                         const art = this.boardArt, owner = ownedAssets;
                         if (!art || art.uiCards || !owner) return;
@@ -784,6 +806,16 @@ export class GameBootstrap extends Component {
             this.clearStartupCover();
             this.driving = true;
             this.clearError();
+            if (sys.platform === sys.Platform.WECHAT_GAME && this.sceneHud) {
+                if (this.prefetchTimer !== null) clearTimeout(this.prefetchTimer);
+                // 首页渲染稳定后 1.5s 利用空闲带宽静默预取 game-3d 分包，缩短首次开局等待。
+                this.prefetchTimer = setTimeout(() => {
+                    this.prefetchTimer = null;
+                    if (current() && !this.tableVisible) {
+                        void SubpackageLoader.Instance.load('game-3d', { scope, timeoutMs: 30000 }).catch(() => {});
+                    }
+                }, 1500);
+            }
             if (DEBUG && this.diagnosticsEnabled) {
                 this.mountDiagnosticControls();
                 this.diagnosticReportFrames = 2;
