@@ -26,6 +26,12 @@ export function normalRoundSeconds(tileCount: number): number {
 }
 
 export function roundSecondsForLevel(level: LevelDefinition, mode: 'normal' | 'arena' | 'daily' = 'normal'): number {
-    if (mode === 'arena'||mode==='daily') return ARENA_ROUND_SECONDS;
+    if (mode === 'arena') return ARENA_ROUND_SECONDS;
+    if (mode === 'daily') {
+        const tiles = level.generation?.tileCount;
+        if (tiles === 72) return 240;
+        if (tiles === 132) return 420;
+        return ARENA_ROUND_SECONDS;
+    }
     return level.generation ? normalRoundSeconds(level.generation.tileCount) : LEGACY_NORMAL_ROUND_SECONDS;
 }

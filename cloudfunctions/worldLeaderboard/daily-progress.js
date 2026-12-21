@@ -38,10 +38,11 @@ function selectRegion(state,region,now){
  }
  state.region=region;state.titleLevel??=levelFor(state.wins);state.regionProgress[region]??={wins:0,completedAt:null};rememberTitles(state,region,now);
 }
-function advanceProgress(state,now){
+function advanceProgress(state,now,points=1){
  if(!state.region||state.active?.region!==state.region)fail();
- if(!natural(state.wins+1)||!natural(state.regionProgress[state.region].wins+1))fail();
- state.wins++;const progress=state.regionProgress[state.region];progress.wins++;
+ if(!Number.isSafeInteger(points)||points<1||points>2)fail();
+ if(!natural(state.wins+points)||!natural(state.regionProgress[state.region].wins+points))fail();
+ state.wins+=points;const progress=state.regionProgress[state.region];progress.wins+=points;
  if(progress.wins>=REGION_TARGET&&!state.completedRegions.includes(state.region)){progress.completedAt=now;state.completedRegions.push(state.region);}
  state.titleLevel=Math.max(state.titleLevel,levelFor(state.wins));rememberTitles(state,state.region,now);
 }

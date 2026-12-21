@@ -575,7 +575,7 @@ export class GameBootstrap extends Component {
                     pause: () => this.functionalPages?.openPause(),
                     expandBuffer: () => this.functionalPages?.requestBufferExpansion(),
                     tool: tool => this.functionalPages?.requestTool(tool),
-                    toolStock: tool => this.functionalPages?.toolStock(tool)??{arena:0,global:0},
+                    toolStock: tool => this.functionalPages?.toolStock(tool)??{expiring:0,arena:0,global:0},
                 });
                 return { hud: view,
                     buffer: { render: snapshot => view.renderBuffer(snapshot), dispose: () => {} },
@@ -773,7 +773,7 @@ export class GameBootstrap extends Component {
                             if(!result.accepted)throw Error('Arena round rejected');
                         },
                         startDaily: async ticket => {
-                            const generated=generateDailyLevel(ticket.seed);await ensureMounted(true);if(!current())throw Error('页面已关闭');
+                            const generated=generateDailyLevel(ticket.seed,ticket.tier??0);await ensureMounted(true);if(!current())throw Error('页面已关闭');
                             this.skyView?.setArenaTargetScore(null);
                             const snap=session!.getSnapshot();const r=session!.dispatch({kind:'start-round',sessionId:snap.sessionId,mode:'daily',roundId:ticket.id,level:generated.level});
                             if(!r.accepted)throw Error('每日牌局启动失败');

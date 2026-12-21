@@ -11,7 +11,7 @@ const INTERVAL = ENERGY_POLICY.recoveryMs;
 const LEGACY_INTERVAL = 15 * 60 * 1000;
 export const MAX_STARS = 5;
 export type StarRewardResult = 'awarded' | 'capped' | 'duplicate';
-export type ToolSource = 'arena' | 'global';
+export type ToolSource = 'expiring' | 'arena' | 'global';
 function checkClock(now: number): void { if(!Number.isFinite(now)||now<0)throw new Error('Invalid account clock'); }
 function rewardDay(now:number):number {
     checkClock(now);
@@ -48,6 +48,9 @@ export interface PlayerAccountState {
     readonly arenaChallengeSettlements:Readonly<Record<string,{readonly points:number;readonly outcome:'won'|'lost'}>>;
     readonly toolInventory:ArenaToolInventory;
     readonly globalToolInventory:ArenaToolInventory;
+    readonly expiringToolDay:number|null;
+    readonly expiringToolInventory:ArenaToolInventory;
+    readonly dailyCalendarStamps:number;
     readonly dailyGlobalToolDay:number|null;
     readonly dailyGlobalToolClaims:number;
     readonly pendingToolUse:{readonly tool:BoardTool;readonly source:ToolSource}|null;
@@ -60,7 +63,7 @@ function validBalance(b: RevivalBalance): boolean {
 }
 function freeze(state: PlayerAccountState): PlayerAccountState {
     return Object.freeze({ ...state, arenaTitle:freezeArenaTitleProgress(state.arenaTitle), balance: Object.freeze({ ...state.balance }),
-        toolInventory:Object.freeze({...state.toolInventory}),globalToolInventory:Object.freeze({...state.globalToolInventory}),arenaDefenseRewards:Object.freeze(Object.fromEntries(Object.entries(state.arenaDefenseRewards).map(([id,reward])=>[id,Object.freeze({...reward})]))),
+        toolInventory:Object.freeze({...state.toolInventory}),globalToolInventory:Object.freeze({...state.globalToolInventory}),expiringToolInventory:Object.freeze({...state.expiringToolInventory}),arenaDefenseRewards:Object.freeze(Object.fromEntries(Object.entries(state.arenaDefenseRewards).map(([id,reward])=>[id,Object.freeze({...reward})]))),
         arenaChallengeSettlements:Object.freeze(Object.fromEntries(Object.entries(state.arenaChallengeSettlements).map(([id,receipt])=>[id,Object.freeze({...receipt})]))),
         activeArena: state.activeArena ? Object.freeze({ ...state.activeArena }) : null,
         pendingToolUse:state.pendingToolUse?Object.freeze({...state.pendingToolUse}):null });
@@ -96,9 +99,9 @@ export class PlayerAccount {
         const balance = raw?.balance ?? { stars: 0, energy: ENERGY_POLICY.max };
         if (!validBalance(balance) || raw && raw.version !== 2 && (raw as {version?:number}).version !== 1) throw new Error('Invalid player account');
         if(raw?.energyRecoveryIntervalMs!==undefined&&raw.energyRecoveryIntervalMs!==INTERVAL)throw Error('Invalid energy policy');
-        let next: PlayerAccountState = raw?.version === 2 ? {...raw,energyRecoveryIntervalMs:INTERVAL,arenaIntroPlayed:raw.arenaIntroPlayed??((raw.arenaStarts??0)>(raw.activeArena?.status==='loading'?1:0)),dailyNormalMeldDay:raw.dailyNormalMeldDay??null,rewardedNormalLevel:raw.rewardedNormalLevel??completedNormalLevel,arenaPoints:raw.arenaPoints??0,arenaChallengeSettlements:raw.arenaChallengeSettlements??{},toolInventory:raw.toolInventory??emptyArenaToolInventory(),globalToolInventory:raw.globalToolInventory??emptyArenaToolInventory(),dailyGlobalToolDay:raw.dailyGlobalToolDay??null,dailyGlobalToolClaims:raw.dailyGlobalToolClaims??0,pendingToolUse:raw.pendingToolUse??null,arenaDefenseRewards:raw.arenaDefenseRewards??{}} as PlayerAccountState : {
+        let next: PlayerAccountState = raw?.version === 2 ? {...raw,energyRecoveryIntervalMs:INTERVAL,arenaIntroPlayed:raw.arenaIntroPlayed??((raw.arenaStarts??0)>(raw.activeArena?.status==='loading'?1:0)),dailyNormalMeldDay:raw.dailyNormalMeldDay??null,rewardedNormalLevel:raw.rewardedNormalLevel??completedNormalLevel,arenaPoints:raw.arenaPoints??0,arenaChallengeSettlements:raw.arenaChallengeSettlements??{},toolInventory:raw.toolInventory??emptyArenaToolInventory(),globalToolInventory:raw.globalToolInventory??emptyArenaToolInventory(),expiringToolDay:raw.expiringToolDay??null,expiringToolInventory:raw.expiringToolInventory??emptyArenaToolInventory(),dailyCalendarStamps:raw.dailyCalendarStamps??0,dailyGlobalToolDay:raw.dailyGlobalToolDay??null,dailyGlobalToolClaims:raw.dailyGlobalToolClaims??0,pendingToolUse:raw.pendingToolUse??null,arenaDefenseRewards:raw.arenaDefenseRewards??{}} as PlayerAccountState : {
             version: 2, balance, energyRecoveryAt: balance.energy < ENERGY_POLICY.max ? now + INTERVAL : null,energyRecoveryIntervalMs:INTERVAL,
-            arenaIntroPlayed:false,dailyNormalMeldDay:null,rewardedNormalLevel:completedNormalLevel,arenaStarts: 0, arenaWins: 0, arenaPoints:0,arenaTitle:initialArenaTitleProgress(),arenaChallengeSettlements:{},toolInventory:emptyArenaToolInventory(),globalToolInventory:emptyArenaToolInventory(),dailyGlobalToolDay:null,dailyGlobalToolClaims:0,pendingToolUse:null,arenaDefenseRewards:{}, activeArena: null,
+            arenaIntroPlayed:false,dailyNormalMeldDay:null,rewardedNormalLevel:completedNormalLevel,arenaStarts: 0, arenaWins: 0, arenaPoints:0,arenaTitle:initialArenaTitleProgress(),arenaChallengeSettlements:{},toolInventory:emptyArenaToolInventory(),globalToolInventory:emptyArenaToolInventory(),expiringToolDay:null,expiringToolInventory:emptyArenaToolInventory(),dailyCalendarStamps:0,dailyGlobalToolDay:null,dailyGlobalToolClaims:0,pendingToolUse:null,arenaDefenseRewards:{}, activeArena: null,
         };
         if(next.balance.stars>MAX_STARS)next={...next,balance:{...next.balance,stars:MAX_STARS}};
         if(raw?.version===2&&raw.energyRecoveryIntervalMs===undefined){
@@ -110,19 +113,35 @@ export class PlayerAccount {
         if(next.balance.energy<ENERGY_POLICY.max&&next.energyRecoveryAt===null)next={...next,energyRecoveryAt:now+INTERVAL};
         if(next.balance.energy===ENERGY_POLICY.max&&next.energyRecoveryAt!==null)next={...next,energyRecoveryAt:null};
         if (typeof next.arenaIntroPlayed!=='boolean'||next.dailyNormalMeldDay!==null&&(!Number.isSafeInteger(next.dailyNormalMeldDay)||next.dailyNormalMeldDay<0)
-            ||![next.rewardedNormalLevel,next.arenaStarts, next.arenaWins,next.arenaPoints].every(n => Number.isSafeInteger(n) && n >= 0)
+            ||![next.rewardedNormalLevel,next.arenaStarts, next.arenaWins,next.arenaPoints,next.dailyCalendarStamps].every(n => Number.isSafeInteger(n) && n >= 0)
             || next.arenaWins > next.arenaStarts || next.energyRecoveryAt !== null && (!Number.isFinite(next.energyRecoveryAt) || next.energyRecoveryAt < 0)) throw new Error('Invalid arena account');
         if(!ARENA_REWARD_TOOLS.every(tool=>Number.isSafeInteger(next.toolInventory[tool])&&next.toolInventory[tool]>=0)
             ||!ARENA_REWARD_TOOLS.every(tool=>Number.isSafeInteger(next.globalToolInventory[tool])&&next.globalToolInventory[tool]>=0)
+            ||!ARENA_REWARD_TOOLS.every(tool=>Number.isSafeInteger(next.expiringToolInventory[tool])&&next.expiringToolInventory[tool]>=0)
+            ||next.expiringToolDay!==null&&(!Number.isSafeInteger(next.expiringToolDay)||next.expiringToolDay<0)
             ||next.dailyGlobalToolDay!==null&&(!Number.isSafeInteger(next.dailyGlobalToolDay)||next.dailyGlobalToolDay<0)
             ||!Number.isSafeInteger(next.dailyGlobalToolClaims)||next.dailyGlobalToolClaims<0||next.dailyGlobalToolClaims>3
-            ||next.pendingToolUse!==null&&(!ARENA_REWARD_TOOLS.includes(next.pendingToolUse.tool)||!['arena','global'].includes(next.pendingToolUse.source))
+            ||next.pendingToolUse!==null&&(!ARENA_REWARD_TOOLS.includes(next.pendingToolUse.tool)||!['expiring','arena','global'].includes(next.pendingToolUse.source))
             ||Object.values(next.arenaDefenseRewards).some(reward=>!reward||!ARENA_REWARD_TOOLS.includes(reward.tool)||reward.count!==1))throw Error('Invalid arena reward inventory');
+        const today=rewardDay(now);
+        if(next.expiringToolDay!==null&&next.expiringToolDay!==today){
+            next={...next,expiringToolDay:null,expiringToolInventory:emptyArenaToolInventory()};
+        }
         if(next.pendingToolUse){
-            // 中途关闭：本地牌局不会恢复，未确认的道具预扣退回库存。
-            const {tool,source}=next.pendingToolUse,key=source==='arena'?'toolInventory':'globalToolInventory';
-            const count=next[key][tool]+1;if(!Number.isSafeInteger(count))throw Error('Tool refund overflow');
-            next={...next,[key]:{...next[key],[tool]:count},pendingToolUse:null};
+            // 中途关闭：本地牌局不会恢复，未确认的道具预扣退回库存（已过期的次日券不再退回）。
+            const {tool,source}=next.pendingToolUse;
+            if(source==='expiring'){
+                if(next.expiringToolDay===today){
+                    const count=next.expiringToolInventory[tool]+1;if(!Number.isSafeInteger(count))throw Error('Tool refund overflow');
+                    next={...next,expiringToolInventory:{...next.expiringToolInventory,[tool]:count},pendingToolUse:null};
+                }else{
+                    next={...next,pendingToolUse:null};
+                }
+            }else{
+                const key=source==='arena'?'toolInventory':'globalToolInventory';
+                const count=next[key][tool]+1;if(!Number.isSafeInteger(count))throw Error('Tool refund overflow');
+                next={...next,[key]:{...next[key],[tool]:count},pendingToolUse:null};
+            }
         }
         if(!next.arenaChallengeSettlements||typeof next.arenaChallengeSettlements!=='object'||Object.entries(next.arenaChallengeSettlements).some(([id,receipt])=>
             !/^arena-\d+$/.test(id)||!receipt||!Number.isSafeInteger(receipt.points)||receipt.points<0||!['won','lost'].includes(receipt.outcome)))throw Error('Invalid challenge settlements');
@@ -273,26 +292,64 @@ export class PlayerAccount {
         });
         return applied?Object.freeze(reward):null;
     }
-    /** 擂台局先用守擂库存，之后用通用库存；普通局只用通用库存。 */
-    async consumeTool(tool:BoardTool,arena:boolean):Promise<ToolSource|null>{
+    /** 查询当前北京时间自然日内仍有效的次日过期体验券数量；跨日自动视作 0。 */
+    expiringToolStock(tool:BoardTool,now=Date.now()):number{
+        const state=this.state;if(!state)return 0;
+        return state.expiringToolDay===rewardDay(now)?state.expiringToolInventory[tool]:0;
+    }
+    /** 发放次日0点（北京时间）自动失效的体验券，不进入永久道具库。 */
+    async grantExpiringToolTicket(tool:BoardTool,now:number,count=1):Promise<boolean>{
+        if(!ARENA_REWARD_TOOLS.includes(tool)||!Number.isSafeInteger(count)||count<1||count>5)throw Error('Invalid expiring tool ticket');
+        const day=rewardDay(now);
+        return this.update(state=>{
+            const base=state.expiringToolDay===day?state.expiringToolInventory:emptyArenaToolInventory();
+            const nextCount=base[tool]+count;if(!Number.isSafeInteger(nextCount))throw Error('Expiring tool overflow');
+            return{...state,expiringToolDay:day,expiringToolInventory:{...base,[tool]:nextCount}};
+        });
+    }
+    /** 记录每日挑战3阶宝箱获得的日历印章（支持双倍领取），用于视觉收集进度。 */
+    async grantDailyCalendarStamp(count:1|2=1):Promise<number>{
+        if(count!==1&&count!==2)throw Error('Invalid calendar stamp count');
+        let total=0;
+        const applied=await this.update(state=>{
+            total=state.dailyCalendarStamps+count;
+            if(!Number.isSafeInteger(total))throw Error('Calendar stamp overflow');
+            return{...state,dailyCalendarStamps:total};
+        });
+        return applied?total:(this.state?.dailyCalendarStamps??0);
+    }
+    /** 消耗顺序：当日有效次日过期券 > 擂台库存（仅擂台局） > 通用库存。 */
+    async consumeTool(tool:BoardTool,arena:boolean,now=Date.now()):Promise<ToolSource|null>{
         if(!ARENA_REWARD_TOOLS.includes(tool))throw Error('Invalid tool');
+        const day=rewardDay(now);
         let source:ToolSource|null=null;
         const applied=await this.update(state=>{
             if(state.pendingToolUse)return null;
-            source=arena&&state.toolInventory[tool]>0?'arena':state.globalToolInventory[tool]>0?'global':null;
+            const expiringValid=state.expiringToolDay===day;
+            const expiringInv=expiringValid?state.expiringToolInventory:emptyArenaToolInventory();
+            source=expiringInv[tool]>0?'expiring':arena&&state.toolInventory[tool]>0?'arena':state.globalToolInventory[tool]>0?'global':null;
             if(!source)return null;
+            if(source==='expiring'){
+                return{...state,expiringToolDay:day,expiringToolInventory:{...expiringInv,[tool]:expiringInv[tool]-1},pendingToolUse:{tool,source}};
+            }
             const key=source==='arena'?'toolInventory':'globalToolInventory';
-            return{...state,[key]:{...state[key],[tool]:state[key][tool]-1},pendingToolUse:{tool,source}};
+            return{...state,...(expiringValid?{}:{expiringToolDay:null,expiringToolInventory:emptyArenaToolInventory()}),[key]:{...state[key],[tool]:state[key][tool]-1},pendingToolUse:{tool,source}};
         });
         return applied?source:null;
     }
     /** 游戏会话拒绝使用时退回刚扣除的道具。 */
-    async restoreTool(tool:BoardTool,source:ToolSource):Promise<void>{
-        if(!ARENA_REWARD_TOOLS.includes(tool)||!['arena','global'].includes(source))throw Error('Invalid tool refund');
+    async restoreTool(tool:BoardTool,source:ToolSource,now=Date.now()):Promise<void>{
+        if(!ARENA_REWARD_TOOLS.includes(tool)||!['expiring','arena','global'].includes(source))throw Error('Invalid tool refund');
+        const day=rewardDay(now);
         const ok=await this.update(state=>{
             if(state.pendingToolUse?.tool!==tool||state.pendingToolUse.source!==source)return null;
+            if(source==='expiring'){
+                if(state.expiringToolDay!==day)return{...state,expiringToolDay:null,expiringToolInventory:emptyArenaToolInventory(),pendingToolUse:null};
+                const count=state.expiringToolInventory[tool]+1;if(!Number.isSafeInteger(count))throw Error('Tool refund overflow');
+                return{...state,expiringToolInventory:{...state.expiringToolInventory,[tool]:count},pendingToolUse:null};
+            }
             const key=source==='arena'?'toolInventory':'globalToolInventory';
-            const count=state[key][tool]+1;if(!Number.isSafeInteger(count))throw Error('Tool inventory overflow');
+            const count=state[key][tool]+1;if(!Number.isSafeInteger(count))throw Error('Tool refund overflow');
             return{...state,[key]:{...state[key],[tool]:count},pendingToolUse:null};
         });
         if(!ok)throw Error('Tool refund failed');

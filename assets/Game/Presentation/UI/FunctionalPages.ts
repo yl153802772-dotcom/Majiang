@@ -208,6 +208,7 @@ export class FunctionalPages {
     private dailyEntryAge=0;
     private dailyEntering=false;
     private dailyOpening=false;
+    private dailyChestClaimPending=false;
     private dailyResult?:{scope:LifecycleScope; onAction(action:string):void; mascot?:ChallengeMascotPlayback};
     private activeDaily?:DailyTicket;
     private dailyToolClaimPending=false;
@@ -598,9 +599,9 @@ export class FunctionalPages {
             && this.host.snapshot().bufferCapacity === bufferCapacity, () => this.host.expandBuffer(sessionId, bufferCapacity));
     }
 
-    toolStock(tool:BoardTool):{arena:number;global:number}{
+    toolStock(tool:BoardTool):{expiring:number;arena:number;global:number}{
         const state=this.account.snapshot;
-        return{arena:state?.toolInventory[tool]??0,global:state?.globalToolInventory[tool]??0};
+        return{expiring:this.account.expiringToolStock(tool,Date.now()),arena:state?.toolInventory[tool]??0,global:state?.globalToolInventory[tool]??0};
     }
 
     requestTool(tool:BoardTool):void {
@@ -621,13 +622,13 @@ export class FunctionalPages {
         const sessionId = snapshot.sessionId;
         const showToolAd = (): Promise<void> => this.runRewarded('tool-'+tool,
             () => this.host.snapshot().sessionId === sessionId, () => this.host.applyTool(tool));
-        if (remaining !== undefined) {
+        const stock=this.toolStock(tool),arena=snapshot.mode==='arena';
+        if (remaining !== undefined && stock.expiring === 0) {
             this.toolUsePending = true;
             void showToolAd().finally(() => { this.toolUsePending = false; });
             return;
         }
-        const stock=this.toolStock(tool),arena=snapshot.mode==='arena';
-        if((arena?stock.arena:0)+stock.global===0){
+        if(remaining === undefined && stock.expiring+(arena?stock.arena:0)+stock.global===0){
             void showToolAd();
             return;
         }
@@ -636,18 +637,19 @@ export class FunctionalPages {
             let source:Awaited<ReturnType<PlayerAccount['consumeTool']>>=null;
             let applied=false,restored=false;
             try{
-                source=await this.account.consumeTool(tool,arena);
+                const now=Date.now();
+                source=await this.account.consumeTool(tool,arena,now);
                 if(!source){this.host.showToast('道具库存已变化，请重试');return;}
                 if(this.scope.isActive&&!this.homePause&&!this.modal&&this.host.snapshot().sessionId===sessionId&&!this.host.snapshot().terminal)
                     applied=this.host.applyTool(tool);
                 if(!applied){
-                    await this.account.restoreTool(tool,source);restored=true;
+                    await this.account.restoreTool(tool,source,now);restored=true;
                     this.host.showToast('本次未使用，已退回道具');
                 }else if(!await this.account.confirmToolUse(tool,source))throw Error('Tool use confirmation failed');
             }catch(error){
                 console.error('[Tools] use or refund failed',error);
                 if(source&&!applied&&!restored){
-                    try{await this.account.restoreTool(tool,source);restored=true;}
+                    try{await this.account.restoreTool(tool,source,Date.now());restored=true;}
                     catch(refundError){console.error('[Tools] refund retained for next start',refundError);}
                 }
                 this.host.showToast('道具操作失败，请重试');
@@ -674,6 +676,7 @@ export class FunctionalPages {
                 onBack:()=>{if(this.dailyEntering){lobby.notify('正在核对入场状态，请稍候');return;}if(this.dailyLobby===lobby)this.showHome();},
                 onConfirmRegion:async id=>{await this.daily.select(id);lobby.setProgress(this.daily.state!);},
                 onChallenge:()=>{void this.enterDaily();},
+                onClaimChest:chestIndex=>this.claimDailyChest(lobby,chestIndex),
             });
             this.dailyLobby=lobby;this.home.node.active=this.backdrop.active=false;
             if(!this.dailyBackground){
@@ -726,6 +729,55 @@ export class FunctionalPages {
             if(this.scope.isActive&&this.dailyLobby===lobby)lobby.notify(error instanceof Error?error.message:'开局未完成，请重试核对次数');
         }finally{this.dailyEntering=false;if(this.scope.isActive&&this.dailyLobby===lobby)lobby.setEntryState(3-(this.daily.state?.used??0),this.daily.state?.wins??0);}
     }
+    private async claimDailyChest(lobby:DailyChallengeLobby,chestIndex:0|1|2):Promise<void>{
+        if(this.dailyChestClaimPending||!this.scope.isActive||this.dailyLobby!==lobby)return;
+        if(chestIndex===2){
+            const finish=async(doubled:boolean):Promise<boolean>=>{
+                if(this.dailyChestClaimPending||!this.scope.isActive||this.dailyLobby!==lobby)return false;
+                this.dailyChestClaimPending=true;
+                try{
+                    if(doubled){
+                        const ad=await this.showRewardAd('daily-chest-double');
+                        if(!this.scope.isActive||this.dailyLobby!==lobby)return false;
+                        if(ad.status!=='completed'){
+                            lobby.notify(ad.status==='canceled'?'未完整观看视频，未领取双倍奖励，仍可直接领取':'视频暂不可用，仍可直接领取或稍后重试');
+                            return false;
+                        }
+                    }
+                    const state=await this.daily.claimChest(2,doubled);
+                    if(!this.scope.isActive||this.dailyLobby!==lobby)return true;
+                    const total=await this.account.grantDailyCalendarStamp(doubled?2:1);
+                    lobby.setProgress(state);
+                    lobby.notify(doubled?`双倍领取成功：每日印章 +2（累计 ${total} 枚）`:`领取成功：每日印章 +1（累计 ${total} 枚）`);
+                    return true;
+                }catch(error){
+                    if(this.scope.isActive&&this.dailyLobby===lobby)lobby.notify(error instanceof Error?error.message:'宝箱领取失败，请重试');
+                    return false;
+                }finally{this.dailyChestClaimPending=false;}
+            };
+            lobby.showChest3Confirm(()=>finish(false),()=>finish(true));
+            return;
+        }
+        this.dailyChestClaimPending=true;
+        try{
+            const state=await this.daily.claimChest(chestIndex,false);
+            if(!this.scope.isActive||this.dailyLobby!==lobby)return;
+            const now=Date.now();
+            if(chestIndex===0){
+                const added=await this.account.addAdEnergy(now);
+                this.updateWalletDisplay();
+                lobby.setProgress(state);
+                lobby.notify(added?'领取成功：体力 +1':`宝箱已领取（当前体力已满 ${ENERGY_POLICY.max}/${ENERGY_POLICY.max}）`);
+            }else{
+                await this.account.grantExpiringToolTicket('flip',now,1);
+                this.host.onToolStockChanged();
+                lobby.setProgress(state);
+                lobby.notify('领取成功：翻面券×1（次日0点过期）');
+            }
+        }catch(error){
+            if(this.scope.isActive&&this.dailyLobby===lobby)lobby.notify(error instanceof Error?error.message:'宝箱领取失败，请重试');
+        }finally{this.dailyChestClaimPending=false;}
+    }
     private async exitDaily(retry=false):Promise<void>{
         const snapshot=this.host.snapshot();
         if(this.activeDaily){await this.daily.settle(this.activeDaily.id,snapshot.phase==='Won'?'won':snapshot.phase==='Lost'?'lost':'quit',snapshot.elapsedSeconds,snapshot.moveCount,snapshot.board.length+snapshot.buffer.length);this.activeDaily=undefined;}
@@ -756,8 +808,10 @@ export class FunctionalPages {
                 if(!scope.isActive)return false;
                 saved=true;
                 heading='结果已保存';
-                details=`累计通关 ${this.daily.state!.wins} 次
-今日免费剩余 ${3-this.daily.state!.used}/3`;
+                const gained=outcome==='won'?(this.daily.state!.last?.points??1):0;
+                const todayTier=Math.min(3,this.daily.state!.todayWins??0);
+                details=`${outcome==='won'?`本局地区进度 +${gained} · `:''}今日阶梯 ${todayTier}/3
+累计进度 ${this.daily.state!.wins} · 今日免费剩余 ${3-this.daily.state!.used}/3`;
                 return true;
             }catch{
                 heading='结果待同步';

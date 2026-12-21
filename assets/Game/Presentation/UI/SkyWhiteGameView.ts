@@ -116,7 +116,7 @@ export class SkyWhiteGameView {
     constructor(parent: Node, private readonly hud: Node, private readonly projector: TableProjector,
         private readonly pauses: PauseController, private readonly restart: () => void, art?: MahjongArt,
         private readonly pages?: { rules: () => void; huRules: () => void; pause: () => void; expandBuffer: () => void; tool: (tool:BoardTool) => void;
-            toolStock:(tool:BoardTool)=>{arena:number;global:number} }) {
+            toolStock:(tool:BoardTool)=>{expiring?:number;arena:number;global:number} }) {
         this.root = createUiNode(parent, 'GameHudMessages', 720, 1280);
         this.faces = null;
         try {
@@ -316,7 +316,12 @@ export class SkyWhiteGameView {
             this.lastDailyToolRemaining = snapshot.dailyToolRemaining;
             this.refreshToolBadges();
         }
-        const levelText = this.arenaMode ? '擂台赛' : mode === 'daily' ? '每日挑战' : '第' + (snapshot.levelNumber ?? snapshot.levelId) + '关';
+        const dailyLabel = mode === 'daily'
+            ? (snapshot.generation?.tileCount === 72 ? '每日·热身'
+                : snapshot.generation?.tileCount === 132 ? '每日·进阶'
+                : snapshot.generation?.tileCount === 190 ? '每日·决胜' : '每日挑战')
+            : '';
+        const levelText = this.arenaMode ? '擂台赛' : mode === 'daily' ? dailyLabel : '第' + (snapshot.levelNumber ?? snapshot.levelId) + '关';
         if (levelText !== this.lastLevelText) {
             this.lastLevelText = levelText;
             this.level.string = levelText;
@@ -447,27 +452,31 @@ export class SkyWhiteGameView {
     refreshToolBadges():void {
         if(this.disposed)return;
         for(const badge of this.toolBadges){
+            const stock=this.pages?.toolStock(badge.tool)??{expiring:0,arena:0,global:0};
+            const expiring=stock.expiring??0;
             const remaining = this.dailyToolRemaining?.[badge.tool];
             if (remaining !== undefined) {
-                if (badge.arena.active) badge.arena.active = false;
+                const showExpiring = remaining > 0 && expiring > 0;
+                if (badge.arena.active !== showExpiring) badge.arena.active = showExpiring;
+                const nextExpiring = '限' + expiring;
+                if (showExpiring && badge.arenaText.string !== nextExpiring) badge.arenaText.string = nextExpiring;
                 if (!badge.global.active) badge.global.active = true;
                 const nextGlobal = String(remaining);
                 if (badge.globalText.string !== nextGlobal) badge.globalText.string = nextGlobal;
-                const showVideo = remaining > 0;
+                const showVideo = remaining > 0 && !showExpiring;
                 if (badge.video.active !== showVideo) badge.video.active = showVideo;
                 continue;
             }
-            const stock=this.pages?.toolStock(badge.tool)??{arena:0,global:0};
             const arena=this.arenaMode?stock.arena:0;
-            const showArena = arena > 0;
-            if (badge.arena.active !== showArena) badge.arena.active = showArena;
-            const nextArena = '擂' + arena;
-            if (showArena && badge.arenaText.string !== nextArena) badge.arenaText.string = nextArena;
+            const showTopBadge = expiring > 0 || arena > 0;
+            if (badge.arena.active !== showTopBadge) badge.arena.active = showTopBadge;
+            const nextTop = expiring > 0 ? '限' + expiring : '擂' + arena;
+            if (showTopBadge && badge.arenaText.string !== nextTop) badge.arenaText.string = nextTop;
             const showGlobal = stock.global > 0;
             if (badge.global.active !== showGlobal) badge.global.active = showGlobal;
             const nextGlobal = '通' + stock.global;
             if (showGlobal && badge.globalText.string !== nextGlobal) badge.globalText.string = nextGlobal;
-            const showVideo = arena + stock.global === 0;
+            const showVideo = expiring + arena + stock.global === 0;
             if (badge.video.active !== showVideo) badge.video.active = showVideo;
         }
     }

@@ -18,11 +18,12 @@ async function awardDailyWin(tx,owner,oldState,state,row,now){
  const playerRef=tx.collection('daily_player_weeks').doc(hash(owner,week.id,region)),regionRef=tx.collection('daily_region_weeks').doc(week.id+'-'+region);
  const [oldPlayer,oldRegion]=await Promise.all([read(playerRef),read(regionRef)]);
  if(oldPlayer&&(!natural(oldPlayer.points)||oldPlayer.owner!==owner||oldPlayer.region!==region||oldPlayer.week!==week.id)||oldRegion&&(!natural(oldRegion.points)||oldRegion.region!==region||oldRegion.week!==week.id))throw Error('Invalid contribution record');
- const points=(oldPlayer?.points??0)+1,total=(oldRegion?.points??0)+1;if(!natural(points)||!natural(total))throw Error('Contribution overflow');
+ const delta=Number.isSafeInteger(state.last.points)&&state.last.points>=1&&state.last.points<=2?state.last.points:1;
+ const points=(oldPlayer?.points??0)+delta,total=(oldRegion?.points??0)+delta;if(!natural(points)||!natural(total))throw Error('Contribution overflow');
  let leader=oldRegion?.leader??null;
  if(!leader||points>leader.points)leader={owner,points,reachedAt:now,ties:1,...profile(row)};
  else if(points===leader.points&&owner!==leader.owner)leader={...leader,ties:leader.ties+1};
- await receiptRef.set({data:{owner,roundId:state.last.id,region,week:week.id,points:1,settledAt:now}});
+ await receiptRef.set({data:{owner,roundId:state.last.id,region,week:week.id,points:delta,settledAt:now}});
  await playerRef.set({data:{owner,region,week:week.id,points,updatedAt:now}});
  await regionRef.set({data:{region,week:week.id,points:total,leader,updatedAt:now}});
 }

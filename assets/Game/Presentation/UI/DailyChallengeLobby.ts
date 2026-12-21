@@ -8,11 +8,12 @@ import type { MapData, RegionData } from './ChinaMapView';
 import { createTitleArtwork, loadTitleArtwork } from './TitleArtwork';
 import type { TitleArtworkAssets } from './TitleArtwork';
 import { createLabelNode, createUiNode, drawPanel, hexColor } from './HudView';
-import { DAILY_POLICY } from '../../Config/DailyConfig';
+import { DAILY_POLICY, DAILY_TIERS, dailyTierForWins } from '../../Config/DailyConfig';
 import type { DailyState } from '../DailyChallengeService';
 
 type Region = RegionData & { labelAnchor:number[];calloutScreen:number[]|null };
 const VARIABLE_REPAIR_RECT = [487, 1200, 312, 165];
+const CHEST_REWARD_LABELS = ['体力 +1', '翻面券 ×1', '日历印章'] as const;
 export interface DailyLobbyOptions {
     readonly regionId:string|null;
     readonly titleLevel?:number;
@@ -21,15 +22,16 @@ export interface DailyLobbyOptions {
     readonly onBack:()=>void;
     readonly onRanking?:()=>void;
     readonly onChallenge:(id:string)=>void;
+    readonly onClaimChest?:(chestIndex:0|1|2)=>Promise<void>;
     readonly toast:(message:string)=>void;
 }
 export const DAILY_REGION_RULES = [
-    '选定地区后，在该地区累计成功通关23次即可换区；跨天保留进度，失败和退出不推进。',
-    '成功完成挑战可推进个人地区进度，并为地区贡献积分。',
-    '成功通关贡献1分，同局只计一次；地区同分并列，每周一北京时间00:00开启新周，个人进度和称号保留。',
-    '榜单可查看地区积分、排名、我的本周贡献，以及本地区本周贡献最高的玩家。',
+    '每日挑战按三阶梯递增：第1阶热身72张（4分钟，进度+1）、第2阶进阶132张（7分钟，进度+1）、第3阶决胜190张（10分钟，进度+2），当日打满三阶共+4。',
+    '每通关一阶可领取对应当日宝箱：1阶领体力+1（上限6），2阶领次日0点过期翻面券×1，3阶领每日日历印章（支持看视频双倍领取）。',
+    '选定地区后，在该地区累计推进进度满23即可换区；跨天保留进度，失败和退出不推进。',
+    '周榜按通关阶梯贡献1或2分，同局只计一次；地区同分并列，每周一北京时间00:00开启新周，个人进度和称号保留。',
     '每日有3次免费挑战机会，用完后可观看视频进入；成功入局即计次，主动退出不退，加载失败不扣。',
-    '每日称号按各地区累计成功次数升级；换区保留等级、已获地区称号和通关地区。',
+    '每日称号按各地区累计进度升级；换区保留等级、已获地区称号和通关地区。',
 ];
 export class DailyChallengeLobby {
     readonly scope:LifecycleScope;
@@ -45,6 +47,9 @@ export class DailyChallengeLobby {
     private progressText?:ReturnType<typeof createLabelNode>;
     private progressStats?:ReturnType<typeof createLabelNode>;
     private progressHint?:ReturnType<typeof createLabelNode>;
+    private tierTitle?:ReturnType<typeof createLabelNode>;
+    private tierSub?:ReturnType<typeof createLabelNode>;
+    private chestCards:Array<{bg:Graphics;title:ReturnType<typeof createLabelNode>;status:ReturnType<typeof createLabelNode>}>=[];
     private entryBusy=false;
     private get canChangeRegion():boolean{return !!this.locked&&(this.progress?.regionProgress?.[this.locked]?.wins??0)>=DAILY_POLICY.regionTarget;}
     setProgress(state:DailyState):void{this.progress=state;this.locked=state.region;this.drawProgress();}
@@ -56,12 +61,50 @@ export class DailyChallengeLobby {
             this.progressStats=createLabelNode(panel,'LifetimeProgress','',20,hexColor('#37618B'),800,28);this.progressStats.node.setPosition(0,-9,0);
             this.progressHint=createLabelNode(panel,'ChangeRegionHint','',18,hexColor('#527B9D'),800,25);this.progressHint.node.setPosition(0,-35,0);
         }
+        if(!this.tierTitle){
+            const tierPanel=createUiNode(this.design,'DailyTierProgressPanel',860,78);tierPanel.setPosition(0,-322,0);
+            drawPanel(tierPanel.addComponent(Graphics),860,78,'#F4FBFF','#9CD7FA',20);
+            this.tierTitle=createLabelNode(tierPanel,'DailyTierTitle','',22,hexColor('#173C6A'),210,30);this.tierTitle.node.setPosition(-315,15,0);this.tierTitle.isBold=true;
+            this.tierSub=createLabelNode(tierPanel,'DailyTierSub','',18,hexColor('#3B6691'),210,26);this.tierSub.node.setPosition(-315,-14,0);
+            this.chestCards=[];
+            for(let i=0;i<3;i++){
+                const idx=i as 0|1|2;
+                const card=createUiNode(tierPanel,'DailyChest_'+i,196,58);
+                card.setPosition(-96+i*208,0,0);
+                const bg=card.addComponent(Graphics);
+                const title=createLabelNode(card,'ChestTitle','',19,hexColor('#173C6A'),184,26);title.node.setPosition(0,12,0);title.isBold=true;
+                const status=createLabelNode(card,'ChestStatus','',17,hexColor('#527B9D'),184,22);status.node.setPosition(0,-13,0);
+                card.on(Node.EventType.TOUCH_END,(e:EventTouch)=>{e.propagationStopped=true;this.onTapChest(idx);});
+                this.chestCards.push({bg,title,status});
+            }
+        }
         const state=this.progress,wins=state?.region?state.regionProgress?.[state.region]?.wins??0:0;
         const count=state?.completedRegions?.length??0;
-        this.progressText.string=state?.region?`本地区累计通关  ${Math.min(wins,23)} / 23`:'请选择一个地区开始挑战';
-        this.progressStats!.string=`累计通关 ${state?.wins??0} 次    ·    已通关 ${count} 个地区`;
-        this.progressHint!.string=this.canChangeRegion?'本地区已通关，可点选其他地区':'跨天累计，成功通关23次后可换区';
+        const todayWins=state?.todayWins??0,claimedMask=state?.claimedChests??0;
+        const nextTier=dailyTierForWins(todayWins);
+        this.tierTitle!.string=`今日阶梯 ${Math.min(todayWins,3)}/3`;
+        this.tierSub!.string=todayWins>=3?'已达3阶 · 可继续挑战':`下局：${nextTier.label} ${nextTier.tiles}张`;
+        for(let i=0;i<3;i++){
+            const tier=DAILY_TIERS[i],card=this.chestCards[i];
+            const unlocked=todayWins>=i+1,claimed=(claimedMask&(1<<i))!==0;
+            const fill=claimed?'#E2F8EC':unlocked?'#FFF2C6':'#E8F1F8';
+            const stroke=claimed?'#6AC795':unlocked?'#E5AE3C':'#B8CFE3';
+            drawPanel(card.bg,196,58,fill,stroke,14);
+            card.title.string=`${tier.tiles}张 · ${CHEST_REWARD_LABELS[i]}`;
+            card.status.string=claimed?'已领取':unlocked?'点击领取':'未解锁';
+            card.status.color=hexColor(claimed?'#1F7A4D':unlocked?'#B86B00':'#5F7E9A');
+        }
+        this.progressText.string=state?.region?`本地区累计进度  ${Math.min(wins,23)} / 23`:'请选择一个地区开始挑战';
+        this.progressStats!.string=`累计进度 ${state?.wins??0}    ·    已通关 ${count} 个地区`;
+        this.progressHint!.string=this.canChangeRegion?'本地区已通关，可点选其他地区':'跨天累计，推进进度满23后可换区';
         this.progressHint!.node.active=!this.entryBusy;
+    }
+    private onTapChest(chestIndex:0|1|2):void{
+        if(this.dialog||this.entryBusy)return;
+        const todayWins=this.progress?.todayWins??0,claimedMask=this.progress?.claimedChests??0;
+        if(todayWins<chestIndex+1){this.showNotice(`通关今日第${chestIndex+1}阶（${DAILY_TIERS[chestIndex].tiles}张）后可领取`);return;}
+        if((claimedMask&(1<<chestIndex))!==0){this.showNotice('今日该宝箱已领取');return;}
+        void this.options.onClaimChest?.(chestIndex);
     }
     private zoom=1;
     private pan={x:0,y:0};
@@ -285,8 +328,17 @@ export class DailyChallengeLobby {
         const node=createUiNode(parent,'Button_'+title,330,82);node.setPosition(x,y,0);drawPanel(node.addComponent(Graphics),330,82,'#E9F6FF','#7CBFFF',24);
         createLabelNode(node,'Text',title,29,hexColor('#173C6A'),310,70);node.on(Node.EventType.TOUCH_END,(e:EventTouch)=>{e.propagationStopped=true;action();});return node;
     }
+    showChest3Confirm(onDirect:()=>Promise<boolean>,onDouble:()=>Promise<boolean>):void{
+        const panel=this.modal('今日 3 阶宝箱');
+        const desc=createLabelNode(panel,'Chest3Desc','恭喜通关今日全部三阶挑战！\n\n可直接领取 1 枚每日日历印章，\n或完整观看视频双倍领取 2 枚印章。\n（未完整观看不会锁定按钮，可继续选择直接领取）',30,hexColor('#214A76'),710,480);
+        desc.enableWrapText=true;desc.lineHeight=46;desc.node.setPosition(0,60,0);
+        let busy=false;
+        const run=(task:()=>Promise<boolean>)=>{if(busy||!this.scope.isActive)return;busy=true;void task().then(ok=>{if(ok&&this.scope.isActive)this.closeDialog();}).finally(()=>{busy=false;});};
+        this.button(panel,'直接领取',-185,-560,()=>run(onDirect));
+        this.button(panel,'▶ 视频双倍',185,-560,()=>run(onDouble));
+    }
     showRules():void{
-        const panel=this.modal('每日挑战 · 选区与排名');this.ruleText(panel);
+        const panel=this.modal('每日挑战 · 规则与阶梯');this.ruleText(panel);
         this.button(panel,'我知道了',0,-560,()=>this.closeDialog());
     }
     private ruleText(panel:Node):void{

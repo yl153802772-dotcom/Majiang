@@ -12,14 +12,15 @@ import type {RulesPosition} from '../Domain/GameState';
 import {chooseDifficulty,LEVEL_POLICY,TUTORIAL_PROFILE} from './DifficultyProfiles';
 import type {DifficultyProfile} from './DifficultyProfiles';
 export interface GeneratedLevel {readonly level:LevelDefinition;readonly route:readonly string[];readonly profile:DifficultyProfile;}
+const DAILY_ALLOWED_TILES: readonly number[] = [72, 132, 190];
 /** 中文注释：显式种子驱动，不读取墙钟/随机全局；同参数必得同关。 */
 export function generateLevel(levelNumber:number,seed:number,profile=chooseDifficulty(levelNumber),challenge?:'daily'):GeneratedLevel{
- if(challenge==='daily'&&(levelNumber!==2||profile.tiles!==190))throw Error('Invalid daily generation policy');
+ if(challenge==='daily'&&(levelNumber!==2||!DAILY_ALLOWED_TILES.includes(profile.tiles)))throw Error('Invalid daily generation policy');
  const tutorial=levelNumber===1;
  const dense=profile.tiles>=108;
  if(tutorial)profile={...TUTORIAL_PROFILE};
  // 共用生成器保留挑战模式与旧版大桌回放能力，普通关上限由选档入口控制。
- if(!Number.isInteger(seed)||!Number.isSafeInteger(levelNumber)||levelNumber<1||(!tutorial&&((challenge==='daily'?profile.tiles!==190:profile.tiles!==LEVEL_POLICY.maxTiles&&profile.tiles%12!==0)||profile.tiles<48))||profile.tiles>324)throw Error('Invalid generation input');
+ if(!Number.isInteger(seed)||!Number.isSafeInteger(levelNumber)||levelNumber<1||(!tutorial&&((challenge==='daily'?!DAILY_ALLOWED_TILES.includes(profile.tiles):profile.tiles!==LEVEL_POLICY.maxTiles&&profile.tiles%12!==0)||profile.tiles<48))||profile.tiles>324)throw Error('Invalid generation input');
  let state=seed>>>0;const next=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state/4294967296;};
  const shuffle=<T>(a:T[]):T[]=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(next()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
  const deckCount=Math.ceil(profile.tiles/GENERATION_DECK_TILES) as 1|2|3;
