@@ -341,6 +341,7 @@ export class GameSession {
     private awaitingDealPose: boolean;
     private clearedFlowerRanks = new Set<number>();
     private blessingSetTriggered = false;
+    private zodiacBonusAwarded = false;
 
     constructor(options: SessionOptions) {
         if (!options || typeof options !== 'object') throw new Error('GameSession requires options');
@@ -520,6 +521,7 @@ export class GameSession {
         this.awaitingDealPose = !!level.generation;
         this.clearedFlowerRanks = new Set<number>();
         this.blessingSetTriggered = false;
+        this.zodiacBonusAwarded = false;
         this.notify(result);
         return result;
     }
@@ -803,12 +805,11 @@ export class GameSession {
         let nextRemainingMs = this.remainingMs;
         const nextClearedFlowers = new Set(this.clearedFlowerRanks);
         let nextBlessingTriggered = this.blessingSetTriggered;
-        const baseEvents = events.slice();
-        for (const event of baseEvents) {
-            if (event.kind === 'combination-resolved') {
-                if (score) score = awardArenaMeld(score, event.payload.meld.kind);
-                const lead = event.payload.meld.cards[0];
-                if (lead?.suit === 'zodiac') {
+        let nextZodiacAwarded = this.zodiacBonusAwarded;
+        const noteSpecialCards = (cards: readonly Card[]): void => {
+            for (const card of cards) {
+                if (card.suit === 'zodiac' && !nextZodiacAwarded) {
+                    nextZodiacAwarded = true;
                     if (score) {
                         score = awardArenaBonus(score, ARENA_ZODIAC_BONUS_POINTS);
                         pushEvent('special-bonus-triggered', {
@@ -824,8 +825,8 @@ export class GameSession {
                             label: '剪纸羊年彩蛋 · 倒计时 +' + ZODIAC_BONUS_SECONDS + '秒',
                         });
                     }
-                } else if (lead?.suit === 'hua') {
-                    nextClearedFlowers.add(lead.rank);
+                } else if (card.suit === 'hua') {
+                    nextClearedFlowers.add(card.rank);
                     if (!nextBlessingTriggered && nextClearedFlowers.size === 4) {
                         nextBlessingTriggered = true;
                         pushEvent('special-bonus-triggered', {
@@ -834,8 +835,20 @@ export class GameSession {
                         });
                     }
                 }
-            } else if (event.kind === 'ultimate-resolved' && score) {
-                score = awardArenaHu(score, event.payload.fan);
+            }
+        };
+        const baseEvents = events.slice();
+        for (const event of baseEvents) {
+            if (event.kind === 'combination-resolved') {
+                if (score) score = awardArenaMeld(score, event.payload.meld.kind);
+                noteSpecialCards(event.payload.meld.cards);
+            } else if (event.kind === 'ultimate-resolved') {
+                if (score) score = awardArenaHu(score, event.payload.fan);
+                noteSpecialCards(event.payload.hand.pair.cards);
+                for (const cleanup of event.payload.pairCleanup) noteSpecialCards(cleanup.cards);
+                for (const target of event.payload.targets) {
+                    for (const block of target.blocks) noteSpecialCards(block.definition.cards);
+                }
             }
         }
         if (score && working.phase === 'Lost') score = resetArenaCombo(score);
@@ -851,6 +864,7 @@ export class GameSession {
         this.remainingMs = nextRemainingMs;
         this.clearedFlowerRanks = nextClearedFlowers;
         this.blessingSetTriggered = nextBlessingTriggered;
+        this.zodiacBonusAwarded = nextZodiacAwarded;
         this.arenaScore = score;
         this.revision = nextRevision;this.moveCount++;
         this.snapshot = snapshot;
