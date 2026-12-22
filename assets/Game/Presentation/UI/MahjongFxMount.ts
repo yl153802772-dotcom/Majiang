@@ -15,7 +15,7 @@ export async function mountMahjongComboFx(parent: Node, art: MahjongArt, owner: 
             { bundle: 'game-vfx', scope, timeoutMs: 15000, evictWhenUnused: true });
         if (!scope.isActive || !parent.isValid) throw new Error('[COMBO-FX] Mount owner closed');
         const faces = new HudTileFaces(art.faces, !!art.variants,
-            art.uiStyle !== 'legacy38' && art.faceStyle === 'delivered42', art.faceRects, art.uiCards);
+            art.uiStyle !== 'legacy38' && art.faceStyle === 'delivered42', art.faceRects, art.uiCards, art.specialTiles);
         scope.add(() => faces.dispose());
         // 当前美术直接取与底槽共用的完整2D图集，后景、前景和文字继续在各自的动画层。
         const rendered = art.uiCards || art.uiStyle === 'legacy38' || art.faceStyle === 'delivered42'

@@ -769,6 +769,7 @@ export class GameRoot {
         for (const event of result.events) {
             if (event.kind === 'endgame-planned' && event.payload.changes.length) this.hud.showToast('已调整残局牌面');
             if (event.kind === 'session-restarted') this.hud.showToast('已重开');
+            if (event.kind === 'special-bonus-triggered') this.hud.showToast(event.payload.label);
             if (event.kind === 'ultimate-resolved' && !combo) {
                 const cleanupTiles = event.payload.pairCleanup
                     .reduce((total, entry) => total + entry.cards.length, 0);

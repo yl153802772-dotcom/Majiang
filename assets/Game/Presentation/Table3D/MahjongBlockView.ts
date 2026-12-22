@@ -94,7 +94,7 @@ export class MahjongBlockView {
             if (card.faceBody) card.faceBody.enabled = true;
             card.faceBodies?.forEach(face=>face.enabled=true);
             for(const child of card.root.children)if(child.name.startsWith('FaceDecal-'))child.active=true;
-            card.body.setSharedMaterial(this.models.normalMaterial, 0);
+            card.body.setSharedMaterial(this.models.bodyMaterialFor(entry.definition.cards), 0);
             // 只为表层可交互牌绘制接触阴影，省掉被覆盖的底层透明overdraw；网格仍整局复用。
             card.shadowNode.active=entry.selectable;
             card.edgeNode.active = entry.selectable && (!this.pile || hint);

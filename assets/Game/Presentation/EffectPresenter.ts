@@ -146,6 +146,10 @@ export class EffectPresenter {
             this.showBanner(text, COLORS.selectableOutline, 420);
             return;
         }
+        if (event.kind === 'special-bonus-triggered') {
+            this.showBanner(event.payload.label, '#D94336', 1400);
+            return;
+        }
         if (event.kind === 'ultimate-resolved') {
             const cleared = event.payload.targets.length;
             const cleanupTiles = event.payload.pairCleanup

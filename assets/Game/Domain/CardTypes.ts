@@ -4,8 +4,8 @@
  * 纯 TypeScript：不依赖 cc、wx、Framework 单例、随机、网络或存储。
  */
 
-/** 花色：万 / 筒 / 条。 */
-export type Suit = 'wan' | 'tong' | 'tiao' | 'feng' | 'hua' | 'jian';
+/** 花色：万 / 筒 / 条 / 风 / 花 / 箭 / 生肖彩蛋。 */
+export type Suit = 'wan' | 'tong' | 'tiao' | 'feng' | 'hua' | 'jian' | 'zodiac';
 
 /** 点数：1～9。 */
 export type Rank = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
@@ -18,10 +18,13 @@ export interface Card {
 
 /** 合法花色，顺序稳定，供校验与诊断使用。 */
 export const NUMBERED_SUITS: readonly Suit[] = ['wan', 'tong', 'tiao'];
-export const SUITS: readonly Suit[] = ['wan', 'tong', 'tiao', 'feng', 'hua', 'jian'];
+export const SUITS: readonly Suit[] = ['wan', 'tong', 'tiao', 'feng', 'hua', 'jian', 'zodiac'];
 
 /** 合法点数，顺序稳定，供校验与诊断使用。 */
 export const RANKS: readonly Rank[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+/** 年度限定「传统剪纸生肖羊」彩蛋牌（不计入 38 种基础标准牌 ALL_CARDS，仅在大桌面按规则限量投放）。 */
+export const ZODIAC_SHEEP_CARD: Card = Object.freeze({ suit: 'zodiac', rank: 1 });
 
 export const SPECIAL_CARDS: readonly Card[] = ['feng', 'hua', 'jian'].flatMap(suit =>
     RANKS.slice(0, suit === 'jian' ? 3 : 4).map(rank => ({ suit: suit as Suit, rank })));
@@ -32,8 +35,13 @@ export function isNumberedSuit(suit: Suit): boolean {
     return suit === 'wan' || suit === 'tong' || suit === 'tiao';
 }
 
+export function isZodiacSheep(card: Card): boolean {
+    return card.suit === 'zodiac' && card.rank === 1;
+}
+
 /** 特殊牌名称与稳定编号；编号只用于标识，不表示可连续吃牌。 */
 export function specialCardName(card: Card): string | null {
+    if (card.suit === 'zodiac') return card.rank === 1 ? '羊' : null;
     const names = card.suit === 'feng' ? ['东','南','西','北']
         : card.suit === 'hua' ? ['梅','兰','竹','菊'] : card.suit === 'jian' ? ['中','发','白'] : null;
     return names?.[card.rank - 1] ?? null;
@@ -53,7 +61,7 @@ export function isRank(value: unknown): value is Rank {
 export function isCard(value: unknown): value is Card {
     if (typeof value !== 'object' || value === null) return false;
     const { suit, rank } = value as { readonly suit?: unknown; readonly rank?: unknown };
-    return isSuit(suit) && isRank(rank) && (isNumberedSuit(suit) || rank <= (suit === 'jian' ? 3 : 4));
+    return isSuit(suit) && isRank(rank) && (isNumberedSuit(suit) || rank <= (suit === 'zodiac' ? 1 : suit === 'jian' ? 3 : 4));
 }
 
 /** 牌面相等比较：花色与点数都相同。 */

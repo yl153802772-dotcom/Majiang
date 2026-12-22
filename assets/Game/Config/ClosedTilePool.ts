@@ -1,5 +1,6 @@
-import { ALL_CARDS, NUMBERED_SUITS, cardKey, cardsEqual, isNumberedSuit } from '../Domain/CardTypes';
+import { ALL_CARDS, NUMBERED_SUITS, ZODIAC_SHEEP_CARD, cardKey, cardsEqual, isNumberedSuit } from '../Domain/CardTypes';
 import type { Card, Rank } from '../Domain/CardTypes';
+import { LARGE_TABLE_SPECIAL_MIN_TILES } from '../Domain/SpecialTileSkin';
 import { matchSingleWithPair } from '../Domain/CombinationResolver';
 
 export type TileUnit = readonly [readonly Card[], readonly Card[]];
@@ -43,12 +44,27 @@ export function buildClosedTilePool(tiles: number, maxCopies: number, gapRatio: 
             const t = choices[pick(choices.length)]; add([[t.single], t.pair]);
         }
         if (failed) continue;
+        // 大桌面（>=132张）每局确定性限量投放 1 组剪纸生肖羊（3 张碰或 4 张杠），与 38 种标准牌正交、0 卡手率。
+        let zodiacTiles = 0;
+        let initialFlags = 0;
+        if (tiles >= LARGE_TABLE_SPECIAL_MIN_TILES && maxCopies >= 4) {
+            const zodiacKong = next() < 0.5;
+            if (zodiacKong) {
+                add([[ZODIAC_SHEEP_CARD, ZODIAC_SHEEP_CARD], [ZODIAC_SHEEP_CARD, ZODIAC_SHEEP_CARD]]);
+                zodiacTiles = 4;
+                initialFlags = 2 | 4;
+            } else {
+                add([[ZODIAC_SHEEP_CARD], [ZODIAC_SHEEP_CARD, ZODIAC_SHEEP_CARD]]);
+                zodiacTiles = 3;
+                initialFlags = 1 | 4;
+            }
+        }
         const chiSingles = new Set(units.map(u => cardKey(u[0][0]))), forbiddenSingles = new Set<string>();
         for (const unit of units) for (const c of ALL_CARDS) {
             if (matchSingleWithPair(c, unit[1])) forbiddenSingles.add(cardKey(c));
         }
-        const remaining = tiles - chiCount * 3;
-        let dp = new Map<number, Node>([[0, { cost: 0, parent: null, option: null }]]);
+        const remaining = tiles - chiCount * 3 - zodiacTiles;
+        let dp = new Map<number, Node>([[initialFlags, { cost: 0, parent: null, option: null }]]);
         for (const face of shuffle(ALL_CARDS.slice())) {
             const options: Option[] = [], max = maxCopies - count(face);
             for (let peng = 0; peng <= 1; peng++) {

@@ -33,6 +33,12 @@ export interface GameEventPayloads {
         readonly meld: MeldRecord;
         readonly counted: boolean;
     };
+    readonly 'special-bonus-triggered': {
+        readonly kind: 'zodiac-sheep' | 'blessing-set';
+        readonly bonusSeconds?: number;
+        readonly bonusPoints?: number;
+        readonly label: string;
+    };
     readonly 'phase-changed': {
         readonly from: GamePhase;
         readonly to: GamePhase;

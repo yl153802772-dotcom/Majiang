@@ -89,6 +89,7 @@ export function cardText(card: Card): string {
 }
 
 export function cardColor(card: Card): Color {
+    if (card.suit === 'zodiac') return hexColor('#C9362B');
     if (card.suit === 'wan') return hexColor(COLORS.wanText);
     if (card.suit === 'tong') return hexColor(COLORS.tongText);
     return hexColor(COLORS.tiaoText);

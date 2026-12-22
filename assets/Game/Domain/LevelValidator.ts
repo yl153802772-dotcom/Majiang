@@ -174,7 +174,7 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
                 const key = card.suit + ':' + card.rank;
                 cardCounts.set(key, (cardCounts.get(key) ?? 0) + 1);
             } else if (isSuit(candidate.suit) && isRank(candidate.rank)) {
-                add('card-special-rank', cardPath, '风/花牌编号为1～4，箭牌编号为1～3。');
+                add('card-special-rank', cardPath, '风/花牌编号为1～4，箭牌编号为1～3，生肖牌编号为1。');
             }
         }
 

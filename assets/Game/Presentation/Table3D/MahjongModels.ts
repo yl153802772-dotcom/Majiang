@@ -2,7 +2,7 @@ import { isValid, Color, director, EffectAsset, Material, Mesh, MeshRenderer, No
 import { ResManager } from '../../../Framework/Core/ResManager';
 import { SubpackageLoader } from '../../../Framework/Core/Platform/SubpackageLoader';
 import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
-import { cardKey, RANKS, NUMBERED_SUITS, ALL_CARDS, SPECIAL_CARDS } from '../../Domain/CardTypes';
+import { cardKey, isZodiacSheep, RANKS, NUMBERED_SUITS, ALL_CARDS, SPECIAL_CARDS } from '../../Domain/CardTypes';
 import type { Card } from '../../Domain/CardTypes';
 import { JOINED_FACE_OFFSET } from '../../Domain/MahjongGeometry';
 import { COLORS } from '../../Config/PresentationConfig';
@@ -26,6 +26,8 @@ export interface MahjongArt {
     readonly glyphRects?: ReadonlyMap<string,MahjongFaceRect>;
     /** 底槽、凑副及吃碰杠胡共享的完整平面牌图。 */
     readonly uiCards?: SpriteAtlas;
+    /** 可选特色牌图集（春夏秋冬/恭喜发财/羊年大吉/剪纸生肖羊），未就绪时自动回退。 */
+    readonly specialTiles?: SpriteAtlas;
     readonly lowShell?: Mesh;
     readonly faceInstancingEffect?: EffectAsset;
 }
@@ -133,6 +135,7 @@ export class MahjongModels {
     readonly shadowMesh:Mesh;
     readonly shadowMaterial:Material;
     readonly normalMaterial: Material;
+    readonly zodiacBodyMaterial: Material;
     readonly dimMaterial: Material;
     readonly edgeMaterial: Material;
     readonly hintMaterial: Material;
@@ -166,6 +169,11 @@ export class MahjongModels {
             this.normalMaterial.setProperty('occlusion',1);
             this.normalMaterial.setProperty('roughness',0.34);
             this.normalMaterial.setProperty('specularIntensity',1);
+            // 剪纸生肖羊专用朱红鎏金牌壳材质，保持 GPU Instancing 合批且在无专属贴图时一眼可辨。
+            this.zodiacBodyMaterial = this.trackMaterial(new Material());
+            this.zodiacBodyMaterial.copy(this.normalMaterial);
+            this.zodiacBodyMaterial.setProperty('albedoScale', new Vec3(1.06, 0.86, 0.66));
+            this.zodiacBodyMaterial.setProperty('emissive', new Color(48, 16, 8, 255));
             const positions = mesh.readAttribute(0, gfx.AttributeName.ATTR_POSITION);
             const normals = mesh.readAttribute(0, gfx.AttributeName.ATTR_NORMAL);
             const uv = mesh.readAttribute(0, gfx.AttributeName.ATTR_TEX_COORD);
@@ -279,10 +287,21 @@ export class MahjongModels {
         return {positions,normals,uvs,indices};
     }
 
+    private resolveFaceRect(key: string): MahjongFaceRect {
+        const direct = this.art.glyphRects?.get(key) ?? MAHJONG_ALL_RECTS[key];
+        if (direct) return direct;
+        // 特色扩展牌（如 zodiac:1）在专属图集未接入前安全回退至花牌 1 区域，配合专属牌壳区分。
+        return this.art.glyphRects?.get('hua:1') ?? MAHJONG_ALL_RECTS['hua:1'];
+    }
+
+    bodyMaterialFor(cards: readonly Card[]): Material {
+        return cards.some(isZodiacSheep) ? this.zodiacBodyMaterial : this.normalMaterial;
+    }
+
     private alphaFace(mesh:Mesh,key:string):Mesh {
         if(this.art.faceStyle==='delivered42')return this.trackMesh(utils.MeshUtils.createMesh(face42Geometry(key,this.art.glyphRects,this.art.glyphTexture!.width,this.art.glyphTexture!.height)));
         const geometry=this.legacyFaceGeometry(mesh);
-        const rect=this.art.glyphRects?.get(key)??MAHJONG_ALL_RECTS[key];
+        const rect=this.resolveFaceRect(key);
         const width=this.art.glyphTexture?.width??2048;
         const height=this.art.glyphTexture?.height??this.art.atlasHeight??1536;
         for(let i=0;i<geometry.uvs.length;i+=2){
@@ -301,7 +320,7 @@ export class MahjongModels {
         face.shadowCastingMode=MeshRenderer.ShadowCastingMode.OFF;
         face.receiveShadow=MeshRenderer.ShadowReceivingMode.OFF;
         if(instance){
-            const rect=this.art.glyphRects?.get(key)??MAHJONG_ALL_RECTS[key];
+            const rect=this.resolveFaceRect(key);
             instance.setAtlasRect(rect.x,rect.y,rect.w,rect.h);
         }
         return face;
@@ -331,13 +350,13 @@ export class MahjongModels {
         if(!this.joinedBody){this.joinedBody=this.widen(this.uniformBodyMesh);this.joinedBlank=this.widen(this.blankFrontMesh);}
         const root=new Node('JoinedMahjong');parent.addChild(root);root.setRotationFromEuler(90,0,0);
         const model=new Node('ContinuousShell');root.addChild(model);model.setPosition(0,-MAHJONG_MODEL.thickness/2,0);
-        const body=model.addComponent(MeshRenderer);body.mesh=this.joinedBody;body.setSharedMaterial(this.normalMaterial,0);
+        const body=model.addComponent(MeshRenderer);body.mesh=this.joinedBody;body.setSharedMaterial(this.bodyMaterialFor(cards),0);
         const faceBodies=cards.map((card,i)=>{
             const key=cardKey(card);
             const node=new Node('JoinedFace'+i);
             model.addChild(node);
             node.setPosition(i===0?-JOINED_FACE_OFFSET:JOINED_FACE_OFFSET,.00003,0);
-            return this.createFaceRenderer(node,key,this.variantMeshes.get(key)!);
+            return this.createFaceRenderer(node,key,this.variantMeshes.get(key)??this.variantMeshes.get('hua:1')!);
         });
         const edgeNode=new Node('JoinedSelection');root.addChild(edgeNode);edgeNode.setPosition(0,-MAHJONG_MODEL.thickness/2-.0004,0);edgeNode.setScale(1.025,.96,1.04);
         const edge=edgeNode.addComponent(MeshRenderer);edge.mesh=this.joinedBody;edge.setSharedMaterial(this.edgeMaterial,0);
@@ -377,13 +396,14 @@ export class MahjongModels {
             model.addChild(front);
             faceBody=this.createFaceRenderer(front,cardKey(card),faceMesh);
         }
-        body.setSharedMaterial(this.normalMaterial, 0);
+        body.setSharedMaterial(this.bodyMaterialFor([card]), 0);
         if (!this.art.variants && !isNine) {
-            const faceMaterial = this.faceMaterials.get(cardKey(card));
+            const fallbackKey = this.faceMaterials.has(cardKey(card)) ? cardKey(card) : 'hua:1';
+            const faceMaterial = this.faceMaterials.get(fallbackKey);
             if (!faceMaterial) throw new Error('Missing 3D face: ' + cardKey(card));
             const face = new Node('FaceDecal-' + cardKey(card)); root.addChild(face);
             face.setPosition(0, MAHJONG_MODEL.faceY, 0); face.setRotationFromEuler(-90, 0, 0);
-            const bounds = MAHJONG_FACE_BOUNDS[cardKey(card)];
+            const bounds = MAHJONG_FACE_BOUNDS[fallbackKey];
             const width = Math.min(MAHJONG_MODEL.faceWidth, MAHJONG_MODEL.faceLength * bounds.aspect);
             face.setScale(width, width / bounds.aspect, 1);
             const renderer = face.addComponent(MeshRenderer); renderer.mesh = this.glyphMesh; renderer.setSharedMaterial(faceMaterial, 0);

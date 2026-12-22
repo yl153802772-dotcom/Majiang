@@ -7,6 +7,7 @@ import type { GameSnapshot } from '../../Application/GameSnapshot';
 import type { BlockID } from '../../Domain/BlockTypes';
 import type { BoardTool } from '../../Domain/BoardTools';
 import { ARENA_COMBO_WINDOW_MS } from '../../Domain/ArenaScoring';
+import { resolveFlowerSkin } from '../../Domain/SpecialTileSkin';
 import type { TableProjector } from '../TableProjector';
 import { cardColor, cardText, createLabelNode, createUiNode, drawPanel, hexColor, placeAtDesign } from './HudView';
 import type { SkyWhiteModalData } from './SkyWhiteModal';
@@ -98,6 +99,7 @@ export class SkyWhiteGameView {
     private lastBufferText = '';
     private lastSlotCapacity = -1;
     private lastTerminal: boolean | null = null;
+    private lastFlowerSkinSession = '';
     private readonly arenaScorePlate:Node;
     private readonly arenaScoreValue:Label;
     private readonly arenaTargetBar:Node;
@@ -122,7 +124,7 @@ export class SkyWhiteGameView {
         try {
             if (art) {
                 this.faces = new HudTileFaces(art.faces, !!art.variants,
-                    art.uiStyle !== 'legacy38' && art.faceStyle === 'delivered42', art.faceRects, art.uiCards);
+                    art.uiStyle !== 'legacy38' && art.faceStyle === 'delivered42', art.faceRects, art.uiCards, art.specialTiles);
                 this.scope.add(() => this.faces!.dispose());
             }
             this.remaining = label(hud, 'TopHud/Remaining_Value');
@@ -307,6 +309,10 @@ export class SkyWhiteGameView {
         this.scope.add(() => {if((typeof isValid==='function'?isValid(node,true):node.isValid!==false))node.off(Button.EventType.CLICK, click);if(button.node&&(typeof isValid==='function'?isValid(button,true):button.isValid!==false))button.interactable = false; });
     }
     render(snapshot: GameSnapshot, _lastTouchMs: number | null): void {
+        if (this.faces && snapshot.sessionId !== this.lastFlowerSkinSession) {
+            this.lastFlowerSkinSession = snapshot.sessionId;
+            this.faces.setFlowerSkin(resolveFlowerSkin(snapshot.generation?.tileCount ?? snapshot.audit.totalTileCount, snapshot.generation?.seed ?? 0));
+        }
         const mode = snapshot.mode;
         this.arenaMode = mode === 'arena';
         this.dailyToolRemaining = snapshot.dailyToolRemaining;

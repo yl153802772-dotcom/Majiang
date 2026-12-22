@@ -31,8 +31,9 @@ import type { MahjongPilePose } from '../Domain/MahjongGeometry';
 import { canVirtualInsert, evaluateTerminal } from '../Domain/TerminalRules';
 import { calculateFan, selectUltimateTargets } from '../Domain/UltimateResolver';
 import { planEndgame, planResidualRepair, settleUltimate, isSafeWinningPair } from '../Domain/EndgamePlanner';
-import { initialArenaScore,awardArenaMeld,awardArenaHu,advanceArenaCombo,resetArenaCombo,ARENA_TIMEOUT_REVIVE_SECONDS } from '../Domain/ArenaScoring';
+import { initialArenaScore,awardArenaMeld,awardArenaHu,awardArenaBonus,advanceArenaCombo,resetArenaCombo,ARENA_TIMEOUT_REVIVE_SECONDS,ARENA_ZODIAC_BONUS_POINTS } from '../Domain/ArenaScoring';
 import type { ArenaScore,ArenaOutcome,ArenaFinishReason } from '../Domain/ArenaScoring';
+import { ZODIAC_BONUS_SECONDS } from '../Domain/SpecialTileSkin';
 import { applyFaceRepairs } from '../Domain/TailRepartition';
 import { validateLevel } from '../Domain/LevelValidator';
 import { roundSecondsForLevel } from '../Domain/RoundTiming';
@@ -338,6 +339,8 @@ export class GameSession {
     private disposed = false;
     private effectSequence = 0;
     private awaitingDealPose: boolean;
+    private clearedFlowerRanks = new Set<number>();
+    private blessingSetTriggered = false;
 
     constructor(options: SessionOptions) {
         if (!options || typeof options !== 'object') throw new Error('GameSession requires options');
@@ -515,6 +518,8 @@ export class GameSession {
         this.snapshot = snapshot;
         this.effectSequence = 0;
         this.awaitingDealPose = !!level.generation;
+        this.clearedFlowerRanks = new Set<number>();
+        this.blessingSetTriggered = false;
         this.notify(result);
         return result;
     }
@@ -794,15 +799,47 @@ export class GameSession {
         } as GameEvent);
 
         assertPositionInvariants(working, this.level.ensureSolvableAfterWin ? isSafeWinningPair : undefined);
-        let score=this.arenaScore;
-        if(score){
-            for(const event of events){
-                if(event.kind==='combination-resolved')score=awardArenaMeld(score,event.payload.meld.kind);
-                if(event.kind==='ultimate-resolved')score=awardArenaHu(score,event.payload.fan);
+        let score = this.arenaScore;
+        let nextRemainingMs = this.remainingMs;
+        const nextClearedFlowers = new Set(this.clearedFlowerRanks);
+        let nextBlessingTriggered = this.blessingSetTriggered;
+        const baseEvents = events.slice();
+        for (const event of baseEvents) {
+            if (event.kind === 'combination-resolved') {
+                if (score) score = awardArenaMeld(score, event.payload.meld.kind);
+                const lead = event.payload.meld.cards[0];
+                if (lead?.suit === 'zodiac') {
+                    if (score) {
+                        score = awardArenaBonus(score, ARENA_ZODIAC_BONUS_POINTS);
+                        pushEvent('special-bonus-triggered', {
+                            kind: 'zodiac-sheep',
+                            bonusPoints: ARENA_ZODIAC_BONUS_POINTS,
+                            label: '剪纸羊年彩蛋 · 积分 +' + ARENA_ZODIAC_BONUS_POINTS,
+                        });
+                    } else {
+                        nextRemainingMs += ZODIAC_BONUS_SECONDS * 1000;
+                        pushEvent('special-bonus-triggered', {
+                            kind: 'zodiac-sheep',
+                            bonusSeconds: ZODIAC_BONUS_SECONDS,
+                            label: '剪纸羊年彩蛋 · 倒计时 +' + ZODIAC_BONUS_SECONDS + '秒',
+                        });
+                    }
+                } else if (lead?.suit === 'hua') {
+                    nextClearedFlowers.add(lead.rank);
+                    if (!nextBlessingTriggered && nextClearedFlowers.size === 4) {
+                        nextBlessingTriggered = true;
+                        pushEvent('special-bonus-triggered', {
+                            kind: 'blessing-set',
+                            label: '四花齐消 · 吉运加持',
+                        });
+                    }
+                }
+            } else if (event.kind === 'ultimate-resolved' && score) {
+                score = awardArenaHu(score, event.payload.fan);
             }
-            if(working.phase==='Lost')score=resetArenaCombo(score);
         }
-        const nextSnapshot = this.buildSnapshot(working, this.sessionId, nextRevision,this.moveCount+1,this.level,this.remainingMs,this.context,score);
+        if (score && working.phase === 'Lost') score = resetArenaCombo(score);
+        const nextSnapshot = this.buildSnapshot(working, this.sessionId, nextRevision, this.moveCount + 1, this.level, nextRemainingMs, this.context, score);
         const snapshot = magnetBase ? this.withDailyToolUsed(nextSnapshot, 'magnet') : nextSnapshot;
         const result = deepFreeze<AcceptedCommand>({
             accepted: true,
@@ -811,7 +848,10 @@ export class GameSession {
         });
 
         this.position = working;
-        this.arenaScore=score;
+        this.remainingMs = nextRemainingMs;
+        this.clearedFlowerRanks = nextClearedFlowers;
+        this.blessingSetTriggered = nextBlessingTriggered;
+        this.arenaScore = score;
         this.revision = nextRevision;this.moveCount++;
         this.snapshot = snapshot;
         this.effectSequence = effectSequence;

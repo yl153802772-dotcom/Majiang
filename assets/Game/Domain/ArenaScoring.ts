@@ -36,9 +36,16 @@ export function awardArenaMeld(score:ArenaScore,kind:MeldKind):ArenaScore {
     return Object.freeze({basePoints:base,comboPoints:bonus,totalPoints:base+bonus,comboCount:count,
         comboRemainingMs:ARENA_COMBO_WINDOW_MS,bestCombo:Math.max(score.bestCombo,count),combinations:score.combinations+1});
 }
+/** 擂台模式消除「传统剪纸生肖羊」彩蛋牌组额外加分（计入 basePoints）。 */
+export const ARENA_ZODIAC_BONUS_POINTS = 20;
+
 export function awardArenaHu(score:ArenaScore,fan:Fan):ArenaScore {
     const points=ARENA_HU_POINTS[fan];
     if(points===undefined)return score;
+    return Object.freeze({...score,basePoints:score.basePoints+points,totalPoints:score.totalPoints+points});
+}
+export function awardArenaBonus(score:ArenaScore,points:number):ArenaScore {
+    if(!Number.isSafeInteger(points)||points<=0)return score;
     return Object.freeze({...score,basePoints:score.basePoints+points,totalPoints:score.totalPoints+points});
 }
 export function resetArenaCombo(score:ArenaScore):ArenaScore {

@@ -163,6 +163,7 @@ function suitGlyph(suit: string): string {
 }
 
 function suitColor(suit: string): Color {
+    if (suit === 'zodiac') return colorFromHex('#C9362B');
     if (suit === 'wan') return colorFromHex(COLORS.wanText);
     if (suit === 'tong') return colorFromHex(COLORS.tongText);
     return colorFromHex(COLORS.tiaoText);
