@@ -343,7 +343,7 @@ export class GameSession {
         if (!options || typeof options !== 'object') throw new Error('GameSession requires options');
         if (typeof options.nextSessionId !== 'function') throw new Error('GameSession requires nextSessionId');
         const issues = validateLevel(options.level);
-        if(options.mode==='daily'&&(options.level.generation?.challenge!=='daily'||options.level.generation.tileCount!==190))throw Error('Daily requires certified 190 tiles');
+        if(options.mode==='daily'&&(options.level.generation?.challenge!=='daily'||![72,132,190].includes(options.level.generation.tileCount)))throw Error('Daily requires certified tier tiles');
         if(options.mode!=='daily'&&options.level.generation?.challenge==='daily')throw Error('Daily level mode mismatch');
         if(options.mode==='arena'&&options.level.generation?.tileCount!==180)throw new Error('Arena requires 180 tiles');
         if (issues.length > 0) {
@@ -398,7 +398,7 @@ export class GameSession {
             if (command.kind === 'restart') return this.context.mode==='daily'?this.reject('busy'):this.restart(command.sessionId);
             if (command.kind === 'start-round') {
                 if (!['normal', 'arena', 'daily'].includes(command.mode) || !command.roundId) return this.reject('busy');
-                if(command.mode==='daily'&&(command.level.generation?.challenge!=='daily'||command.level.generation.tileCount!==190))return this.reject('busy');
+                if(command.mode==='daily'&&(command.level.generation?.challenge!=='daily'||![72,132,190].includes(command.level.generation.tileCount)))return this.reject('busy');
                 if(command.mode!=='daily'&&command.level.generation?.challenge==='daily')return this.reject('busy');
                 if (command.mode === 'arena' && command.level.generation?.tileCount !== 180) return this.reject('busy');
                 return this.restart(command.sessionId, command.level, {mode:command.mode,roundId:command.roundId,roundSeconds:roundSecondsForLevel(command.level,command.mode)});

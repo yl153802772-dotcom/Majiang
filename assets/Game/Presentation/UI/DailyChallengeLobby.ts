@@ -251,7 +251,7 @@ export class DailyChallengeLobby {
     private showNotice(message:string):void{
         this.options.toast(message);
         if(this.notice){this.notice.removeFromParent();this.notice.destroy();}
-        const n=createUiNode(this.design,'DailyNotice',800,88);n.setPosition(0,-270,0);
+        const n=createUiNode(this.design,'DailyNotice',800,88);n.setPosition(0,-180,0);
         drawPanel(n.addComponent(Graphics),800,88,'#F6FBFF','#71BDF4',22);createLabelNode(n,'Text',message,27,hexColor('#173C6A'),760,78);this.notice=n;
         if(this.noticeTimer)clearTimeout(this.noticeTimer);
         this.noticeTimer=setTimeout(()=>{if(isValid(n,true)){n.removeFromParent();n.destroy();}if(this.notice===n)this.notice=undefined;this.noticeTimer=undefined;},2500);

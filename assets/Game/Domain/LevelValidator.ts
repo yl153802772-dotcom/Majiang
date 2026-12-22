@@ -372,10 +372,11 @@ export function validateLevel(level: LevelDefinition): readonly LevelIssue[] {
 
     if(level.id!=='888'){
         const g=level.generation;
-        // 190张由三张组和四张杠组成，普通关也须通过下方的完整库存和闭合结构校验。
+        const dailyTiles=g?.tileCount===72||g?.tileCount===132||g?.tileCount===190;
+        // 190张由三张组和四张杠组成，普通关也须通过下方的完整库存和闭合结构校验；每日挑战支持72/132/190三阶梯。
         const validCount=g&&(g.tutorial?g.levelNumber===1&&g.tileCount===(level.closedUnits?16:14)
-            :g.challenge==='daily'?g.tileCount===190:g.tileCount%3===0||level.closedUnits===true&&g.tileCount===190);
-        if(!g||!Number.isSafeInteger(g.levelNumber)||g.levelNumber<1||level.id!=='level-'+g.levelNumber||!Number.isInteger(g.seed)||!Number.isInteger(g.difficulty)||g.difficulty<0||g.difficulty>4||!Number.isInteger(g.tileCount)||g.tileCount<3||g.tileCount>324||g.challenge!==undefined&&(g.challenge!=='daily'||g.tutorial||g.levelNumber!==2||g.tileCount!==190)||!validCount||![1,2,3].includes(g.deckCount)||g.deckCount!==Math.ceil(g.tileCount/GENERATION_DECK_TILES))add('generation-policy','generation','生成关元数据不合法。');
+            :g.challenge==='daily'?dailyTiles:g.tileCount%3===0||level.closedUnits===true&&g.tileCount===190);
+        if(!g||!Number.isSafeInteger(g.levelNumber)||g.levelNumber<1||level.id!=='level-'+g.levelNumber||!Number.isInteger(g.seed)||!Number.isInteger(g.difficulty)||g.difficulty<0||g.difficulty>4||!Number.isInteger(g.tileCount)||g.tileCount<3||g.tileCount>324||g.challenge!==undefined&&(g.challenge!=='daily'||g.tutorial||g.levelNumber!==2||!dailyTiles)||!validCount||![1,2,3].includes(g.deckCount)||g.deckCount!==Math.ceil(g.tileCount/GENERATION_DECK_TILES))add('generation-policy','generation','生成关元数据不合法。');
         if(g?.tutorial&&(groups.length!==5||blocks.length!==10||
             (!level.closedUnits&&groups.filter(group=>blockById.has(group.blockIds[0])&&blockById.has(group.blockIds[1])&&classifyGroup(blockById.get(group.blockIds[0])!,blockById.get(group.blockIds[1])!)==='pair').length!==1)||Object.keys(level.concealedBlocks??{}).length))add('tutorial-hand','generation','教学关须为四副与将牌收尾，全部明牌。');
         if(level.closedUnits&&closedClearingUnits(blocks)===null)add('closed-structure','blocks','任意合法消除后仍可配完的结构证书不成立。');
