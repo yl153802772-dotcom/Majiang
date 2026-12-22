@@ -35,18 +35,29 @@ assert.ok(settingsFile, '引擎资源配置缺失');
 const settings = read('src/' + settingsFile);
 assert.equal(settings.engine.platform, 'wechatgame');
 const remoteBundles = settings.assets.remoteBundles;
-assert.deepEqual([...remoteBundles].sort(), ['game-arena', 'game-audio', 'game-daily', 'game-result-failure', 'game-result-success'], '擂台、音频、每日地图与结算动画应使用独立远程 Bundle');
+assert.deepEqual([...remoteBundles].sort(), ['game-arena', 'game-audio', 'game-cosmetics', 'game-daily', 'game-result-failure', 'game-result-success'], '擂台、音频、装扮、每日地图与结算动画应使用独立远程 Bundle');
 assert.ok(!packages.has('game-daily'), '地图不能重复进入微信分包');
 assert.ok(!packages.has('game-arena'), '远程擂台不能重复进入微信分包');
 assert.ok(!packages.has('game-audio'), '远程音频不能重复进入微信分包');
 assert.ok(!packages.has('game-result-success'), '远程胜利结算动画不能重复进入微信分包');
 assert.ok(!packages.has('game-result-failure'), '远程失败结算动画不能重复进入微信分包');
+assert.ok(!packages.has('game-cosmetics'), '远程装扮不能重复进入微信分包');
 assert.ok(read('project.config.json').packOptions?.ignore?.some(rule => rule.type === 'folder' && rule.value === 'remote'), '远程资源必须从微信上传包排除');
 const arena = bundleConfig('remote/game-arena');
 const audio = bundleConfig('remote/game-audio');
 const daily = bundleConfig('remote/game-daily');
 const resultSuccess = bundleConfig('remote/game-result-success');
 const resultFailure = bundleConfig('remote/game-result-failure');
+const cosmetics = bundleConfig('remote/game-cosmetics');
+assert.deepEqual(cosmetics.deps, [], '装扮Bundle不应跨包引用');
+const cosmeticsPaths = new Set(Object.values(cosmetics.paths).map(([p]) => p));
+for (const id of ['tile_back_jade', 'tile_back_white_jade', 'tile_back_porcelain', 'tile_back_obsidian_gold']) {
+    assert.ok(cosmeticsPaths.has('TileBacks/' + id + '/texture'), '装扮牌背缺失 ' + id);
+    assert.ok(cosmeticsPaths.has('TileBacks/' + id + '_palette/texture'), '装扮色板缺失 ' + id);
+}
+for (const p of ['SpecialTiles/special_tiles_v1', 'AvatarFrames/avatar_frames_v1',
+    'TableBackgrounds/bg_jiangnan_bamboo/spriteFrame', 'TableBackgrounds/bg_golden_clouds/spriteFrame',
+    'TableBackgrounds/bg_starry_pavilion/spriteFrame']) assert.ok(cosmeticsPaths.has(p), '装扮资源缺失 ' + p);
 assert.deepEqual(resultSuccess.deps, [], '胜利结算 Bundle 不应跨包引用');
 assert.deepEqual(resultFailure.deps, [], '失败结算 Bundle 不应跨包引用');
 const resultSuccessPaths = new Set(Object.values(resultSuccess.paths).map(([p]) => p));
@@ -71,6 +82,7 @@ for (const page of ['Lobby', 'Ranking', 'Victory', 'Create']) assert.ok(arenaPat
 assert.ok(arenaPaths.has('TitleUI/titles_ui'), '远程擂台Bundle缺少称号图集/映射');
 for (const glyph of ['0','1','2','3','4','5','6','7','8','9','plus','fen']) assert.ok(arenaPaths.has('Textures/Calibrated/font/glyph_' + glyph + '/spriteFrame'), '动态金字丢失 ' + glyph);
 const preloaded = new Set(settings.assets.preloadBundles.map(entry => entry.bundle));
+assert.ok(!preloaded.has('game-cosmetics'), '装扮远程Bundle不得加入首屏预加载');
 for (const [name, expected] of Object.entries(requiredPaths)) {
     assert.equal(packages.get(name)?.root, 'subpackages/' + name + '/');
     assert.ok(settings.assets.subpackages.includes(name), 'Cocos 配置缺少 ' + name);
