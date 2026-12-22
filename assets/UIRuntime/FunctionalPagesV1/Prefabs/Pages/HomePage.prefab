@@ -5816,10 +5816,10 @@
     "_dstBlendFactor": 4,
     "_color": {
       "__type__": "cc.Color",
-      "r": 19,
-      "g": 48,
-      "b": 90,
-      "a": 116
+      "r": 255,
+      "g": 255,
+      "b": 255,
+      "a": 255
     },
     "_spriteFrame": {
       "__uuid__": "6c969acf-cbc7-4184-9a50-f84a7f2faf55@935ce",

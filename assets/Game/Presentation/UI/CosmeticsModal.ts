@@ -1,5 +1,5 @@
 /**
- * V1.1 M4 装扮衣橱弹窗（程序化 2D UI，严格遵守显存互斥与预览即放）。
+ * V1.1 M4 装扮衣橱弹窗（B·云阁展示版，预制体优先的 2D UI，严格遵守显存互斥与预览即放）。
  *
  * 显存规则：
  * - 打开或切换预览项时仅通过 CosmeticsLoader.loadWardrobePreview 加载单项远程预览资源；
@@ -38,7 +38,7 @@ export interface CosmeticsModalHost {
 }
 
 const MODAL_W = 632;
-const MODAL_H = 890;
+const MODAL_H = 1020;
 
 export class CosmeticsModal {
     private readonly scope: LifecycleScope;
@@ -60,6 +60,9 @@ export class CosmeticsModal {
     private readonly itemBackgrounds: Sprite[] = [];
     private readonly styles = new Map<string, SpriteFrame>();
     private prefabMode = false;
+    private contentRoot: Node | null = null;
+    private artRoot: Node | null = null;
+    private footerHint: Node;
 
     private activeSlot: CosmeticSlot = 'tileBack';
     private selectedId = '';
@@ -78,7 +81,7 @@ export class CosmeticsModal {
         const blocker = createUiNode(this.root, 'ModalBlocker', 1440, 2560);
         blocker.addComponent(BlockInputEvents);
         const shade = blocker.addComponent(Graphics);
-        shade.fillColor = new Color(12, 32, 60, 175);
+        shade.fillColor = new Color(8, 24, 48, 210);
         shade.rect(-720, -1280, 1440, 2560);
         shade.fill();
 
@@ -92,10 +95,10 @@ export class CosmeticsModal {
         // 标题与关闭按钮
         const title = createLabelNode(root, 'Title', '云端装扮', 34, hexColor('#173C6A'), 320, 52);
         title.isBold = true;
-        title.node.setPosition(0, 400, 0);
+        title.node.setPosition(0, 484, 0);
 
         const closeBtn = createUiNode(root, 'BtnClose', 58, 58);
-        closeBtn.setPosition(266, 400, 0);
+        closeBtn.setPosition(266, 460, 0);
         drawPanel(closeBtn.addComponent(Graphics), 58, 58, '#E6F3FF', '#8AC2F0', 29);
         const closeLabel = createLabelNode(closeBtn, 'Label', '✕', 28, hexColor('#1E4E82'), 50, 50);
         closeLabel.isBold = true;
@@ -110,7 +113,7 @@ export class CosmeticsModal {
         const startX = -totalTabW / 2 + tabW / 2;
         COSMETIC_SLOTS.forEach((slot, idx) => {
             const tab = createUiNode(root, 'Tab_' + slot, tabW, 48);
-            tab.setPosition(startX + idx * (tabW + tabGap), 336, 0);
+            tab.setPosition(startX + idx * (tabW + tabGap), 392, 0);
             const bg = tab.addComponent(Graphics);
             const label = createLabelNode(tab, 'Label', COSMETIC_SLOT_LABELS[slot], 22, hexColor('#1C4674'), tabW - 8, 42);
             label.isBold = true;
@@ -122,15 +125,15 @@ export class CosmeticsModal {
         });
 
         // 预览区
-        const previewCard = createUiNode(root, 'PreviewCard', 576, 256);
-        previewCard.setPosition(0, 174, 0);
-        drawPanel(previewCard.addComponent(Graphics), 576, 256, '#EAF5FF', '#A7D3F5', 22);
+        const previewCard = createUiNode(root, 'PreviewCard', 576, 380);
+        previewCard.setPosition(0, 190, 0);
+        drawPanel(previewCard.addComponent(Graphics), 576, 380, '#EAF5FF', '#A7D3F5', 22);
 
-        const previewBox = createUiNode(previewCard, 'PreviewBox', 196, 196);
-        previewBox.setPosition(-172, 0, 0);
-        drawPanel(previewBox.addComponent(Graphics), 196, 196, '#DCEEFF', '#96C5EE', 18);
+        const previewBox = createUiNode(previewCard, 'PreviewBox', 188, 188);
+        previewBox.setPosition(0, 50, 0);
+        drawPanel(previewBox.addComponent(Graphics), 188, 188, '#DCEEFF', '#96C5EE', 18);
 
-        const previewImgNode = createUiNode(previewBox, 'PreviewImage', 168, 168);
+        const previewImgNode = createUiNode(previewBox, 'PreviewImage', 188, 188);
         const previewSprite = this.previewSprite = previewImgNode.addComponent(Sprite);
         previewSprite.sizeMode = Sprite.SizeMode.CUSTOM;
         previewSprite.trim = false;
@@ -138,34 +141,38 @@ export class CosmeticsModal {
         const previewFallback = this.previewFallback = createLabelNode(previewBox, 'PreviewFallback', '加载预览…', 20, hexColor('#3A628B'), 176, 72);
         previewFallback.enableWrapText = true;
 
-        const previewTitle = this.previewTitle = createLabelNode(previewCard, 'PreviewTitle', '', 30, hexColor('#163B68'), 332, 46);
+        const previewTitle = this.previewTitle = createLabelNode(previewCard, 'PreviewTitle', '', 30, hexColor('#163B68'), 390, 46);
         previewTitle.isBold = true;
-        previewTitle.horizontalAlign = Label.HorizontalAlign.LEFT;
-        previewTitle.node.setPosition(104, 62, 0);
+        previewTitle.horizontalAlign = Label.HorizontalAlign.CENTER;
+        previewTitle.node.setPosition(0, -90, 0);
 
-        const previewStatus = this.previewStatus = createLabelNode(previewCard, 'PreviewStatus', '', 22, hexColor('#9A6114'), 332, 38);
-        previewStatus.horizontalAlign = Label.HorizontalAlign.LEFT;
-        previewStatus.node.setPosition(104, 14, 0);
+        const previewStatus = this.previewStatus = createLabelNode(previewCard, 'PreviewStatus', '', 22, hexColor('#9A6114'), 428, 34);
+        previewStatus.horizontalAlign = Label.HorizontalAlign.CENTER;
+        previewStatus.node.setPosition(0, -139, 0);
 
-        const previewHint = this.previewHint = createLabelNode(previewCard, 'PreviewHint', '', 21, hexColor('#375E86'), 332, 92);
-        previewHint.horizontalAlign = Label.HorizontalAlign.LEFT;
+        const previewHint = this.previewHint = createLabelNode(previewCard, 'PreviewHint', '', 21, hexColor('#375E86'), 550, 48);
+        previewHint.horizontalAlign = Label.HorizontalAlign.CENTER;
         previewHint.verticalAlign = Label.VerticalAlign.TOP;
         previewHint.enableWrapText = true;
-        previewHint.node.setPosition(104, -56, 0);
+        previewHint.node.setPosition(0, -177, 0);
 
         // 2 列 × 3 行装扮列表区
-        this.gridRoot = createUiNode(root, 'ItemGrid', 576, 316);
-        this.gridRoot.setPosition(0, -138, 0);
+        this.gridRoot = createUiNode(root, 'ItemGrid', 576, 264);
+        this.gridRoot.setPosition(0, -163, 0);
 
         // 底部主操作按钮
-        const actionNode = this.actionNode = createUiNode(root, 'ActionButton', 420, 74);
-        actionNode.setPosition(0, -372, 0);
+        const actionNode = this.actionNode = createUiNode(root, 'ActionButton', 500, 94);
+        actionNode.setPosition(0, -382, 0);
         this.actionBg = actionNode.addComponent(Graphics);
         this.actionLabel = createLabelNode(actionNode, 'Label', '', 26, hexColor('#173C6A'), 400, 60);
         this.actionLabel.isBold = true;
         actionNode.on(Node.EventType.TOUCH_END, () => {
             void this.handlePrimaryAction();
         });
+
+        this.footerHint = createLabelNode(root, 'FooterHint', '选择装扮查看预览', 20, hexColor('#375E86'), 350, 34).node;
+        this.footerHint.setPosition(0, -465, 0);
+        previewBox.on(Node.EventType.TOUCH_END, () => this.retryPreview());
 
         // 注册显存释放前解绑钩子，确保无悬空 SpriteFrame 引用
         this.scope.add(CosmeticsLoader.Instance.onBeforeReleasePreview(() => this.detachPreview()));
@@ -209,7 +216,7 @@ export class CosmeticsModal {
             requireLabel('Title');
             const grid = requireNode('ItemGrid');
             const size = grid.getComponent(UITransform)?.contentSize;
-            if (size?.width !== 576 || size.height !== 316) throw new Error('Wardrobe grid must be 576x316');
+            if (size?.width !== 576 || size.height !== 264) throw new Error('Wardrobe B grid must be 576x264');
             const tabs = COSMETIC_SLOTS.map(slot => ({ slot, node: requireNode('Tabs/Tab_' + slot),
                 label: requireLabel('Tabs/Tab_' + slot + '/Label'), art: requireNode('Art/ActiveTab_' + slot) }));
             const backgrounds = Array.from({ length: 6 }, (_, i) => {
@@ -227,6 +234,10 @@ export class CosmeticsModal {
             });
             const close = requireNode('BtnClose'), actionNode = requireNode('ActionButton');
             const playIcon = requireNode('Art/PlayIcon');
+            const footer = requireNode('FooterHint');
+            requireNode('Card');
+            requireNode('Art/PreviewBackdrop');
+            requireNode('Art/PreviewStage');
 
             this.root.addChild(candidate);
             candidate.setPosition(0, 0, 0);
@@ -239,6 +250,7 @@ export class CosmeticsModal {
             prefabBlocker.setSiblingIndex(0);
             oldBlocker.removeFromParent(); oldBlocker.destroy();
 
+            this.contentRoot = content!; this.artRoot = requireNode('Art'); this.footerHint = footer;
             this.previewSprite = sprite; sprite.sizeMode = Sprite.SizeMode.CUSTOM; sprite.trim = false;
             this.previewTitle = labels.title; this.previewStatus = labels.status; this.previewHint = labels.hint;
             this.previewFallback = labels.fallback; this.actionLabel = labels.action; this.actionNode = actionNode;
@@ -250,6 +262,7 @@ export class CosmeticsModal {
                 this.tabNodes.set(slot, { node, label, activeArt: art });
                 node.on(Node.EventType.TOUCH_END, () => { if (!this.busy && this.activeSlot !== slot) this.selectSlot(slot); });
             });
+            sprite.node.parent!.on(Node.EventType.TOUCH_END, () => this.retryPreview());
             close.on(Node.EventType.TOUCH_END, () => { if (!this.busy) this.host.onClose(); });
             actionNode.on(Node.EventType.TOUCH_END, () => { void this.handlePrimaryAction(); });
             for (const label of candidate.getComponentsInChildren(Label)) label.cacheMode = Label.CacheMode.NONE;
@@ -268,9 +281,40 @@ export class CosmeticsModal {
         this.selectSlot('tileBack');
     }
 
+    private retryPreview(): void {
+        if (!this.busy && this.previewFallback.node.active && this.previewFallback.string.includes('失败')) void this.loadSelectedPreview();
+    }
+
+    private layoutItems(count: number): void {
+        const rows = Math.max(1, Math.min(3, Math.ceil(count / 2)));
+        const height = rows * 80 + (rows - 1) * 12;
+        const contraction = (3 - rows) * 92;
+        const content = this.contentRoot ?? this.fallbackRoot;
+        content.setPosition(0, -contraction / 2, 0);
+        content.getComponent(UITransform)!.setContentSize(MODAL_W, MODAL_H - contraction);
+        const card = content.getChildByName('Card')!;
+        card.setPosition(0, contraction / 2, 0);
+        card.getComponent(UITransform)!.setContentSize(MODAL_W, MODAL_H - contraction);
+        if (!this.prefabMode) drawPanel(card.getComponent(Graphics)!, MODAL_W, MODAL_H - contraction, '#F6FBFF', '#6AADEB', 30);
+        this.gridRoot.getComponent(UITransform)!.setContentSize(576, height);
+        this.gridRoot.setPosition(0, -31 - height / 2, 0);
+        const backgrounds = this.artRoot?.getChildByName('ItemBackgrounds');
+        if (backgrounds) {
+            backgrounds.setPosition(this.gridRoot.position);
+            backgrounds.getComponent(UITransform)!.setContentSize(576, height);
+            this.itemBackgrounds.forEach((bg, i) => bg.node.setPosition(i % 2 ? 148 : -148, height / 2 - 40 - Math.floor(i / 2) * 92, 0));
+        }
+        this.actionNode.setPosition(0, -382 + contraction, 0);
+        this.footerHint.setPosition(0, -465 + contraction, 0);
+        for (const [name, x, y] of [['ActionBackground', 0, -382], ['PlayIcon', -188, -382],
+            ['TipDividerLeft', -210, -465], ['TipDividerRight', 210, -465], ['BlossomBR', 266, -474]] as const) {
+            this.artRoot?.getChildByName(name)?.setPosition(x, y + contraction, 0);
+        }
+    }
+
     private paintAction(fill: string, stroke: string, style: 'gold' | 'blue' | 'disabled'): void {
         if (this.actionSprite) this.actionSprite.spriteFrame = this.styles.get('wardrobe_btn_' + style)!;
-        else drawPanel(this.actionBg, 420, 74, fill, stroke, 24);
+        else drawPanel(this.actionBg, 500, 94, fill, stroke, 24);
     }
 
     private detachPreview(): void {
@@ -319,21 +363,23 @@ export class CosmeticsModal {
         }
 
         // 刷新 2×3 列表卡片
-        this.gridRoot.removeAllChildren();
+        for (const child of this.gridRoot.children.slice()) { child.removeFromParent(); child.destroy(); }
         const items = cosmeticsForSlot(this.activeSlot);
         const effectiveId = effectiveCosmeticId(state, this.activeSlot, progress);
         const trial = activeTrialForSlot(state, this.activeSlot);
         const cardW = 280;
-        const cardH = 88;
+        const cardH = 80;
         const gapX = 16;
-        const gapY = 14;
+        const gapY = 12;
+        this.layoutItems(items.length);
         this.itemBackgrounds.forEach((bg, i) => { bg.node.active = i < items.length; });
 
         items.forEach((item, index) => {
             const col = index % 2;
             const row = Math.floor(index / 2);
             const x = col === 0 ? -(cardW / 2 + gapX / 2) : (cardW / 2 + gapX / 2);
-            const y = 104 - row * (cardH + gapY);
+            const height = this.gridRoot.getComponent(UITransform)!.contentSize.height;
+            const y = height / 2 - cardH / 2 - row * (cardH + gapY);
 
             const selected = item.id === this.selectedId;
             const unlocked = isCosmeticUnlocked(this.activeSlot, item.id, state, progress);
@@ -353,8 +399,8 @@ export class CosmeticsModal {
             const nameLabel = createLabelNode(card, 'Name', item.name, 23, hexColor('#173C6A'), 246, 36);
             nameLabel.isBold = true;
             nameLabel.cacheMode = Label.CacheMode.NONE;
-            nameLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
-            nameLabel.node.setPosition(0, 16, 0);
+            nameLabel.horizontalAlign = Label.HorizontalAlign.CENTER;
+            nameLabel.node.setPosition(0, 14, 0);
 
             const tagText = isTrial
                 ? `试用中 · 剩${trial!.remainingRounds}局`
@@ -370,11 +416,15 @@ export class CosmeticsModal {
                     : unlocked
                         ? '#2A7A4B'
                         : '#6B86A3';
-            const tagLabel = createLabelNode(card, 'Tag', tagText, 19, hexColor(tagColor), 246, 30);
-            tagLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
+            const tagLabel = createLabelNode(card, 'Tag', tagText, 18, hexColor(tagColor), 246, 30);
+            tagLabel.horizontalAlign = Label.HorizontalAlign.CENTER;
             tagLabel.cacheMode = Label.CacheMode.NONE;
             tagLabel.node.setPosition(0, -18, 0);
 
+            if (selected) {
+                const diamond = createLabelNode(card, 'SelectedDiamond', '◆', 17, hexColor('#C78A24'), 20, 28);
+                diamond.cacheMode = Label.CacheMode.NONE; diamond.node.setPosition(-120, 14, 0);
+            }
             card.on(Node.EventType.TOUCH_END, () => {
                 if (!this.busy) this.selectItem(item.id);
             });
@@ -415,9 +465,9 @@ export class CosmeticsModal {
             this.actionLabel.string = '装备此装扮';
             this.actionLabel.color = hexColor('#FFFFFF');
         } else {
-            this.paintAction('#F7C957', '#D99923', 'gold');
+            this.paintAction('#4CA9F2', '#1F7BC8', 'blue');
             this.actionLabel.string = `${this.prefabMode ? '' : '▶ '}看视频免费试用 ${COSMETIC_TRIAL_ROUNDS} 局`;
-            this.actionLabel.color = hexColor(this.prefabMode ? '#FFFFFF' : '#5B3706');
+            this.actionLabel.color = hexColor('#FFFFFF');
         }
     }
 
@@ -437,11 +487,26 @@ export class CosmeticsModal {
         this.previewFallback.string = '加载预览…';
         this.previewFallback.node.active = true;
 
-        const asset = await CosmeticsLoader.Instance.loadWardrobePreview(def);
+        // 单项网络失败/超时必须结束加载态；迟到结果仍由既有 token 和作用域隔离。
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        const cancelTimeout = this.scope.add(() => { if (timeout !== undefined) clearTimeout(timeout); });
+        let asset: Awaited<ReturnType<CosmeticsLoader['loadWardrobePreview']>>;
+        try {
+            asset = await Promise.race([
+                CosmeticsLoader.Instance.loadWardrobePreview(def),
+                new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error('Wardrobe preview timeout')), 15000); }),
+            ]);
+        } catch {
+            if (!this.disposed && this.scope.isActive && token === this.previewToken) {
+                this.previewFallback.string = '预览加载失败，请检查网络\n点击预览重试';
+                this.previewFallback.node.active = true;
+            }
+            return;
+        } finally { cancelTimeout(); }
         if (this.disposed || !this.scope.isActive || token !== this.previewToken) return;
 
         if (!asset || (!asset.spriteFrame && !asset.texture)) {
-            this.previewFallback.string = '预览暂不可用\n（联网后显示）';
+            this.previewFallback.string = '预览加载失败，请检查网络\n点击预览重试';
             this.previewFallback.node.active = true;
             return;
         }
@@ -454,15 +519,15 @@ export class CosmeticsModal {
             frame = temp;
         }
         if (!frame || !isValid(this.previewSprite, true)) {
-            this.previewFallback.string = '预览暂不可用';
+            this.previewFallback.string = '预览加载失败，请检查网络';
             this.previewFallback.node.active = true;
             return;
         }
 
-        // 按原图比例自适应 176×176 预览框，避免桌布/榜纹拉伸变形
+        // 按原图比例自适应 188×188 预览框，避免桌布/榜纹拉伸变形
         const orig = frame.originalSize;
-        const maxW = 176;
-        const maxH = 176;
+        const maxW = 188;
+        const maxH = 188;
         const scale = orig.width > 0 && orig.height > 0 ? Math.min(maxW / orig.width, maxH / orig.height) : 1;
         this.previewSprite.node.getComponent(UITransform)!.setContentSize(
             Math.max(24, orig.width * scale),
