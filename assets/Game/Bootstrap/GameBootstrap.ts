@@ -24,6 +24,8 @@ import { isValid,
     Layers,
     Node,
     ResolutionPolicy,
+    Sprite,
+    SpriteFrame,
     UITransform,
     director,
     game,
@@ -59,6 +61,7 @@ import { PlatformRuntime } from '../../Framework/Core/Platform/PlatformRuntime';
 import { SubpackageLoader } from '../../Framework/Core/Platform/SubpackageLoader';
 import { COLORS, UI_LAYOUT } from '../Config/PresentationConfig';
 import { GameRoot } from '../Presentation/GameRoot';
+import { CosmeticsLoader } from '../Presentation/CosmeticsLoader';
 import { FunctionalPages } from '../Presentation/UI/FunctionalPages';
 import { REWARDED_AD_UNITS } from '../Presentation/UI/RewardedAdUnits';
 import { ResManager } from '../../Framework/Core/ResManager';
@@ -99,6 +102,7 @@ export class GameBootstrap extends Component {
     private boardArt: MahjongArt | undefined;
     private runtime: RuntimeLifecycle | null = null;
     private backgroundInstance: Node | null = null;
+    private tableBgOverlay: Sprite | null = null;
     private authoredHud: Node | null = null;
     private authoredAssets = new LifecycleScope();
     private static owner: GameBootstrap | null = null;
@@ -288,11 +292,14 @@ export class GameBootstrap extends Component {
         const background=this.backgroundInstance;
         const diagnostics=this.diagnosticsObject,global=globalThis as typeof globalThis&{__R0__?:object};
         if(diagnostics&&global.__R0__===diagnostics)delete global.__R0__;this.diagnosticsObject=null;
+        this.applyTableBgOverlay(null);
+        this.tableBgOverlay=null;
         this.backgroundInstance=null;
         this.gameRoot=null;this.functionalPages=null;this.session=null;this.skyView=null;this.runtime=null;this.viewport=null;this.pauses=null;
         const close = async (): Promise<void> => {
             let cleanupError:unknown;
             try{runCleanups('Game owners teardown',[
+                ()=>CosmeticsLoader.Instance.releaseAll(),
                 ()=>root?.unmount(),()=>pages?.dispose(),()=>assets?.dispose(),
                 ()=>{if(isValid(background, true)){background!.active=false;background!.removeFromParent();background!.destroy();}},
             ]);}catch(error){cleanupError=error;}
@@ -642,6 +649,23 @@ export class GameBootstrap extends Component {
                     let entered = false;
                     let uiCardsLoading: Promise<void> | undefined;
                     const authoredHud = this.sceneHud, table = this.tableRoot!;
+                    scope.add(CosmeticsLoader.Instance.onBeforeReleaseGameplay(() => {
+                        this.applyTableBgOverlay(null);
+                        ownedRoot?.applyCosmetics(null, null, null, null);
+                        this.skyView?.setSpecialTiles(null, null);
+                    }));
+                    const applyGameplayCosmetics = (): void => {
+                        const active = ownedPages?.activeGameplayCosmetics();
+                        if (!active) return;
+                        this.skyView?.setSpecialTiles(CosmeticsLoader.Instance.currentGameplayAssets?.specialTilesAtlas ?? null, active.blessingSkin);
+                        void CosmeticsLoader.Instance.loadGameplaySet(active.tileBack, active.tableBg).then(assets => {
+                            if (!current() || !this.tableVisible || !assets) return;
+                            const latest = ownedPages?.activeGameplayCosmetics() ?? active;
+                            this.applyTableBgOverlay(assets.tableBgFrame);
+                            ownedRoot?.applyCosmetics(assets.tileBackTexture, assets.tileBackPalette, assets.specialTilesAtlas, latest.blessingSkin);
+                            this.skyView?.setSpecialTiles(assets.specialTilesAtlas, latest.blessingSkin);
+                        });
+                    };
                     scope.add(PlatformRuntime.Instance.subscribeMemoryWarning(level => {
                         if (!current()) return;
                         const severe = level >= 10;
@@ -649,6 +673,8 @@ export class GameBootstrap extends Component {
                         if (severe && this.tableVisible) {
                             ResManager.Instance.releaseBundle('game-daily');
                             ResManager.Instance.releaseBundle('game-arena');
+                        } else if (severe && !this.tableVisible) {
+                            CosmeticsLoader.Instance.releaseAll();
                         }
                     }));
                     const loadComboFx = (): void => {
@@ -689,16 +715,23 @@ export class GameBootstrap extends Component {
                         if(this.sceneBackground)this.sceneBackground.active=visible;
                         this.syncDynamicFrameRate(0);
                         if (this.gcTimer !== null) { clearTimeout(this.gcTimer); this.gcTimer = null; }
-                        if (visible && !wasVisible) {
-                            // 进 3D 牌局时仅释放已退出的远程大厅/地图 Bundle，不在此刻同步 triggerGC，避免发牌首帧 BigJank。
-                            ResManager.Instance.releaseBundle('game-daily');
-                            ResManager.Instance.releaseBundle('game-arena');
-                        } else if (!visible && wasVisible) {
-                            // 退回静态首页/结算页后再延迟 500ms 触发 GC，避开场景切换敏感帧。
-                            this.gcTimer = setTimeout(() => {
-                                this.gcTimer = null;
-                                if (this.owns && !this.tableVisible) PlatformRuntime.Instance.triggerGC();
-                            }, 500);
+                        if (visible) {
+                            // 进 3D 牌局时按需加载当前装扮三件套（自动先释放 UI/衣橱图集保持显存 <= 1.2 MB 互斥）。
+                            applyGameplayCosmetics();
+                            if (!wasVisible) {
+                                // 仅释放已退出的远程大厅/地图 Bundle，不在此刻同步 triggerGC，避免发牌首帧 BigJank。
+                                ResManager.Instance.releaseBundle('game-daily');
+                                ResManager.Instance.releaseBundle('game-arena');
+                            }
+                        } else {
+                            CosmeticsLoader.Instance.releaseGameplaySet();
+                            if (wasVisible) {
+                                // 退回静态首页/结算页后再延迟 500ms 触发 GC，避开场景切换敏感帧。
+                                this.gcTimer = setTimeout(() => {
+                                    this.gcTimer = null;
+                                    if (this.owns && !this.tableVisible) PlatformRuntime.Instance.triggerGC();
+                                }, 500);
+                            }
                         }
                         if(visible && session!.getSnapshot().mode==='daily'){
                             const roundId=session!.getSnapshot().roundId;
@@ -793,7 +826,7 @@ export class GameBootstrap extends Component {
                 this.injectStartupFault('start');
             },
             dispose: () => {
-                runCleanups('Game module teardown',[()=>ownedRoot?.unmount(),()=>ownedPages?.dispose(),()=>ownedAssets?.dispose(),()=>session?.dispose()]);
+                runCleanups('Game module teardown',[()=>CosmeticsLoader.Instance.releaseAll(),()=>ownedRoot?.unmount(),()=>ownedPages?.dispose(),()=>ownedAssets?.dispose(),()=>session?.dispose()]);
             },
         };
         try {
@@ -947,6 +980,31 @@ export class GameBootstrap extends Component {
         }
         const cover = Math.max(size.width / 940, size.height / 1672);
         this.sceneBackground?.setScale(cover, cover, 1);
+    }
+
+    /** 在 sceneBackground 顶层叠加远程桌布覆盖层；传 null 时立即解绑引用并回退默认晴空背景。 */
+    private applyTableBgOverlay(frame: SpriteFrame | null): void {
+        if (!frame) {
+            if (this.tableBgOverlay && isValid(this.tableBgOverlay, true)) {
+                this.tableBgOverlay.spriteFrame = null;
+                this.tableBgOverlay.node.active = false;
+            }
+            return;
+        }
+        if (!this.sceneBackground || !isValid(this.sceneBackground, true)) return;
+        if (!this.tableBgOverlay || !isValid(this.tableBgOverlay, true)) {
+            const node = new Node('CosmeticTableBgOverlay');
+            node.layer = this.sceneBackground.layer;
+            this.sceneBackground.addChild(node);
+            node.addComponent(UITransform).setContentSize(940, 1672);
+            const sprite = node.addComponent(Sprite);
+            sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+            sprite.trim = false;
+            this.tableBgOverlay = sprite;
+        }
+        this.tableBgOverlay.spriteFrame = frame;
+        this.tableBgOverlay.node.active = true;
+        this.tableBgOverlay.node.setSiblingIndex(this.sceneBackground.children.length - 1);
     }
 
     private createCanvas(parent: Node, name: string, camera: Camera, layer: number): Node {

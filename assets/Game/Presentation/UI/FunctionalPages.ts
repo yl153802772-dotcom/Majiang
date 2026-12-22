@@ -41,7 +41,12 @@ import { ARENA_TIMEOUT_REVIVE_SECONDS, ARENA_BASE_POINTS, ARENA_HU_POINTS } from
 import { FAN_RULES } from '../../Domain/GameState';
 import type {ArenaRewardSettlement} from '../../Domain/ArenaRewards';
 import { createGraphicsNode, createLabelNode, createUiNode, drawPanel, hexColor } from './HudView';
-import { bindWorldAvatar, createWorldProfileButton, loadWorldBoard, requestWorldProfile, syncAuthorizedWorldProfile, WorldScoreSync } from '../../../Framework/Core/Platform/WorldLeaderboard';
+import { CosmeticsLoader } from '../CosmeticsLoader';
+import { CosmeticsModal } from './CosmeticsModal';
+import { COSMETIC_SLOT_LABELS, COSMETIC_TRIAL_ROUNDS } from '../../Domain/CosmeticCatalog';
+import type { CosmeticSlot } from '../../Domain/CosmeticCatalog';
+import type { EquippedBlessingSkin } from '../../Domain/SpecialTileSkin';
+import { bindWorldAvatar, createWorldProfileButton, loadCloudCosmetics, loadWorldBoard, requestWorldProfile, saveCloudCosmetics, syncAuthorizedWorldProfile, WorldScoreSync } from '../../../Framework/Core/Platform/WorldLeaderboard';
 import type { WorldEntry,WorldBoard } from '../../../Framework/Core/Platform/WorldLeaderboard';
 import {createArenaCloud} from '../../../Framework/Core/Platform/ArenaLeaderboard';
 import type {ArenaCloudQueue,CloudArenaBoard,CloudArenaAttempt,ArenaScorePayload} from '../../../Framework/Core/ArenaCloudQueue';
@@ -172,6 +177,7 @@ export class FunctionalPages {
     private entering = false;
     private homePause?: () => void;
     private modal?: OpenModal;
+    private cosmeticsModal?: CosmeticsModal;
     private storageReady = false;
     private completed = 0;
     private friendBest?:{level:number;seconds:number};
@@ -355,11 +361,13 @@ export class FunctionalPages {
         home.setButtonEnabled('Content/Btn_daily',true);
         this.installDailyChallengeEntry(home);
         this.installDailyToolButton(home);
+        this.installWardrobeButton(home);
         home.setText('Content/Btn_more/Label', '游戏圈');
         home.setText('Content/Btn_daily/Subtitle', '全国挑战');
         home.setText('Content/Btn_arena/Subtitle', '擂台赛');
         GameAudio.Instance.setEnabled(this.preferences.sound);
         this.showHome();
+        void this.syncCloudCosmetics();
         void this.worldScores.flush().catch(error=>console.warn('[WorldLeaderboard] pending score retained',error));
         if(this.cloudArena)void this.cloudArena.flush().catch(error=>console.warn('[ArenaCloud] pending records retained',error))
             .then(()=>this.syncChallengeReceipts()).then(()=>this.refreshArenaCloud()).catch(error=>console.warn('[ArenaCloud] challenge reconciliation retained',error));
@@ -390,6 +398,7 @@ export class FunctionalPages {
         GameAudio.Instance.setScene(GameAudioCue.HomeBgm);
         this.disposeArena();
         this.homePause ??= this.host.pauses.hold('home');
+        this.closeWardrobe();
         this.closeModal();
         this.host.setTableVisible(false);
         const snapshot = this.host.snapshot();
@@ -720,9 +729,11 @@ export class FunctionalPages {
             if(!this.scope.isActive)return;this.activeDaily=ticket;
             this.dailyRanking?.dispose();this.dailyRanking=undefined;
             this.dailyLobby?.dispose();this.dailyLobby=undefined;if(this.dailyBackground)this.dailyBackground.active=false;
+            this.closeWardrobe();
             this.closeModal();this.home!.node.active=this.backdrop.active=this.layer.active=false;
             this.clearHomeTitle();
             this.host.setTableVisible(true);GameAudio.Instance.setScene(GameAudioCue.ArenaBgm);
+            void this.consumeCosmeticTrialsForRound();
             const release=this.homePause;this.homePause=undefined;release?.();
         }catch(error){
             if(ticket){try{const state=await this.daily.request({action:'daily-load'});if(state.active?.id===ticket.id&&state.active.status==='loading')await this.daily.cancel(ticket.id);}catch{}}
@@ -956,6 +967,97 @@ export class FunctionalPages {
         this.dailyToolCount=createLabelNode(node,'DailyGiftCount','3/3',17,hexColor('#174C83'),58,23);
         this.dailyToolCount.node.setPosition(38,52,0);
         this.refreshDailyToolButton();
+    }
+
+    private completedLevel(): number {
+        return Math.max(this.completed, this.host.normalLevel() - 1);
+    }
+
+    /** 返回当前局内生效的装扮配置（供 GameBootstrap 进入牌桌时按需加载远程资源）。 */
+    activeGameplayCosmetics(): { readonly tileBack: string; readonly tableBg: string; readonly blessingSkin: EquippedBlessingSkin } {
+        const completed = this.completedLevel();
+        return {
+            tileBack: this.account.effectiveCosmetic('tileBack', completed),
+            tableBg: this.account.effectiveCosmetic('tableBg', completed),
+            blessingSkin: this.account.equippedBlessingSkin(completed),
+        };
+    }
+
+    private installWardrobeButton(home: FunctionalPage): void {
+        const content = home.node.getChildByName('Content');
+        if (!content) return;
+        const btn = createUiNode(content, 'Btn_wardrobe', 132, 56);
+        // 复用首页左上角原隐藏体力槽位置（对称于右上角设置按钮），避免与任何按钮或微信胶囊重叠。
+        btn.setPosition(-272, 552, 0);
+        drawPanel(btn.addComponent(Graphics), 132, 56, '#FFF7DE', '#E1B44D', 26);
+        const label = createLabelNode(btn, 'Label', '装扮', 24, hexColor('#7A4D10'), 112, 42);
+        label.isBold = true;
+        btn.on(Node.EventType.TOUCH_END, () => {
+            if (!this.scope.isActive || !this.homePause || this.modal || this.cosmeticsModal || this.entering || this.dailyOpening || this.arenaEntering) return;
+            GameAudio.Instance.play(GameAudioCue.UiClick, 'ui');
+            this.openWardrobe();
+        });
+    }
+
+    private openWardrobe(): void {
+        if (!this.scope.isActive || !this.homePause || this.modal || this.cosmeticsModal) return;
+        this.layer.active = true;
+        const modal = new CosmeticsModal(this.safe, this.scope, {
+            state: () => this.account.cosmetics,
+            progress: () => this.account.cosmeticProgress(this.completedLevel()),
+            equip: async (slot: CosmeticSlot, itemId: string) => {
+                const ok = await this.account.equipCosmetic(slot, itemId, this.completedLevel());
+                if (!ok) return false;
+                if (slot === 'avatarFrame' || slot === 'rankBanner') this.worldBoardAt = 0;
+                const state = this.account.cosmetics;
+                void saveCloudCosmetics({ equipped: state.equipped, owned: state.owned }).catch(error => {
+                    console.warn('[Cosmetics] cloud save retained locally', error);
+                });
+                return true;
+            },
+            trialWithAd: async (slot: CosmeticSlot, itemId: string) => {
+                const ad = await this.showRewardAd('cosmetic-trial');
+                if (!this.scope.isActive) return false;
+                if (ad.status !== 'completed') {
+                    this.host.showToast(ad.status === 'canceled' ? '未完整观看视频，未开启试用'
+                        : ad.status === 'unsupported' ? '激励视频广告位尚未配置' : '视频暂不可用，请稍后重试');
+                    return false;
+                }
+                return await this.account.grantCosmeticTrial(slot, itemId, COSMETIC_TRIAL_ROUNDS);
+            },
+            onClose: () => this.closeWardrobe(),
+            showToast: message => this.host.showToast(message),
+        });
+        this.cosmeticsModal = modal;
+        this.resize();
+    }
+
+    private closeWardrobe(): void {
+        const modal = this.cosmeticsModal;
+        this.cosmeticsModal = undefined;
+        modal?.dispose();
+    }
+
+    private async syncCloudCosmetics(): Promise<void> {
+        try {
+            const remote = await loadCloudCosmetics();
+            if (!this.scope.isActive || !remote) return;
+            await this.account.mergeCloudCosmetics(remote);
+        } catch (error) {
+            console.warn('[Cosmetics] cloud sync unavailable, using local cosmetics', error);
+        }
+    }
+
+    private async consumeCosmeticTrialsForRound(): Promise<void> {
+        try {
+            const expired = await this.account.consumeCosmeticTrials();
+            if (this.scope.isActive && expired.length > 0) {
+                const names = expired.map(slot => COSMETIC_SLOT_LABELS[slot]).join('、');
+                this.host.showToast(`本局结束后「${names}」试用将到期`);
+            }
+        } catch (error) {
+            console.warn('[Cosmetics] trial consumption save failed', error);
+        }
     }
     private refreshDailyToolButton():void{
         const state=this.account.snapshot,home=this.home;
@@ -1418,8 +1520,10 @@ export class FunctionalPages {
             await this.host.start();
             this.updateWalletDisplay();
             if (!this.scope.isActive) return;
+            this.closeWardrobe();
             this.clearHomeTitle();
             this.host.setTableVisible(true);
+            void this.consumeCosmeticTrialsForRound();
             GameAudio.Instance.setScene(GameAudioCue.GameBgm);
             this.backdrop.active = home.node.active = this.layer.active = false;
             const release = this.homePause;
@@ -1743,10 +1847,12 @@ export class FunctionalPages {
             // 避免 3D 牌局期间同时驻留 game-arena 远程大厅/胜利页贴图，降低 iOS 峰值显存；结算时按需加载。
             this.activeChallenge=remote?.challenge??null;
             this.arenaResult=null;
+            this.closeWardrobe();
             this.closeModal();this.disposeArena();
             this.home!.node.active=this.backdrop.active=this.layer.active=false;
             this.clearHomeTitle();
             this.host.setTableVisible(true);this.updateWalletDisplay();
+            void this.consumeCosmeticTrialsForRound();
             GameAudio.Instance.setScene(GameAudioCue.ArenaBgm);
             const release=this.homePause;this.homePause=undefined;release?.();
             return true;
@@ -1940,8 +2046,17 @@ export class FunctionalPages {
     private renderWorldRows(content:Node,entries:readonly WorldEntry[],scope:LifecycleScope):void {
         const rowsScope=this.worldRowsScope=scope.child();
         const rows=this.worldRows=createUiNode(content,'WorldRankingRows',600,560);
+        const cosmeticBindings: { sprite: Sprite; frameName: string }[] = [];
         entries.slice(0,8).forEach((entry,index)=>{
             const y=222-index*64;
+            if(entry.rankBanner && entry.rankBanner !== 'default'){
+                const bannerNode=createUiNode(rows,'RankBanner'+index,592,56);
+                bannerNode.setPosition(0,y,0);
+                const bannerSprite=bannerNode.addComponent(Sprite);
+                bannerSprite.sizeMode=Sprite.SizeMode.CUSTOM;
+                bannerSprite.trim=false;
+                cosmeticBindings.push({ sprite: bannerSprite, frameName: entry.rankBanner });
+            }
             createLabelNode(rows,'Rank'+index,String(entry.rank),23,hexColor('#285B94'),50,48).node.setPosition(-264,y,0);
             const avatar=createUiNode(rows,'Avatar'+index,42,42);
             avatar.setPosition(-218,y,0);
@@ -1955,7 +2070,31 @@ export class FunctionalPages {
                 sprite.sizeMode=Sprite.SizeMode.CUSTOM;
                 bindWorldAvatar(sprite,entry.avatarUrl,rowsScope);
             }
+            if(entry.avatarFrame){
+                // 128×128 头像框中心圆孔为 84px（比例 84/128 = 0.656），64×64 外框正好套住 42×42 头像。
+                const frameNode=createUiNode(avatar,'AvatarFrame',64,64);
+                const frameSprite=frameNode.addComponent(Sprite);
+                frameSprite.sizeMode=Sprite.SizeMode.CUSTOM;
+                frameSprite.trim=false;
+                cosmeticBindings.push({ sprite: frameSprite, frameName: entry.avatarFrame });
+            }
         });
+        if(cosmeticBindings.length){
+            rowsScope.add(CosmeticsLoader.Instance.onBeforeReleaseUi(()=>{
+                for(const binding of cosmeticBindings){
+                    if(isValid(binding.sprite,true))binding.sprite.spriteFrame=null;
+                }
+            }));
+            rowsScope.add(()=>CosmeticsLoader.Instance.releaseUiCosmetics());
+            void CosmeticsLoader.Instance.loadAvatarFramesAtlas().then(atlas=>{
+                if(!rowsScope.isActive||!atlas)return;
+                for(const binding of cosmeticBindings){
+                    if(!isValid(binding.sprite,true))continue;
+                    const frame=atlas.getSpriteFrame(binding.frameName);
+                    if(frame)binding.sprite.spriteFrame=frame;
+                }
+            });
+        }
     }
 
     private clearWorldRows():void {
@@ -2106,6 +2245,7 @@ export class FunctionalPages {
     dispose(): void {
         if (!this.scope.isActive) return;
         // Keep the modal marked open until its pause release, so a resume callback cannot reopen it.
+        this.closeWardrobe();
         const release = this.homePause;
         this.homePause = undefined;
         try { this.scope.dispose(); }

@@ -6,6 +6,13 @@ import { ENERGY_POLICY } from '../Domain/EnergyPolicy';
 
 import { initialArenaTitleProgress, freezeArenaTitleProgress, validateArenaTitleProgress, settleArenaTitle } from '../Domain/ArenaTitleProgress';
 import type { ArenaTitleProgress } from '../Domain/ArenaTitleProgress';
+import {
+    COSMETIC_TRIAL_ROUNDS, consumeCosmeticTrialRound, effectiveCosmeticId, equipCosmeticItem,
+    freezeCosmeticsState, grantCosmeticTrialItem, initialCosmeticsState, mergeCosmeticsStates,
+    normalizeCosmeticsState, resolveEquippedBlessingSkin,
+} from '../Domain/CosmeticCatalog';
+import type { CosmeticSlot, CosmeticsState, CosmeticUnlockProgress } from '../Domain/CosmeticCatalog';
+import type { EquippedBlessingSkin } from '../Domain/SpecialTileSkin';
 
 const INTERVAL = ENERGY_POLICY.recoveryMs;
 const LEGACY_INTERVAL = 15 * 60 * 1000;
@@ -57,6 +64,7 @@ export interface PlayerAccountState {
     readonly dailyGlobalToolClaims:number;
     readonly pendingToolUse:{readonly tool:BoardTool;readonly source:ToolSource}|null;
     readonly arenaDefenseRewards:Readonly<Record<string,ArenaRewardReceipt>>;
+    readonly cosmetics: CosmeticsState;
     readonly activeArena: ArenaTicket | null;
 }
 export interface PlayerAccountPorts { load(): Promise<unknown>; save(state: PlayerAccountState): Promise<void>; }
@@ -67,6 +75,7 @@ function freeze(state: PlayerAccountState): PlayerAccountState {
     return Object.freeze({ ...state, arenaTitle:freezeArenaTitleProgress(state.arenaTitle), balance: Object.freeze({ ...state.balance }),
         toolInventory:Object.freeze({...state.toolInventory}),globalToolInventory:Object.freeze({...state.globalToolInventory}),expiringToolInventory:Object.freeze({...state.expiringToolInventory}),arenaDefenseRewards:Object.freeze(Object.fromEntries(Object.entries(state.arenaDefenseRewards).map(([id,reward])=>[id,Object.freeze({...reward})]))),
         arenaChallengeSettlements:Object.freeze(Object.fromEntries(Object.entries(state.arenaChallengeSettlements).map(([id,receipt])=>[id,Object.freeze({...receipt})]))),
+        cosmetics: freezeCosmeticsState(state.cosmetics),
         activeArena: state.activeArena ? Object.freeze({ ...state.activeArena }) : null,
         pendingToolUse:state.pendingToolUse?Object.freeze({...state.pendingToolUse}):null });
 }
@@ -101,9 +110,9 @@ export class PlayerAccount {
         const balance = raw?.balance ?? { stars: 0, energy: ENERGY_POLICY.max };
         if (!validBalance(balance) || raw && raw.version !== 2 && (raw as {version?:number}).version !== 1) throw new Error('Invalid player account');
         if(raw?.energyRecoveryIntervalMs!==undefined&&raw.energyRecoveryIntervalMs!==INTERVAL)throw Error('Invalid energy policy');
-        let next: PlayerAccountState = raw?.version === 2 ? {...raw,energyRecoveryIntervalMs:INTERVAL,arenaIntroPlayed:raw.arenaIntroPlayed??((raw.arenaStarts??0)>(raw.activeArena?.status==='loading'?1:0)),dailyNormalMeldDay:raw.dailyNormalMeldDay??null,rewardedNormalLevel:raw.rewardedNormalLevel??completedNormalLevel,arenaPoints:raw.arenaPoints??0,arenaChallengeSettlements:raw.arenaChallengeSettlements??{},toolInventory:raw.toolInventory??emptyArenaToolInventory(),globalToolInventory:raw.globalToolInventory??emptyArenaToolInventory(),expiringToolDay:raw.expiringToolDay??null,expiringToolInventory:raw.expiringToolInventory??emptyArenaToolInventory(),dailyCalendarStamps:raw.dailyCalendarStamps??0,dailyChestFulfilledDay:raw.dailyChestFulfilledDay??null,dailyChestFulfilledMask:raw.dailyChestFulfilledMask??0,dailyGlobalToolDay:raw.dailyGlobalToolDay??null,dailyGlobalToolClaims:raw.dailyGlobalToolClaims??0,pendingToolUse:raw.pendingToolUse??null,arenaDefenseRewards:raw.arenaDefenseRewards??{}} as PlayerAccountState : {
+        let next: PlayerAccountState = raw?.version === 2 ? {...raw,energyRecoveryIntervalMs:INTERVAL,arenaIntroPlayed:raw.arenaIntroPlayed??((raw.arenaStarts??0)>(raw.activeArena?.status==='loading'?1:0)),dailyNormalMeldDay:raw.dailyNormalMeldDay??null,rewardedNormalLevel:raw.rewardedNormalLevel??completedNormalLevel,arenaPoints:raw.arenaPoints??0,arenaChallengeSettlements:raw.arenaChallengeSettlements??{},toolInventory:raw.toolInventory??emptyArenaToolInventory(),globalToolInventory:raw.globalToolInventory??emptyArenaToolInventory(),expiringToolDay:raw.expiringToolDay??null,expiringToolInventory:raw.expiringToolInventory??emptyArenaToolInventory(),dailyCalendarStamps:raw.dailyCalendarStamps??0,dailyChestFulfilledDay:raw.dailyChestFulfilledDay??null,dailyChestFulfilledMask:raw.dailyChestFulfilledMask??0,dailyGlobalToolDay:raw.dailyGlobalToolDay??null,dailyGlobalToolClaims:raw.dailyGlobalToolClaims??0,pendingToolUse:raw.pendingToolUse??null,arenaDefenseRewards:raw.arenaDefenseRewards??{},cosmetics:normalizeCosmeticsState(raw.cosmetics)} as PlayerAccountState : {
             version: 2, balance, energyRecoveryAt: balance.energy < ENERGY_POLICY.max ? now + INTERVAL : null,energyRecoveryIntervalMs:INTERVAL,
-            arenaIntroPlayed:false,dailyNormalMeldDay:null,rewardedNormalLevel:completedNormalLevel,arenaStarts: 0, arenaWins: 0, arenaPoints:0,arenaTitle:initialArenaTitleProgress(),arenaChallengeSettlements:{},toolInventory:emptyArenaToolInventory(),globalToolInventory:emptyArenaToolInventory(),expiringToolDay:null,expiringToolInventory:emptyArenaToolInventory(),dailyCalendarStamps:0,dailyChestFulfilledDay:null,dailyChestFulfilledMask:0,dailyGlobalToolDay:null,dailyGlobalToolClaims:0,pendingToolUse:null,arenaDefenseRewards:{}, activeArena: null,
+            arenaIntroPlayed:false,dailyNormalMeldDay:null,rewardedNormalLevel:completedNormalLevel,arenaStarts: 0, arenaWins: 0, arenaPoints:0,arenaTitle:initialArenaTitleProgress(),arenaChallengeSettlements:{},toolInventory:emptyArenaToolInventory(),globalToolInventory:emptyArenaToolInventory(),expiringToolDay:null,expiringToolInventory:emptyArenaToolInventory(),dailyCalendarStamps:0,dailyChestFulfilledDay:null,dailyChestFulfilledMask:0,dailyGlobalToolDay:null,dailyGlobalToolClaims:0,pendingToolUse:null,arenaDefenseRewards:{},cosmetics:initialCosmeticsState(), activeArena: null,
         };
         if(next.balance.stars>MAX_STARS)next={...next,balance:{...next.balance,stars:MAX_STARS}};
         if(raw?.version===2&&raw.energyRecoveryIntervalMs===undefined){
@@ -409,6 +418,51 @@ export class PlayerAccount {
             return{...state,globalToolInventory:{...state.globalToolInventory,[tool]:count},dailyGlobalToolDay:day,dailyGlobalToolClaims:claims};
         });
         return applied?claims:null;
+    }
+    get cosmetics(): CosmeticsState { return this.state?.cosmetics ?? initialCosmeticsState(); }
+    cosmeticProgress(completedNormalLevel = 0): CosmeticUnlockProgress {
+        const state = this.state;
+        return {
+            completedNormalLevel: Math.max(completedNormalLevel, state?.rewardedNormalLevel ?? 0),
+            dailyCalendarStamps: state?.dailyCalendarStamps ?? 0,
+            arenaWins: state?.arenaWins ?? 0,
+            arenaTitleProgress: state?.arenaTitle.progress ?? 0,
+        };
+    }
+    effectiveCosmetic(slot: CosmeticSlot, completedNormalLevel = 0): string {
+        return effectiveCosmeticId(this.cosmetics, slot, this.cosmeticProgress(completedNormalLevel));
+    }
+    equippedBlessingSkin(completedNormalLevel = 0): EquippedBlessingSkin {
+        return resolveEquippedBlessingSkin(this.cosmetics, this.cosmeticProgress(completedNormalLevel));
+    }
+    async equipCosmetic(slot: CosmeticSlot, itemId: string, completedNormalLevel = 0): Promise<boolean> {
+        const progress = this.cosmeticProgress(completedNormalLevel);
+        return this.update(state => {
+            const next = equipCosmeticItem(state.cosmetics, slot, itemId, progress);
+            return next ? { ...state, cosmetics: next } : null;
+        });
+    }
+    async grantCosmeticTrial(slot: CosmeticSlot, itemId: string, rounds = COSMETIC_TRIAL_ROUNDS): Promise<boolean> {
+        return this.update(state => {
+            const next = grantCosmeticTrialItem(state.cosmetics, slot, itemId, rounds);
+            return next ? { ...state, cosmetics: next } : null;
+        });
+    }
+    async consumeCosmeticTrials(): Promise<readonly CosmeticSlot[]> {
+        let expired: readonly CosmeticSlot[] = [];
+        await this.update(state => {
+            const result = consumeCosmeticTrialRound(state.cosmetics);
+            expired = result.expiredSlots;
+            return result.next === state.cosmetics ? null : { ...state, cosmetics: result.next };
+        });
+        return expired;
+    }
+    async mergeCloudCosmetics(remoteRaw: unknown): Promise<boolean> {
+        return this.update(state => {
+            const merged = mergeCosmeticsStates(state.cosmetics, remoteRaw);
+            if (JSON.stringify(merged) === JSON.stringify(state.cosmetics)) return null;
+            return { ...state, cosmetics: merged };
+        });
     }
     dispose(): void { this.active = false; }
 }

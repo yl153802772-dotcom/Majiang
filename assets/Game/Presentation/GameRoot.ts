@@ -6,7 +6,9 @@
 import { PILE_PLAY_AREA } from '../Domain/MahjongGeometry';
 import { FAN_RULES } from '../Domain/GameState';
 import type { Fan } from '../Domain/GameState';
-import { AudioClip, isValid, BlockInputEvents, Camera, Color, Graphics, Layers, Node, UITransform, screen, sys, view, game } from 'cc';
+import { AudioClip, isValid, BlockInputEvents, Camera, Color, Graphics, Layers, Node, SpriteAtlas, Texture2D, UITransform, screen, sys, view, game } from 'cc';
+import { resolveFlowerSkin } from '../Domain/SpecialTileSkin';
+import type { EquippedBlessingSkin } from '../Domain/SpecialTileSkin';
 import { ResManager } from '../../Framework/Core/ResManager';
 import { LifecycleScope } from '../../Framework/Kernel/LifecycleScope';
 import type { ViewportService } from '../../Framework/Core/ViewportService';
@@ -611,6 +613,17 @@ export class GameRoot {
         this.comboFx=null;
         try { scope?.dispose(); }
         catch(error){ console.error('[COMBO-FX] Round cleanup failed',error); }
+    }
+
+    /** 应用局内 3D 牌背纹样与特色牌图集；离桌释放时传 null 还原默认贴图并解绑引用。 */
+    applyCosmetics(tileBackTexture: Texture2D | null, tileBackPalette: Texture2D | null, specialTilesAtlas: SpriteAtlas | null, equippedBlessing: EquippedBlessingSkin): void {
+        const artwork = this.boardResources.artwork;
+        if (!artwork) return;
+        artwork.setTileBackSkin(tileBackTexture, tileBackPalette);
+        const snap = this.currentSnapshot ?? this.session?.getSnapshot();
+        const tileCount = snap?.generation?.tileCount ?? snap?.audit.totalTileCount ?? 0;
+        const seed = snap?.generation?.seed ?? 0;
+        artwork.setSpecialTiles(specialTilesAtlas, resolveFlowerSkin(tileCount, seed, equippedBlessing));
     }
 
     trimMemory(aggressive: boolean): void {

@@ -8,6 +8,7 @@ import type { BlockID } from '../../Domain/BlockTypes';
 import type { BoardTool } from '../../Domain/BoardTools';
 import { ARENA_COMBO_WINDOW_MS } from '../../Domain/ArenaScoring';
 import { resolveFlowerSkin } from '../../Domain/SpecialTileSkin';
+import type { EquippedBlessingSkin, FlowerSkinSet } from '../../Domain/SpecialTileSkin';
 import type { TableProjector } from '../TableProjector';
 import { cardColor, cardText, createLabelNode, createUiNode, drawPanel, hexColor, placeAtDesign } from './HudView';
 import type { SkyWhiteModalData } from './SkyWhiteModal';
@@ -47,6 +48,7 @@ export class SkyWhiteGameView {
     private walletStars = 0;
     private arenaMode = false;
     private arenaTargetScore: number | null = null;
+    private equippedBlessing: EquippedBlessingSkin = null;
     private dailyToolRemaining: GameSnapshot['dailyToolRemaining'];
     setStarBalance(stars: number): void {
         this.walletStars = stars;
@@ -286,6 +288,22 @@ export class SkyWhiteGameView {
     bindUiCards(atlas: SpriteAtlas): void {
         this.faces?.bindCompleteAtlas(atlas);
     }
+    setSpecialTiles(atlas: SpriteAtlas | null, equippedBlessing?: EquippedBlessingSkin): void {
+        if (equippedBlessing !== undefined) this.equippedBlessing = equippedBlessing;
+        if (!atlas) {
+            for (const item of [...this.blocks, ...this.melds]) item.tiles.forEach(t => t.clear());
+        }
+        this.faces?.setSpecialTiles(atlas);
+        this.lastFlowerSkinSession = '';
+    }
+    setEquippedBlessing(equippedBlessing: EquippedBlessingSkin): void {
+        if (this.equippedBlessing === equippedBlessing) return;
+        this.equippedBlessing = equippedBlessing;
+        this.lastFlowerSkinSession = '';
+    }
+    currentFlowerSkin(): FlowerSkinSet {
+        return this.faces?.getFlowerSkin() ?? 'flowers';
+    }
     async loadArt(): Promise<void> {
         // 中文注释：皮肤由场景/Prefab序列化引用持有，无运行时切图或另一套底部。
     }
@@ -311,7 +329,7 @@ export class SkyWhiteGameView {
     render(snapshot: GameSnapshot, _lastTouchMs: number | null): void {
         if (this.faces && snapshot.sessionId !== this.lastFlowerSkinSession) {
             this.lastFlowerSkinSession = snapshot.sessionId;
-            this.faces.setFlowerSkin(resolveFlowerSkin(snapshot.generation?.tileCount ?? snapshot.audit.totalTileCount, snapshot.generation?.seed ?? 0));
+            this.faces.setFlowerSkin(resolveFlowerSkin(snapshot.generation?.tileCount ?? snapshot.audit.totalTileCount, snapshot.generation?.seed ?? 0, this.equippedBlessing));
         }
         const mode = snapshot.mode;
         this.arenaMode = mode === 'arena';

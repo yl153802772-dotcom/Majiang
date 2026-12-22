@@ -6,8 +6,9 @@ import { WORLD_CLOUD_ENV_ID, callWechatCloud } from './WechatCloudClient';
 export { WORLD_CLOUD_ENV_ID };
 /** 中文注释：普通局榜单协议上限；开放数据域和云函数独立运行，须同步为 840 秒。 */
 export const NORMAL_LEADERBOARD_MAX_SECONDS = 840;
-export interface WorldEntry { readonly rank:number; readonly level:number; readonly seconds:number; readonly name:string; readonly avatarUrl?:string; readonly self?:boolean; }
+export interface WorldEntry { readonly rank:number; readonly level:number; readonly seconds:number; readonly name:string; readonly avatarUrl?:string; readonly self?:boolean; readonly avatarFrame?:string; readonly rankBanner?:string; }
 export interface WorldBoard { readonly entries:readonly WorldEntry[]; readonly self:WorldEntry|null; }
+export interface CloudCosmeticsPayload { readonly equipped:Record<string,string>; readonly owned:readonly string[]; }
 export interface PlayerProfile { readonly nickname:string; readonly avatarUrl:string; }
 export type ProfileConsentResult = { readonly status:'accepted'; readonly profile:PlayerProfile } | { readonly status:'denied'|'unsupported'|'failed'; readonly error?:unknown };
 const isWechatAvatar=(url:string):boolean=>/^https:\/\/(?:[a-z0-9-]+\.)*qlogo\.cn\//i.test(url)&&url.length<=512;
@@ -34,6 +35,20 @@ export function loadWorldBoard():Promise<WorldBoard>{return call({action:'list'}
     if(!Array.isArray(result.entries))throw Error('榜单数据格式错误');
     return {entries:result.entries,self:result.self??null};
 });}
+export function loadCloudCosmetics():Promise<CloudCosmeticsPayload|null>{
+    if(sys.platform!==sys.Platform.WECHAT_GAME)return Promise.resolve(null);
+    return call({action:'cosmetics-read'}).then(value=>{
+        const result=value as {cosmetics?:CloudCosmeticsPayload};
+        return result.cosmetics??null;
+    });
+}
+export function saveCloudCosmetics(cosmetics:CloudCosmeticsPayload):Promise<CloudCosmeticsPayload|null>{
+    if(sys.platform!==sys.Platform.WECHAT_GAME)return Promise.resolve(null);
+    return call({action:'cosmetics-save',cosmetics}).then(value=>{
+        const result=value as {cosmetics?:CloudCosmeticsPayload};
+        return result.cosmetics??null;
+    });
+}
 export function submitWorldWin(level:number,seconds:number):Promise<void>{
     if(!Number.isSafeInteger(level)||level<1||!Number.isFinite(seconds)||seconds<0||seconds>NORMAL_LEADERBOARD_MAX_SECONDS)return Promise.reject(Error('无效通关成绩'));
     // 中文注释：局内时钟记录毫秒，榜单按整秒比较；向上取整防止不足一秒被算作零秒。

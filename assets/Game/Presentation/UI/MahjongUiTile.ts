@@ -39,12 +39,20 @@ export class HudTileFaces {
         this.completeAtlas=atlas;
     }
     bindSpecialTiles(atlas: SpriteAtlas): void {
+        this.setSpecialTiles(atlas);
+    }
+    /** 动态切换或清空远程特色牌图集（离桌释放显存时传 null，避免悬挂引用）。 */
+    setSpecialTiles(atlas: SpriteAtlas | null): void {
         if (this.specialTiles === atlas) return;
         this.scope.assertActive();
-        if (this.specialTiles) throw new Error('HUD special tile atlas already bound');
-        atlas.addRef();
-        this.scope.add(() => atlas.decRef());
-        this.specialTiles = atlas;
+        if (this.specialTiles) {
+            this.specialTiles.decRef();
+            this.specialTiles = undefined;
+        }
+        if (atlas) {
+            atlas.addRef();
+            this.specialTiles = atlas;
+        }
     }
     setFlowerSkin(skin: FlowerSkinSet): void {
         this.flowerSkin = skin;
@@ -78,7 +86,14 @@ export class HudTileFaces {
         const name = size + '_' + artId;
         return this.completeAtlas.getSpriteFrame(name) ?? this.completeAtlas.getSpriteFrame(name + '.png') ?? null;
     }
-    dispose(): void { this.frames.clear(); this.scope.dispose(); }
+    dispose(): void {
+        if (this.specialTiles) {
+            this.specialTiles.decRef();
+            this.specialTiles = undefined;
+        }
+        this.frames.clear();
+        this.scope.dispose();
+    }
 }
 
 /** 中文注释：真正可编辑的原生UI牌：Graphics牌身和独立牌面Sprite，无摄像机/截图。 */

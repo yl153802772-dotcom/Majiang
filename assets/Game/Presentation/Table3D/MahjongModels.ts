@@ -3,7 +3,9 @@ import { ResManager } from '../../../Framework/Core/ResManager';
 import { SubpackageLoader } from '../../../Framework/Core/Platform/SubpackageLoader';
 import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
 import { cardKey, isZodiacSheep, RANKS, NUMBERED_SUITS, ALL_CARDS, SPECIAL_CARDS } from '../../Domain/CardTypes';
-import type { Card } from '../../Domain/CardTypes';
+import type { Card, Suit } from '../../Domain/CardTypes';
+import { specialTileFrameId } from '../../Domain/SpecialTileSkin';
+import type { FlowerSkinSet } from '../../Domain/SpecialTileSkin';
 import { JOINED_FACE_OFFSET } from '../../Domain/MahjongGeometry';
 import { COLORS } from '../../Config/PresentationConfig';
 import { MAHJONG_MODEL, MAHJONG_FACE_BOUNDS, MAHJONG_ALL_RECTS, neutralFrontUV } from './MahjongVisualLayout';
@@ -132,6 +134,16 @@ export class MahjongModels {
     readonly blankFrontMesh:Mesh|null=null;
     private uniformFaceMaterial:Material|null=null;
     private instancedFaces?: {mesh: Mesh; material: Material};
+    private specialInstancedMaterial: Material | null = null;
+    private specialAtlas: SpriteAtlas | null = null;
+    private specialFlowerSkin: FlowerSkinSet = 'flowers';
+    private readonly specialFaceBindings = new Set<{ renderer: MeshRenderer; key: string }>();
+    private backDecalMesh: Mesh | null = null;
+    private joinedBackDecalMesh: Mesh | null = null;
+    private backPatternMaterial: Material | null = null;
+    private defaultPaletteTexture: Texture2D | null = null;
+    private hasBackPattern = false;
+    private readonly backDecalRenderers = new Set<MeshRenderer>();
     readonly shadowMesh:Mesh;
     readonly shadowMaterial:Material;
     readonly normalMaterial: Material;
@@ -163,6 +175,8 @@ export class MahjongModels {
             this.sourceMesh = this.trackMesh(mesh, false);
             // 中文注释：单牌和联牌共用瓷质牌壳，圆角反射主光，透明牌字独立保色。
             this.normalMaterial = this.trackMaterial(new Material());this.normalMaterial.copy(material,{defines:{USE_INSTANCING:true,USE_PBR_MAP:false,USE_EMISSIVE_MAP:false}});
+            const initialPalette = material.getProperty('mainTexture');
+            this.defaultPaletteTexture = initialPalette instanceof Texture2D ? initialPalette : null;
             this.normalMaterial.setProperty('albedoScale',new Vec3(1,1,1));
             this.normalMaterial.setProperty('emissive',new Color(0,0,0,255));
             this.normalMaterial.setProperty('metallic',0);
@@ -182,7 +196,13 @@ export class MahjongModels {
             this.neutralMesh = art.variants ? this.trackMesh(art.white.data.getComponentInChildren(MeshRenderer)!.mesh!,false) : this.trackMesh(utils.MeshUtils.createMesh({ positions: Array.from(positions), normals: Array.from(normals),
                 uvs: neutralFrontUV(uv), indices: Array.from(indices) }));
             if(art.variants){
-                this.uniformBodyMesh = this.paletteShell(art.lowShell ?? mesh);
+                const shellSource = art.lowShell ?? mesh;
+                this.uniformBodyMesh = this.paletteShell(shellSource);
+                this.backDecalMesh = this.buildBackDecalMesh(shellSource);
+                if (this.backDecalMesh) {
+                    this.backPatternMaterial = this.trackMaterial(new Material());
+                    this.backPatternMaterial.copy(this.normalMaterial);
+                }
                 this.blankFrontMesh=this.splitSurface(this.neutralMesh,true);
                 this.uniformFaceMaterial=this.trackMaterial(new Material());
                 this.uniformFaceMaterial.initialize({effectName:'builtin-unlit',defines:{USE_TEXTURE:true,USE_ALPHA_TEST:true,USE_INSTANCING:true}});
@@ -196,6 +216,11 @@ export class MahjongModels {
                     sharedMaterial.setProperty('mainTexture',art.glyphTexture);
                     sharedMaterial.setProperty('atlasSize',new Vec2(art.glyphTexture.width,art.glyphTexture.height));
                     this.instancedFaces={mesh:sharedMesh,material:sharedMaterial};
+                    this.specialInstancedMaterial=this.trackMaterial(new Material());
+                    this.specialInstancedMaterial.initialize({effectAsset:art.faceInstancingEffect,defines:{USE_INSTANCING:true}});
+                    this.specialInstancedMaterial.setProperty('mainTexture',art.glyphTexture);
+                    this.specialInstancedMaterial.setProperty('atlasSize',new Vec2(art.glyphTexture.width,art.glyphTexture.height));
+                    if(art.specialTiles)this.setSpecialTiles(art.specialTiles,'flowers');
                 }
             }
             this.glyphMesh = this.trackMesh(utils.MeshUtils.createMesh(primitives.quad()));
@@ -252,6 +277,34 @@ export class MahjongModels {
         for(let i=0;i<p.length;i+=3)uv.push(p[i+1]<.003?.75:.25,.5);
         return this.trackMesh(utils.MeshUtils.createMesh({positions:p,normals:n,uvs:uv,indices}));
     }
+    /** 单独提取平整牌背面三角，生成归一化 [0,1]×[0,1] UV 以承载 256×256 纹样牌背（不染脏正面象牙白）。 */
+    private buildBackDecalMesh(mesh:Mesh):Mesh|null {
+        const rawPos=mesh.readAttribute(0,gfx.AttributeName.ATTR_POSITION);
+        const rawNorm=mesh.readAttribute(0,gfx.AttributeName.ATTR_NORMAL);
+        const rawIdx=mesh.readIndices(0);
+        if(!rawPos||!rawNorm||!rawIdx)return null;
+        const positions=Array.from(rawPos),normals=Array.from(rawNorm),selected:number[]=[];
+        let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
+        for(let i=0;i<rawIdx.length;i+=3){
+            const a=rawIdx[i],b=rawIdx[i+1],c=rawIdx[i+2];
+            if(positions[a*3+1]<.003&&positions[b*3+1]<.003&&positions[c*3+1]<.003){
+                selected.push(a,b,c);
+                for(const v of [a,b,c]){
+                    const x=positions[v*3],z=positions[v*3+2];
+                    if(x<minX)minX=x;if(x>maxX)maxX=x;if(z<minZ)minZ=z;if(z>maxZ)maxZ=z;
+                }
+            }
+        }
+        if(!selected.length||!(maxX>minX)||!(maxZ>minZ))return null;
+        const spanX=maxX-minX,spanZ=maxZ-minZ,uvs:number[]=[];
+        for(let i=0;i<positions.length;i+=3){
+            const u=Math.max(0,Math.min(1,(positions[i]-minX)/spanX));
+            const v=Math.max(0,Math.min(1,(positions[i+2]-minZ)/spanZ));
+            uvs.push(u,v);
+            if(positions[i+1]<.003)positions[i+1]-=.00003;
+        }
+        return this.trackMesh(utils.MeshUtils.createMesh({positions,normals,uvs,indices:selected}));
+    }
     /** 换肤模型的几何若有区别，继续使用各牌原有网格。 */
     private hasCommonFaceGeometry(mesh:Mesh):boolean {
         const referencePositions=mesh.readAttribute(0,gfx.AttributeName.ATTR_POSITION);
@@ -294,6 +347,38 @@ export class MahjongModels {
         return this.art.glyphRects?.get('hua:1') ?? MAHJONG_ALL_RECTS['hua:1'];
     }
 
+    private parseSpecialCard(key: string): Card | null {
+        const sep = key.indexOf(':');
+        if (sep <= 0) return null;
+        const suit = key.slice(0, sep) as Suit;
+        if (suit !== 'hua' && suit !== 'zodiac') return null;
+        const rank = Number(key.slice(sep + 1));
+        return Number.isSafeInteger(rank) ? { suit, rank } : null;
+    }
+
+    private resolveSpecialRect(key: string): MahjongFaceRect | null {
+        if (!this.specialAtlas || !this.specialInstancedMaterial) return null;
+        const card = this.parseSpecialCard(key);
+        if (!card) return null;
+        const frameName = specialTileFrameId(card, this.specialFlowerSkin);
+        if (!frameName) return null;
+        const frame = this.specialAtlas.getSpriteFrame(frameName) ?? this.specialAtlas.getSpriteFrame(frameName + '.png');
+        if (!frame || !(frame.texture instanceof Texture2D)) return null;
+        return { x: frame.rect.x, y: frame.rect.y, w: frame.rect.width, h: frame.rect.height };
+    }
+
+    private applyInstancedFace(face: MahjongFaceAtlasRenderer, key: string): void {
+        const specialRect = this.resolveSpecialRect(key);
+        if (specialRect && this.specialInstancedMaterial) {
+            face.setSharedMaterial(this.specialInstancedMaterial, 0);
+            face.setAtlasRect(specialRect.x, specialRect.y, specialRect.w, specialRect.h);
+            return;
+        }
+        face.setSharedMaterial(this.instancedFaces!.material, 0);
+        const rect = this.resolveFaceRect(key);
+        face.setAtlasRect(rect.x, rect.y, rect.w, rect.h);
+    }
+
     bodyMaterialFor(cards: readonly Card[]): Material {
         return cards.some(isZodiacSheep) ? this.zodiacBodyMaterial : this.normalMaterial;
     }
@@ -316,14 +401,75 @@ export class MahjongModels {
         const instance=batch?node.addComponent(MahjongFaceAtlasRenderer):null;
         const face=instance??node.addComponent(MeshRenderer);
         face.mesh=batch?.mesh??faceMesh;
-        face.setSharedMaterial(batch?.material??this.uniformFaceMaterial!,0);
         face.shadowCastingMode=MeshRenderer.ShadowCastingMode.OFF;
         face.receiveShadow=MeshRenderer.ShadowReceivingMode.OFF;
         if(instance){
-            const rect=this.resolveFaceRect(key);
-            instance.setAtlasRect(rect.x,rect.y,rect.w,rect.h);
+            this.applyInstancedFace(instance,key);
+            if(key.startsWith('hua:')||key.startsWith('zodiac:')){
+                this.specialFaceBindings.add({renderer:instance,key});
+            }
+        }else{
+            face.setSharedMaterial(this.uniformFaceMaterial!,0);
         }
         return face;
+    }
+
+    private attachBackDecal(model: Node, joined: boolean): void {
+        const mesh = joined ? this.joinedBackDecalMesh : this.backDecalMesh;
+        if (!mesh || !this.backPatternMaterial) return;
+        const backNode = new Node('TileBackDecal');
+        model.addChild(backNode);
+        const renderer = backNode.addComponent(MeshRenderer);
+        renderer.mesh = mesh;
+        renderer.setSharedMaterial(this.backPatternMaterial, 0);
+        renderer.shadowCastingMode = MeshRenderer.ShadowCastingMode.OFF;
+        renderer.receiveShadow = MeshRenderer.ShadowReceivingMode.OFF;
+        renderer.enabled = this.hasBackPattern;
+        this.backDecalRenderers.add(renderer);
+    }
+
+    /** 动态切换 3D 牌背纹样与色板（保留 GPU Instancing）；传 null 时恢复内置色板并解绑远程纹理引用。 */
+    setTileBackSkin(patternTexture: Texture2D | null, paletteTexture: Texture2D | null): void {
+        const palette = paletteTexture ?? this.defaultPaletteTexture;
+        if (palette) {
+            this.normalMaterial.setProperty('mainTexture', palette);
+            this.dimMaterial.setProperty('mainTexture', palette);
+        }
+        this.hasBackPattern = !!patternTexture && !!this.backPatternMaterial;
+        if (this.backPatternMaterial) {
+            const tex = patternTexture ?? this.defaultPaletteTexture;
+            if (tex) this.backPatternMaterial.setProperty('mainTexture', tex);
+        }
+        for (const renderer of Array.from(this.backDecalRenderers)) {
+            if (!isValid(renderer, true) || !isValid(renderer.node, true)) {
+                this.backDecalRenderers.delete(renderer);
+                continue;
+            }
+            renderer.enabled = this.hasBackPattern;
+        }
+    }
+
+    /** 动态绑定/解绑远程 special_tiles_v1 图集与花牌主题皮肤；传 null 时安全回退至 legacy_faces 并释放引用。 */
+    setSpecialTiles(atlas: SpriteAtlas | null, flowerSkin: FlowerSkinSet): void {
+        this.specialAtlas = atlas;
+        this.specialFlowerSkin = flowerSkin;
+        if (this.specialInstancedMaterial) {
+            const sampleFrame = atlas?.getSpriteFrames().find(f => !!f && f.texture instanceof Texture2D);
+            const texture = sampleFrame?.texture instanceof Texture2D ? sampleFrame.texture : this.art.glyphTexture;
+            if (texture) {
+                this.specialInstancedMaterial.setProperty('mainTexture', texture);
+                this.specialInstancedMaterial.setProperty('atlasSize', new Vec2(texture.width, texture.height));
+            }
+        }
+        for (const binding of Array.from(this.specialFaceBindings)) {
+            if (!isValid(binding.renderer, true) || !isValid(binding.renderer.node, true)) {
+                this.specialFaceBindings.delete(binding);
+                continue;
+            }
+            if (binding.renderer instanceof MahjongFaceAtlasRenderer) {
+                this.applyInstancedFace(binding.renderer, binding.key);
+            }
+        }
     }
 
     private trackMesh(mesh: Mesh, owned = true): Mesh {
@@ -347,10 +493,15 @@ export class MahjongModels {
     }
     createJoined(parent:Node,cards:readonly Card[]){
         if(!this.uniformBodyMesh||!this.blankFrontMesh||!this.uniformFaceMaterial||cards.length!==2)throw Error('Joined model needs V2 faces');
-        if(!this.joinedBody){this.joinedBody=this.widen(this.uniformBodyMesh);this.joinedBlank=this.widen(this.blankFrontMesh);}
+        if(!this.joinedBody){
+            this.joinedBody=this.widen(this.uniformBodyMesh);
+            this.joinedBlank=this.widen(this.blankFrontMesh);
+            if(this.backDecalMesh)this.joinedBackDecalMesh=this.widen(this.backDecalMesh);
+        }
         const root=new Node('JoinedMahjong');parent.addChild(root);root.setRotationFromEuler(90,0,0);
         const model=new Node('ContinuousShell');root.addChild(model);model.setPosition(0,-MAHJONG_MODEL.thickness/2,0);
         const body=model.addComponent(MeshRenderer);body.mesh=this.joinedBody;body.setSharedMaterial(this.bodyMaterialFor(cards),0);
+        this.attachBackDecal(model,true);
         const faceBodies=cards.map((card,i)=>{
             const key=cardKey(card);
             const node=new Node('JoinedFace'+i);
@@ -396,6 +547,7 @@ export class MahjongModels {
             model.addChild(front);
             faceBody=this.createFaceRenderer(front,cardKey(card),faceMesh);
         }
+        if(this.uniformBodyMesh)this.attachBackDecal(model,false);
         body.setSharedMaterial(this.bodyMaterialFor([card]), 0);
         if (!this.art.variants && !isNine) {
             const fallbackKey = this.faceMaterials.has(cardKey(card)) ? cardKey(card) : 'hua:1';
@@ -422,9 +574,7 @@ export class MahjongModels {
     }
     updateFaceKey(faceBody: MeshRenderer | undefined, key: string): boolean {
         if (!(faceBody instanceof MahjongFaceAtlasRenderer)) return false;
-        const rect = this.art.glyphRects?.get(key) ?? MAHJONG_ALL_RECTS[key];
-        if (!rect) return false;
-        faceBody.setAtlasRect(rect.x, rect.y, rect.w, rect.h);
+        this.applyInstancedFace(faceBody, key);
         return true;
     }
     highlight(kind: string): Material { return this.edges.get(kind) ?? this.edgeMaterial; }
