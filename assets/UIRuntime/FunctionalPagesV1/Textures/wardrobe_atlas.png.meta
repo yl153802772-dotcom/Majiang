@@ -1,0 +1,46 @@
+{
+  "ver": "1.0.27",
+  "importer": "image",
+  "imported": true,
+  "uuid": "27f14bd4-08c5-43ec-b4ce-daed5d5efdaa",
+  "files": [
+    ".json",
+    ".png"
+  ],
+  "subMetas": {
+    "6c48a": {
+      "importer": "texture",
+      "uuid": "27f14bd4-08c5-43ec-b4ce-daed5d5efdaa@6c48a",
+      "displayName": "wardrobe_atlas",
+      "id": "6c48a",
+      "name": "texture",
+      "ver": "1.0.22",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {},
+      "userData": {
+        "wrapModeS": "clamp-to-edge",
+        "wrapModeT": "clamp-to-edge",
+        "minfilter": "linear",
+        "magfilter": "linear",
+        "mipfilter": "none",
+        "anisotropy": 0,
+        "isUuid": true,
+        "imageUuidOrDatabaseUri": "27f14bd4-08c5-43ec-b4ce-daed5d5efdaa",
+        "visible": false
+      }
+    }
+  },
+  "userData": {
+    "type": "texture",
+    "fixAlphaTransparencyArtifacts": false,
+    "hasAlpha": true,
+    "redirect": "27f14bd4-08c5-43ec-b4ce-daed5d5efdaa@6c48a",
+    "compressSettings": {
+      "useCompressTexture": true,
+      "presetId": "wechat-astc-6x6-rgba"
+    }
+  }
+}

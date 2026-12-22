@@ -7,8 +7,9 @@
  * - 关闭弹窗时调用 CosmeticsLoader.releaseUiCosmetics() 释放所有衣橱与图集显存。
  */
 
-import { BlockInputEvents, Color, Graphics, Label, Node, Sprite, SpriteFrame, UITransform, isValid } from 'cc';
+import { BlockInputEvents, Color, Graphics, Label, Node, Prefab, Sprite, SpriteFrame, UITransform, instantiate, isValid } from 'cc';
 import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
+import { ResManager } from '../../../Framework/Core/ResManager';
 import { CosmeticsLoader } from '../CosmeticsLoader';
 import {
     COSMETIC_SLOTS,
@@ -42,16 +43,23 @@ const MODAL_H = 890;
 export class CosmeticsModal {
     private readonly scope: LifecycleScope;
     private readonly root: Node;
-    private readonly tabNodes = new Map<CosmeticSlot, { node: Node; bg: Graphics; label: Label }>();
-    private readonly previewSprite: Sprite;
-    private readonly previewFallback: Label;
-    private readonly previewTitle: Label;
-    private readonly previewStatus: Label;
-    private readonly previewHint: Label;
-    private readonly gridRoot: Node;
-    private readonly actionNode: Node;
+    private readonly resourceScope: LifecycleScope;
+    private readonly fallbackRoot: Node;
+    private readonly tabNodes = new Map<CosmeticSlot, { node: Node; bg?: Graphics; activeArt?: Node; label: Label }>();
+    private previewSprite: Sprite;
+    private previewFallback: Label;
+    private previewTitle: Label;
+    private previewStatus: Label;
+    private previewHint: Label;
+    private gridRoot: Node;
+    private actionNode: Node;
     private readonly actionBg: Graphics;
-    private readonly actionLabel: Label;
+    private actionLabel: Label;
+    private actionSprite: Sprite | null = null;
+    private playIcon: Node | null = null;
+    private readonly itemBackgrounds: Sprite[] = [];
+    private readonly styles = new Map<string, SpriteFrame>();
+    private prefabMode = false;
 
     private activeSlot: CosmeticSlot = 'tileBack';
     private selectedId = '';
@@ -62,16 +70,20 @@ export class CosmeticsModal {
 
     constructor(parent: Node, parentScope: LifecycleScope, private readonly host: CosmeticsModalHost) {
         this.scope = parentScope.child();
-        const root = this.root = createUiNode(parent, 'CosmeticsModal', MODAL_W, MODAL_H);
-        this.scope.add(() => this.cleanup());
+        // 资源作用域先注册，清理回调最后注册：先解绑/销毁节点，后归还预制体资源。
+        this.resourceScope = this.scope.child();
+        this.root = createUiNode(parent, 'CosmeticsModal', MODAL_W, MODAL_H);
 
         // 全屏点击阻挡层（命名 ModalBlocker，自动跟随 FunctionalPages.resize() 适配屏幕尺寸）
-        const blocker = createUiNode(root, 'ModalBlocker', 1440, 2560);
+        const blocker = createUiNode(this.root, 'ModalBlocker', 1440, 2560);
         blocker.addComponent(BlockInputEvents);
         const shade = blocker.addComponent(Graphics);
         shade.fillColor = new Color(12, 32, 60, 175);
         shade.rect(-720, -1280, 1440, 2560);
         shade.fill();
+
+        const root = this.fallbackRoot = createUiNode(this.root, 'ProceduralFallback', MODAL_W, MODAL_H);
+        root.active = false;
 
         const panel = createGraphicsNode(root, 'Card', MODAL_W, MODAL_H);
         drawPanel(panel, MODAL_W, MODAL_H, '#F6FBFF', '#6AADEB', 30);
@@ -158,8 +170,107 @@ export class CosmeticsModal {
         // 注册显存释放前解绑钩子，确保无悬空 SpriteFrame 引用
         this.scope.add(CosmeticsLoader.Instance.onBeforeReleasePreview(() => this.detachPreview()));
         this.scope.add(CosmeticsLoader.Instance.onBeforeReleaseUi(() => this.detachPreview()));
+        this.scope.add(() => this.cleanup());
+        const loading = createLabelNode(this.root, 'Loading', '正在打开装扮…', 24, hexColor('#FFFFFF'), 400, 60);
+        loading.cacheMode = Label.CacheMode.NONE;
+        void this.loadPrefab(loading.node);
+    }
 
+    private async loadPrefab(loading: Node): Promise<void> {
+        let candidate: Node | null = null;
+        try {
+            const handle = await ResManager.Instance.acquire('Prefabs/Pages/CosmeticsPage', Prefab, {
+                bundle: 'game-home', scope: this.resourceScope, timeoutMs: 10000, evictWhenUnused: true,
+            });
+            if (!this.scope.isActive || this.disposed) return;
+            candidate = instantiate(handle.value);
+            const content = candidate.getChildByName('Content');
+            const requireNode = (p: string): Node => {
+                const n = content?.getChildByPath(p);
+                if (!n) throw new Error('Missing wardrobe node: Content/' + p);
+                return n;
+            };
+            const requireLabel = (p: string): Label => {
+                const label = requireNode(p).getComponent(Label);
+                if (!label) throw new Error('Missing wardrobe Label: ' + p);
+                return label;
+            };
+            const sprite = requireNode('PreviewCard/PreviewBox/PreviewImage').getComponent(Sprite);
+            const action = requireNode('Art/ActionBackground').getComponent(Sprite);
+            const prefabBlocker = candidate.getChildByName('ModalBlocker');
+            if (!sprite || sprite.spriteFrame || !action || !prefabBlocker?.getComponent(BlockInputEvents)) {
+                throw new Error('Invalid wardrobe prefab preview/blocker');
+            }
+            const labels = {
+                title: requireLabel('PreviewCard/PreviewTitle'), status: requireLabel('PreviewCard/PreviewStatus'),
+                hint: requireLabel('PreviewCard/PreviewHint'), fallback: requireLabel('PreviewCard/PreviewBox/PreviewFallback'),
+                action: requireLabel('ActionButton/Label'),
+            };
+            requireLabel('Title');
+            const grid = requireNode('ItemGrid');
+            const size = grid.getComponent(UITransform)?.contentSize;
+            if (size?.width !== 576 || size.height !== 316) throw new Error('Wardrobe grid must be 576x316');
+            const tabs = COSMETIC_SLOTS.map(slot => ({ slot, node: requireNode('Tabs/Tab_' + slot),
+                label: requireLabel('Tabs/Tab_' + slot + '/Label'), art: requireNode('Art/ActiveTab_' + slot) }));
+            const backgrounds = Array.from({ length: 6 }, (_, i) => {
+                const bg = requireNode('Art/ItemBackgrounds/Item_' + i).getComponent(Sprite);
+                if (!bg) throw new Error('Missing wardrobe item background');
+                return bg;
+            });
+            const styleNames = ['wardrobe_item_normal', 'wardrobe_item_selected', 'wardrobe_item_equipped',
+                'wardrobe_btn_gold', 'wardrobe_btn_blue', 'wardrobe_btn_disabled'];
+            const palette = styleNames.map(name => {
+                const frame = requireNode('StyleResources/' + name).getComponent(Sprite)?.spriteFrame;
+                if (!frame) throw new Error('Missing wardrobe style: ' + name);
+                frame.packable = false;
+                return { name, frame };
+            });
+            const close = requireNode('BtnClose'), actionNode = requireNode('ActionButton');
+            const playIcon = requireNode('Art/PlayIcon');
+
+            this.root.addChild(candidate);
+            candidate.setPosition(0, 0, 0);
+            // 维持 FunctionalPages.resize 的顶层 ModalBlocker 约定，包括异步加载期间的屏幕变化。
+            const oldBlocker = this.root.getChildByName('ModalBlocker')!;
+            const oldSize = oldBlocker.getComponent(UITransform)!.contentSize;
+            prefabBlocker.setParent(this.root);
+            prefabBlocker.setPosition(oldBlocker.position);
+            prefabBlocker.getComponent(UITransform)!.setContentSize(oldSize.width, oldSize.height);
+            prefabBlocker.setSiblingIndex(0);
+            oldBlocker.removeFromParent(); oldBlocker.destroy();
+
+            this.previewSprite = sprite; sprite.sizeMode = Sprite.SizeMode.CUSTOM; sprite.trim = false;
+            this.previewTitle = labels.title; this.previewStatus = labels.status; this.previewHint = labels.hint;
+            this.previewFallback = labels.fallback; this.actionLabel = labels.action; this.actionNode = actionNode;
+            this.actionSprite = action; this.playIcon = playIcon; this.gridRoot = grid;
+            this.itemBackgrounds.push(...backgrounds);
+            palette.forEach(p => this.styles.set(p.name, p.frame));
+            this.tabNodes.clear();
+            tabs.forEach(({ slot, node, label, art }) => {
+                this.tabNodes.set(slot, { node, label, activeArt: art });
+                node.on(Node.EventType.TOUCH_END, () => { if (!this.busy && this.activeSlot !== slot) this.selectSlot(slot); });
+            });
+            close.on(Node.EventType.TOUCH_END, () => { if (!this.busy) this.host.onClose(); });
+            actionNode.on(Node.EventType.TOUCH_END, () => { void this.handlePrimaryAction(); });
+            for (const label of candidate.getComponentsInChildren(Label)) label.cacheMode = Label.CacheMode.NONE;
+            this.prefabMode = true;
+            this.fallbackRoot.removeFromParent(); this.fallbackRoot.destroy();
+            candidate = null;
+        } catch (error) {
+            if (candidate && isValid(candidate, true)) { candidate.removeFromParent(); candidate.destroy(); }
+            if (!this.scope.isActive || this.disposed) return;
+            console.warn('[Cosmetics] prefab unavailable, using procedural fallback', error);
+            this.resourceScope.dispose();
+            this.fallbackRoot.active = true;
+        }
+        if (!this.scope.isActive || this.disposed) return;
+        if (isValid(loading, true)) { loading.removeFromParent(); loading.destroy(); }
         this.selectSlot('tileBack');
+    }
+
+    private paintAction(fill: string, stroke: string, style: 'gold' | 'blue' | 'disabled'): void {
+        if (this.actionSprite) this.actionSprite.spriteFrame = this.styles.get('wardrobe_btn_' + style)!;
+        else drawPanel(this.actionBg, 420, 74, fill, stroke, 24);
     }
 
     private detachPreview(): void {
@@ -202,7 +313,8 @@ export class CosmeticsModal {
             const tab = this.tabNodes.get(slot);
             if (!tab) continue;
             const active = slot === this.activeSlot;
-            drawPanel(tab.bg, 112, 48, active ? '#4EA8F0' : '#E3F2FF', active ? '#257EC8' : '#A9D2F2', 16);
+            if (tab.activeArt) tab.activeArt.active = active;
+            else if (tab.bg) drawPanel(tab.bg, 112, 48, active ? '#4EA8F0' : '#E3F2FF', active ? '#257EC8' : '#A9D2F2', 16);
             tab.label.color = hexColor(active ? '#FFFFFF' : '#1E4C7C');
         }
 
@@ -215,6 +327,7 @@ export class CosmeticsModal {
         const cardH = 88;
         const gapX = 16;
         const gapY = 14;
+        this.itemBackgrounds.forEach((bg, i) => { bg.node.active = i < items.length; });
 
         items.forEach((item, index) => {
             const col = index % 2;
@@ -229,17 +342,17 @@ export class CosmeticsModal {
 
             const card = createUiNode(this.gridRoot, 'Item_' + item.id, cardW, cardH);
             card.setPosition(x, y, 0);
-            drawPanel(
-                card.addComponent(Graphics),
-                cardW,
-                cardH,
-                selected ? '#FFF5D6' : '#FFFFFF',
-                selected ? '#E0AA3E' : (isEffective ? '#4EA8F0' : '#B8D9F2'),
-                18,
-            );
+            if (this.prefabMode) {
+                const style = selected ? 'selected' : isEffective ? 'equipped' : 'normal';
+                this.itemBackgrounds[index].spriteFrame = this.styles.get('wardrobe_item_' + style)!;
+            } else {
+                drawPanel(card.addComponent(Graphics), cardW, cardH, selected ? '#FFF5D6' : '#FFFFFF',
+                    selected ? '#E0AA3E' : (isEffective ? '#4EA8F0' : '#B8D9F2'), 18);
+            }
 
             const nameLabel = createLabelNode(card, 'Name', item.name, 23, hexColor('#173C6A'), 246, 36);
             nameLabel.isBold = true;
+            nameLabel.cacheMode = Label.CacheMode.NONE;
             nameLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
             nameLabel.node.setPosition(0, 16, 0);
 
@@ -259,6 +372,7 @@ export class CosmeticsModal {
                         : '#6B86A3';
             const tagLabel = createLabelNode(card, 'Tag', tagText, 19, hexColor(tagColor), 246, 30);
             tagLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
+            tagLabel.cacheMode = Label.CacheMode.NONE;
             tagLabel.node.setPosition(0, -18, 0);
 
             card.on(Node.EventType.TOUCH_END, () => {
@@ -282,27 +396,28 @@ export class CosmeticsModal {
                     ? '状态：已解锁（可随时装备）'
                     : '状态：未解锁（可看视频免费试用 3 局）';
         this.previewHint.string = `解锁条件：${def.unlockHint}`;
+        if (this.playIcon) this.playIcon.active = !this.busy && !isTrial && !unlocked;
 
         if (this.busy) {
-            drawPanel(this.actionBg, 420, 74, '#D5E5F4', '#9EBBD6', 24);
+            this.paintAction('#D5E5F4', '#9EBBD6', 'disabled');
             this.actionLabel.string = '正在处理…';
             this.actionLabel.color = hexColor('#496B8E');
         } else if (isTrial) {
-            drawPanel(this.actionBg, 420, 74, '#FFF2CC', '#DFB14B', 24);
+            this.paintAction('#FFF2CC', '#DFB14B', 'disabled');
             this.actionLabel.string = `试用生效中（剩 ${trial!.remainingRounds} 局）`;
             this.actionLabel.color = hexColor('#8B5610');
         } else if (isEffective && unlocked) {
-            drawPanel(this.actionBg, 420, 74, '#DCEAF7', '#A5C7E4', 24);
+            this.paintAction('#DCEAF7', '#A5C7E4', 'disabled');
             this.actionLabel.string = '当前已装备';
             this.actionLabel.color = hexColor('#466A8E');
         } else if (unlocked) {
-            drawPanel(this.actionBg, 420, 74, '#4CA9F2', '#1F7BC8', 24);
+            this.paintAction('#4CA9F2', '#1F7BC8', 'blue');
             this.actionLabel.string = '装备此装扮';
             this.actionLabel.color = hexColor('#FFFFFF');
         } else {
-            drawPanel(this.actionBg, 420, 74, '#F7C957', '#D99923', 24);
-            this.actionLabel.string = `▶ 看视频免费试用 ${COSMETIC_TRIAL_ROUNDS} 局`;
-            this.actionLabel.color = hexColor('#5B3706');
+            this.paintAction('#F7C957', '#D99923', 'gold');
+            this.actionLabel.string = `${this.prefabMode ? '' : '▶ '}看视频免费试用 ${COSMETIC_TRIAL_ROUNDS} 局`;
+            this.actionLabel.color = hexColor(this.prefabMode ? '#FFFFFF' : '#5B3706');
         }
     }
 
@@ -396,10 +511,13 @@ export class CosmeticsModal {
         this.detachPreview();
         CosmeticsLoader.Instance.releaseUiCosmetics();
         if (isValid(this.root, true)) {
+            for (const sprite of this.root.getComponentsInChildren(Sprite)) sprite.spriteFrame = null;
             this.root.active = false;
             this.root.removeFromParent();
             this.root.destroy();
         }
+        this.styles.clear();
+        this.itemBackgrounds.length = 0;
     }
 
     dispose(): void {

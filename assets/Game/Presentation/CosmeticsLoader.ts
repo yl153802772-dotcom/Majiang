@@ -40,7 +40,9 @@ async function safeLoad<T extends Texture2D | SpriteFrame | SpriteAtlas>(
     type: new () => T,
 ): Promise<T | null> {
     try {
-        return await ResManager.Instance.loadInScope(scope, path, type, COSMETICS_BUNDLE);
+        return (await ResManager.Instance.acquire(path, type, {
+            bundle: COSMETICS_BUNDLE, scope, evictWhenUnused: true,
+        })).value;
     } catch (error) {
         console.warn(`[CosmeticsLoader] remote asset unavailable: ${COSMETICS_BUNDLE}/${path}`, error);
         return null;
@@ -98,7 +100,7 @@ export class CosmeticsLoader {
     /** 加载局内三件套（牌背+色板、桌布、花牌/生肖图集）；调用时自动释放 UI/衣橱显存保证互斥。 */
     async loadGameplaySet(tileBackId: string, tableBgId: string): Promise<GameplayCosmeticAssets | null> {
         const key = `${tileBackId}|${tableBgId}`;
-        if (this.gameplayAssets && this.gameplayKey === key && this.gameplayScope && !this.gameplayScope.isDisposed) {
+        if (this.gameplayAssets && this.gameplayKey === key && this.gameplayScope && this.gameplayScope.isActive) {
             return this.gameplayAssets;
         }
         const token = ++this.gameplayToken;
@@ -139,7 +141,7 @@ export class CosmeticsLoader {
 
     /** 加载头像框/榜纹图集（供排行榜与衣橱复用）；调用前自动释放局内装扮确保显存互斥。 */
     async loadAvatarFramesAtlas(): Promise<SpriteAtlas | null> {
-        if (this.avatarAtlas && this.uiScope && !this.uiScope.isDisposed) {
+        if (this.avatarAtlas && this.uiScope && this.uiScope.isActive) {
             return this.avatarAtlas;
         }
         const token = ++this.uiToken;

@@ -1,19 +1,22 @@
 /** 每日挑战大厅：按美术V2原画布分层，不计算积分、扣次或开局。 */
-import { BlockInputEvents, BufferAsset, Color, EffectAsset, EventTouch, Graphics, isValid, JsonAsset, Mask, Material, Node, Rect, Size, Sprite, SpriteAtlas, SpriteFrame, UITransform, Vec3, Vec4 } from 'cc';
+import { BlockInputEvents, BufferAsset, Color, EffectAsset, EventTouch, Graphics, isValid, JsonAsset, Label, Mask, Material, Node, Rect, Size, Sprite, SpriteAtlas, SpriteFrame, UITransform, Vec3, Vec4 } from 'cc';
 import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
 import { ResManager } from '../../../Framework/Core/ResManager';
 import { BundleManager } from '../../../Framework/Core/BundleManager';
 import { ChinaMapView, mapTouchWorldPoint } from './ChinaMapView';
 import type { MapData, RegionData } from './ChinaMapView';
-import { createTitleArtwork, loadTitleArtwork } from './TitleArtwork';
-import type { TitleArtworkAssets } from './TitleArtwork';
-import { createLabelNode, createUiNode, drawPanel, hexColor } from './HudView';
+import { createLabelNode as baseLabel, createUiNode, drawPanel, hexColor } from './HudView';
 import { DAILY_POLICY, DAILY_TIERS, dailyTierForWins } from '../../Config/DailyConfig';
 import type { DailyState } from '../DailyChallengeService';
 
 type Region = RegionData & { labelAnchor:number[];calloutScreen:number[]|null };
-const VARIABLE_REPAIR_RECT = [487, 1200, 312, 165];
-const CHEST_REWARD_LABELS = ['体力 +1', '翻面券 ×1', '日历印章'] as const;
+const CHEST_REWARD_LABELS = ['体力+1', '翻面券×1', '日历印章×1'] as const;
+// 正式 titles_ui.json 中的显示文案；门槛只读取 DAILY_POLICY，不在表现层另立升级规则。
+const DAILY_TITLE_NAMES = ['踏云新秀', '逐云能手', '破关巧手', '云阶达人', '凌云高手',
+    '云海名家', '御云大师', '天阙名宿', '云巅宗师', '九霄传奇'] as const;
+function createLabelNode(...args: Parameters<typeof baseLabel>): Label {
+    const label = baseLabel(...args); label.cacheMode = Label.CacheMode.NONE; return label;
+}
 export interface DailyLobbyOptions {
     readonly regionId:string|null;
     readonly titleLevel?:number;
@@ -50,57 +53,148 @@ export class DailyChallengeLobby {
     private progressHint?:ReturnType<typeof createLabelNode>;
     private tierTitle?:ReturnType<typeof createLabelNode>;
     private tierSub?:ReturnType<typeof createLabelNode>;
-    private chestCards:Array<{bg:Graphics;title:ReturnType<typeof createLabelNode>;status:ReturnType<typeof createLabelNode>}>=[];
+    private chestCards:Array<{bg:Sprite;threshold:Label;title:Label;status:Label;check:Sprite}>=[];
+    private uiAtlas?:SpriteAtlas;
+    private uiLayer?:Node;
+    private artLayer?:Node;
+    private labelsLayer?:Node;
+    private regionLabel?:Label;
+    private titleLabel?:Label;
+    private titleBadge?:Label;
+    private levelStart?:Label;
+    private levelEnd?:Label;
+    private levelProgress?:Label;
+    private levelFill?:Sprite;
+    private levelCursor?:Sprite;
     private entryBusy=false;
     private get canChangeRegion():boolean{return !!this.locked&&(this.progress?.regionProgress?.[this.locked]?.wins??0)>=DAILY_POLICY.regionTarget;}
     setProgress(state:DailyState):void{this.progress=state;this.locked=state.region;this.drawProgress();}
     private drawProgress():void{
-        if(!this.progressText){
-            const panel=createUiNode(this.design,'DailyRegionProgressPanel',840,100);panel.setPosition(0,-780,0);
-            drawPanel(panel.addComponent(Graphics),840,100,'#F4FBFF','#9CD7FA',22);
-            this.progressText=createLabelNode(panel,'DailyRegionProgress','',25,hexColor('#173C6A'),800,34);this.progressText.node.setPosition(0,23,0);
-            this.progressStats=createLabelNode(panel,'LifetimeProgress','',20,hexColor('#37618B'),800,28);this.progressStats.node.setPosition(0,-9,0);
-            this.progressHint=createLabelNode(panel,'ChangeRegionHint','',18,hexColor('#527B9D'),800,25);this.progressHint.node.setPosition(0,-35,0);
-        }
-        if(!this.tierTitle){
-            const tierPanel=createUiNode(this.design,'DailyTierProgressPanel',860,78);tierPanel.setPosition(0,-322,0);
-            drawPanel(tierPanel.addComponent(Graphics),860,78,'#F4FBFF','#9CD7FA',20);
-            this.tierTitle=createLabelNode(tierPanel,'DailyTierTitle','',22,hexColor('#173C6A'),210,30);this.tierTitle.node.setPosition(-315,15,0);this.tierTitle.isBold=true;
-            this.tierSub=createLabelNode(tierPanel,'DailyTierSub','',18,hexColor('#3B6691'),210,26);this.tierSub.node.setPosition(-315,-14,0);
-            this.chestCards=[];
-            for(let i=0;i<3;i++){
-                const idx=i as 0|1|2;
-                const card=createUiNode(tierPanel,'DailyChest_'+i,196,58);
-                card.setPosition(-96+i*208,0,0);
-                const bg=card.addComponent(Graphics);
-                const title=createLabelNode(card,'ChestTitle','',19,hexColor('#173C6A'),184,26);title.node.setPosition(0,12,0);title.isBold=true;
-                const status=createLabelNode(card,'ChestStatus','',17,hexColor('#527B9D'),184,22);status.node.setPosition(0,-13,0);
-                card.on(Node.EventType.TOUCH_END,(e:EventTouch)=>{e.propagationStopped=true;this.onTapChest(idx);});
-                this.chestCards.push({bg,title,status});
-            }
-        }
+        if(!this.uiLayer||!this.progressText||!this.tierTitle||!this.tierSub)return;
         const state=this.progress,wins=state?.region?state.regionProgress?.[state.region]?.wins??0:0;
-        const count=state?.completedRegions?.length??0;
         const todayWins=state?.todayWins??0,claimedMask=state?.claimedChests??0;
         const fulfilledMask=state&&this.options.fulfilledChests?this.options.fulfilledChests(state.day):claimedMask;
         const nextTier=dailyTierForWins(todayWins);
-        this.tierTitle!.string=`今日阶梯 ${Math.min(todayWins,3)}/3`;
-        this.tierSub!.string=todayWins>=3?'已达3阶 · 可继续挑战':`下局：${nextTier.label} ${nextTier.tiles}张`;
+        this.tierTitle.string=`今日阶梯 ${Math.min(todayWins,3)}/3`;
+        this.tierSub.string=(claimedMask&fulfilledMask&7)===7?'已领取 · 可继续挑战'
+            :todayWins>=3?'已达3阶 · 记得领奖':`下局：${nextTier.label} ${nextTier.tiles}张`;
         for(let i=0;i<3;i++){
             const tier=DAILY_TIERS[i],card=this.chestCards[i];
             const unlocked=todayWins>=i+1,cloudClaimed=(claimedMask&(1<<i))!==0,localDone=(fulfilledMask&(1<<i))!==0;
             const done=cloudClaimed&&localDone,pendingRetry=cloudClaimed&&!localDone;
-            const fill=done?'#E2F8EC':(unlocked||pendingRetry)?'#FFF2C6':'#E8F1F8';
-            const stroke=done?'#6AC795':(unlocked||pendingRetry)?'#E5AE3C':'#B8CFE3';
-            drawPanel(card.bg,196,58,fill,stroke,14);
-            card.title.string=`${tier.tiles}张 · ${CHEST_REWARD_LABELS[i]}`;
+            card.bg.spriteFrame=this.frame('daily_tier_card_'+(done?'claimed':unlocked||pendingRetry?'ready':'normal'));
+            card.threshold.string=`${tier.tiles}张`;
+            card.title.string=CHEST_REWARD_LABELS[i];
             card.status.string=done?'已领取':pendingRetry?'点击补发':unlocked?'点击领取':'未解锁';
             card.status.color=hexColor(done?'#1F7A4D':(unlocked||pendingRetry)?'#B86B00':'#5F7E9A');
+            card.status.node.active=!done;card.check.node.active=done;
         }
-        this.progressText.string=state?.region?`本地区累计进度  ${Math.min(wins,23)} / 23`:'请选择一个地区开始挑战';
-        this.progressStats!.string=`累计进度 ${state?.wins??0}    ·    已通关 ${count} 个地区`;
-        this.progressHint!.string=this.canChangeRegion?'本地区已通关，可点选其他地区':'跨天累计，推进进度满23后可换区';
-        this.progressHint!.node.active=!this.entryBusy;
+        this.progressText.string=state?.region?`◆ 本地区进度 ${Math.min(wins,DAILY_POLICY.regionTarget)}/${DAILY_POLICY.regionTarget} · 跨天累计 ◆`:'点击地图或地区列表，选择挑战地区';
+        this.progressText.node.active=!this.entryBusy;
+        const raw=state?.titleLevel??this.options.titleLevel??1;
+        const level=Number.isInteger(raw)?Math.max(1,Math.min(DAILY_TITLE_NAMES.length,raw)):1;
+        const total=state?.wins??0,maximum=level===DAILY_TITLE_NAMES.length;
+        const current=DAILY_POLICY.titleThresholds[level-1],next=maximum?current:DAILY_POLICY.titleThresholds[level];
+        const target=maximum?1:next-current,numerator=maximum?1:Math.max(0,Math.min(target,total-current));
+        const fraction=maximum?1:numerator/target;
+        const region=this.regions.find(r=>r.id===this.selected)?.name??'待选地区';
+        this.regionLabel!.string=`已选择：${region}`;
+        this.titleLabel!.string=`${region} · ${DAILY_TITLE_NAMES[level-1]}`;
+        this.titleBadge!.string=`Lv.${level}`;this.levelStart!.string=`Lv.${level}`;
+        this.levelEnd!.string=maximum?'已满级':`Lv.${level+1}\n${DAILY_TITLE_NAMES[level]}`;
+        this.levelProgress!.string=maximum?'等级进度 · 已满级':`等级进度 ${numerator}/${target}`;
+        this.progressStats!.string=maximum?`累计进度${total} · 已达最高称号`:`累计进度${total}，晋升还需${Math.max(0,next-total)}点`;
+        this.levelFill!.fillRange=fraction;
+        this.levelCursor!.node.setPosition(307+292*fraction-360,640-1059,0);
+    }
+    private frame(name:string):SpriteFrame{
+        const frame=this.uiAtlas?.getSpriteFrame(name)??this.uiAtlas?.getSpriteFrame(name+'.png');
+        if(!frame)throw Error('Missing daily UI frame: '+name);
+        frame.packable=false;return frame;
+    }
+    private uiRect(parent:Node,name:string,r:number[]):Node{
+        const[x,y,w,h]=r,n=createUiNode(parent,name,w,h);n.setPosition(x+w/2-360,640-y-h/2,0);return n;
+    }
+    private uiSprite(name:string,key:string,r:number[],sliced=false):Sprite{
+        const n=this.uiRect(this.artLayer!,name,r),s=n.addComponent(Sprite);
+        s.type=sliced?Sprite.Type.SLICED:Sprite.Type.SIMPLE;s.sizeMode=Sprite.SizeMode.CUSTOM;s.trim=false;s.spriteFrame=this.frame(key);return s;
+    }
+    private uiLabel(name:string,text:string,r:number[],size:number,color='#173C6A'):Label{
+        const[x,y,w,h]=r,label=createLabelNode(this.labelsLayer!,name,text,size,hexColor(color),w,h);
+        label.node.setPosition(x+w/2-360,640-y-h/2,0);label.isBold=true;label.fontFamily='serif';return label;
+    }
+    private uiHotspot(name:string,r:number[],action:()=>void):Node{
+        const n=this.uiRect(this.labelsLayer!,name,r);n.addComponent(BlockInputEvents);
+        n.on(Node.EventType.TOUCH_END,(e:EventTouch)=>{e.propagationStopped=true;if(this.scope.isActive&&!this.dialog&&!this.entryBusy)action();});return n;
+    }
+    private buildUi():void{
+        this.uiLayer=createUiNode(this.node,'DailyUiV2',720,1280);
+        this.artLayer=createUiNode(this.uiLayer,'Art',720,1280);
+        this.labelsLayer=createUiNode(this.uiLayer,'LabelsAndInput',720,1280);
+        this.uiSprite('HeaderPlaque','daily_title_plaque',[160,42,400,100]);
+        this.uiSprite('BackBackground','daily_round_button',[25,50,69,69]);
+        this.uiSprite('BackIcon','daily_icon_back',[43,68,34,34]);
+        this.uiSprite('HelpBackground','daily_round_button',[633,52,67,67]);
+        this.uiSprite('HelpIcon','daily_icon_help',[650,68,34,34]);
+        this.uiSprite('RegionListBackground','daily_btn_region_list',[198,147,326,42],true);
+        this.uiSprite('RegionListIcon','daily_icon_list',[276,155,28,28]);
+        this.uiSprite('RankingBadge','daily_badge_ranking',[40,704,88,88]);
+        this.uiSprite('ZoomInBackground','daily_round_button',[653,376,58,60]);
+        this.uiSprite('ZoomOutBackground','daily_round_button',[653,432,58,60]);
+        this.uiSprite('TierPanel','daily_tier_bar_bg',[18,809,684,78],true);
+        this.uiSprite('ActionPanel','daily_action_panel_bg',[0,896,720,374],true);
+        this.uiSprite('Landmark','daily_landmark',[22,914,200,120]);
+        this.uiSprite('RegionTag','daily_region_tag_bg',[38,1016,166,34],true);
+        this.uiSprite('CurrentTitlePlaque','daily_region_tag_bg',[222,925,474,84],true);
+        this.uiSprite('TitleBadge','daily_level_cloud_pill',[226,923,56,28],true);
+        this.uiSprite('LevelStartPill','daily_level_cloud_pill',[227,1039,74,45],true);
+        this.uiSprite('LevelEndPill','daily_level_cloud_pill',[610,1034,84,52],true);
+        this.uiSprite('LevelTrack','daily_progress_track',[307,1050,292,22],true);
+        this.levelFill=this.uiSprite('LevelFill','daily_progress_fill',[309,1052,288,18]);
+        this.levelFill.type=Sprite.Type.FILLED;this.levelFill.fillType=Sprite.FillType.HORIZONTAL;
+        this.levelFill.fillStart=0;this.levelFill.fillRange=0;
+        this.levelCursor=this.uiSprite('LevelCursor','daily_progress_cursor',[0,0,32,26]);
+        this.uiSprite('StartBackground','daily_btn_start',[234,1110,420,100],true);
+        this.uiSprite('StartGem','daily_start_gem',[429,1192,30,30]);
+        this.uiSprite('Mascot','daily_mascot',[0,1044,208,220]);
+        this.uiLabel('PageTitle','全国挑战',[175,59,370,62],44);
+        this.uiLabel('RegionListCaption','地区列表',[310,151,154,34],25);
+        this.uiLabel('RankingCaption','全国\n挑战榜',[46,750,76,34],14).enableWrapText=true;
+        this.uiLabel('ZoomInCaption','+',[653,376,58,60],36);
+        this.uiLabel('ZoomOutCaption','−',[653,432,58,60],36);
+        this.uiHotspot('BackButton',[25,50,69,69],()=>this.options.onBack());
+        this.uiHotspot('HelpButton',[633,52,67,67],()=>this.showRules());
+        this.uiHotspot('RegionList',[198,147,326,44],()=>this.showRegions());
+        this.uiHotspot('NationalRankingButton',[40,704,88,88],()=>this.options.onRanking?.());
+        this.uiHotspot('ZoomIn',[653,376,58,60],()=>{this.zoom=Math.min(3,this.zoom+.25);this.transformMap();});
+        this.uiHotspot('ZoomOut',[653,432,58,60],()=>{this.zoom=Math.max(1,this.zoom-.25);if(this.zoom===1)this.pan={x:0,y:0};this.transformMap();});
+        this.tierTitle=this.uiLabel('DailyTierTitle','',[38,811,240,26],23);
+        this.tierTitle.horizontalAlign=Label.HorizontalAlign.LEFT;
+        this.tierSub=this.uiLabel('DailyTierSub','',[368,812,312,24],18,'#3B6691');
+        this.tierSub.horizontalAlign=Label.HorizontalAlign.RIGHT;
+        for(let i=0;i<3;i++){
+            const x=28+i*222,idx=i as 0|1|2;
+            const bg=this.uiSprite('DailyChestBackground_'+i,'daily_tier_card_normal',[x,839,212,40],true);
+            const threshold=this.uiLabel('ChestThreshold_'+i,'',[x+6,839,100,18],17.5);
+            const title=this.uiLabel('ChestTitle_'+i,'',[x+42,857,160,22],20.5);title.horizontalAlign=Label.HorizontalAlign.LEFT;
+            this.uiSprite('ChestIcon_'+i,['daily_icon_energy','daily_icon_flip_ticket','daily_icon_stamp'][i],[x+12,859,20,20]);
+            const status=this.uiLabel('ChestStatus_'+i,'',[x+114,840,82,17],13);
+            const check=this.uiSprite('ChestCheck_'+i,'daily_icon_check',[x+184,841,14,14]);
+            this.chestCards.push({bg,threshold,title,status,check});
+            this.uiHotspot('DailyChest_'+i,[x,837,212,44],()=>this.onTapChest(idx));
+        }
+        this.regionLabel=this.uiLabel('SelectedRegion','',[45,1018,152,30],20);
+        this.titleLabel=this.uiLabel('DailyCurrentTitle','',[274,938,400,58],33);
+        this.titleBadge=this.uiLabel('DailyTitleLevel','',[229,924,50,26],17);
+        this.levelStart=this.uiLabel('LevelStart','',[230,1044,68,34],23);
+        this.levelEnd=this.uiLabel('LevelEnd','',[613,1037,78,46],16);this.levelEnd.enableWrapText=true;
+        this.levelProgress=this.uiLabel('LevelProgress','',[302,1014,308,30],23);
+        this.progressStats=this.uiLabel('LifetimeProgress','',[276,1078,384,28],18);
+        this.uiLabel('StartCaption','开始挑战',[262,1126,366,64],43,'#FFFFFF');
+        this.uiHotspot('ChallengeButton',[234,1110,420,104],()=>{if(this.pending)return;if(this.locked&&this.selected===this.locked)this.options.onChallenge(this.locked);else this.confirmRegion();});
+        this.progressText=this.uiLabel('DailyRegionProgress','',[252,1219,438,29],18);
+        this.progressHint=this.progressText;
+        this.setEntryState(0,0,this.entryBusy);
     }
     private onTapChest(chestIndex:0|1|2):void{
         if(this.dialog||this.entryBusy)return;
@@ -114,8 +208,6 @@ export class DailyChallengeLobby {
     private zoom=1;
     private pan={x:0,y:0};
     private decorations?:Node;
-    private variables?:Node;
-    private titleArt?:TitleArtworkAssets;
     private dialog?:Node;
     private pending=false;
     private initializing=true;
@@ -128,7 +220,8 @@ export class DailyChallengeLobby {
     private entryStatus?:ReturnType<typeof createLabelNode>;
     setEntryState(_remaining:number,_wins:number,busy=false):void{
         this.entryBusy=busy;if(this.progressHint)this.progressHint.node.active=!busy;
-        if(!this.entryStatus){this.entryStatus=createLabelNode(this.design,'DailyEntryStatus','',18,hexColor('#173C6A'),800,25);this.entryStatus.node.setPosition(0,-815,0);}
+        if(!this.labelsLayer)return;
+        if(!this.entryStatus)this.entryStatus=this.uiLabel('DailyEntryStatus','',[252,1219,438,29],18);
         this.entryStatus.string='正在准备挑战，请稍候…';this.entryStatus.node.active=busy;
     }
     notify(message:string):void{this.showNotice(message);}
@@ -142,22 +235,20 @@ export class DailyChallengeLobby {
     async load():Promise<void>{
         const loading=createLabelNode(this.design,'Loading','正在展开全国挑战地图…',32,hexColor('#173C6A'),850,180);
         // 大图只随地图页驻留。小图继续走空闲缓存，返回地图时可以复用。
-        const largeImages=['challenge_sky_v2','page_base_locked','map_material','ui_protected_overlay','ui_variable_erase'];
+        const largeImages=['challenge_sky_v2','map_material'];
         const paths=[...largeImages,'ui/inset_frame','ui/inset_geography','ui/selected_pin','ui/callout_blank','ui/callout_chongqing',...['beijing','tianjin','shanghai','hongkong','macau'].map(id=>'ui/callout_'+id)];
         // 整包下载与解压独立计时，避免本地牌面资源在队列中提前超时。
-        const [,titleArt]=await Promise.all([
-            BundleManager.waitForBundle('game-daily',{scope:this.scope,timeoutMs:60000}),
-            loadTitleArtwork(this.scope),
-        ]);
+        await BundleManager.waitForBundle('game-daily',{scope:this.scope,timeoutMs:60000});
         this.scope.assertActive();
-        const [json,hit,atlas,feather]=await Promise.all([
+        const [json,hit,atlas,feather,uiAtlas]=await Promise.all([
             ResManager.Instance.acquire('regions',JsonAsset,{bundle:'game-daily',scope:this.scope,timeoutMs:30000}),
             ResManager.Instance.acquire('region_ids',BufferAsset,{bundle:'game-daily',scope:this.scope,timeoutMs:30000}),
             ResManager.Instance.acquire('china_regions',SpriteAtlas,{bundle:'game-daily',scope:this.scope,timeoutMs:30000,evictWhenUnused:true}),
             ResManager.Instance.acquire('daily_feather',EffectAsset,{bundle:'game-daily',scope:this.scope,timeoutMs:30000}),
+            ResManager.Instance.acquire('ui/daily_ui_v2_atlas',SpriteAtlas,{bundle:'game-daily',scope:this.scope,timeoutMs:30000,evictWhenUnused:true}),
         ]);
         this.scope.assertActive();
-        this.feather=feather.value;this.titleArt=titleArt;
+        this.feather=feather.value;this.uiAtlas=uiAtlas.value;
         const data=json.value.json as MapData;this.regions=data.regions as Region[];
         if(data.reference.width!==1940||data.reference.height!==1452||this.regions.length!==34||new Set(this.regions.map(r=>r.id)).size!==34)throw Error('Invalid Daily Map V2 manifest');
         if(this.locked&&!this.regions.some(r=>r.id===this.locked))throw Error('Unknown saved daily region');
@@ -182,7 +273,7 @@ export class DailyChallengeLobby {
         // 晚注册：关闭时先清除渲染引用，再释放scope持有的共享纹理。
         this.scope.add(()=>{if(isValid(this.node,true)){for(const sprite of this.node.getComponentsInChildren(Sprite)){sprite.customMaterial=null;sprite.spriteFrame=null;}for(const mat of Array.from(this.materials.values()))mat.destroy();this.materials.clear();this.node.removeFromParent();this.node.destroy();}});
         loading.node.destroy();
-        this.picture(this.design,'PageBackdrop','page_base_locked',[0,0,941,1672]);
+        this.picture(this.design,'PageBackdrop','challenge_sky_v2',[0,0,941,1672]);
         const viewport=this.rect(this.design,'MapViewport',[0,250,941,805]);viewport.addComponent(Mask).type=Mask.Type.GRAPHICS_RECT;
         const content=createUiNode(viewport,'MapContent',1940,1452);content.setPosition(49.6,17.72,0);content.setScale(.53,.53,1);this.mapNode=content;
         this.map=content.addComponent(ChinaMapView);this.map.initialize(data,new Uint8Array(hit.value.buffer()),atlas.value,this.frames.get('map_material')!);
@@ -191,12 +282,6 @@ export class DailyChallengeLobby {
         this.decorations=createUiNode(content,'ProvinceNameSprites',1940,1452);
         this.picture(this.design,'InsetFrame','ui/inset_frame',[806,886,121,164]);
         const inset=this.frames.get('ui/inset_geography')!;this.picture(this.design,'InsetGeography','ui/inset_geography',[822,897,inset.originalSize.width,inset.originalSize.height]);
-        this.picture(this.design,'ProtectedUI','ui_protected_overlay',[0,0,941,1672]);
-        this.variables=createUiNode(this.design,'RegionVariables',941,1672);
-        const rankPill=this.rect(this.design,'NationalRankingCaption',[270,198,400,42]);
-        drawPanel(rankPill.addComponent(Graphics),400,42,'#FFFDF5','#D9BB7A',18);
-        const rankText=createLabelNode(rankPill,'Caption','全国挑战榜',31,hexColor('#173C6A'),370,40);rankText.fontFamily='serif';rankText.isBold=true;
-        this.hotspot('NationalRankingButton',[232,182,480,72],()=>this.options.onRanking?.());
         // 在固定视口收触摸，越过绘图子节点；坐标始终反变换到缩放/拖动后的源图。
         const input=this.rect(this.design,'MapInput',[0,250,941,805]);this.input=input;
         let start={x:0,y:0},last={x:0,y:0},dragged=false;
@@ -215,12 +300,8 @@ export class DailyChallengeLobby {
                 return local.x>=x&&local.x<=x+f.originalSize.width/.53&&local.y<=y&&local.y>=y-f.originalSize.height/.53;})());
             if(callout)this.map!.selectRegion(callout.id);else this.map!.pickPointer(p);
         });
-        this.hotspot('BackButton',[33,66,90,90],()=>this.options.onBack());
-        this.hotspot('HelpButton',[827,69,87,88],()=>this.showRules());
-        this.hotspot('ZoomIn',[853,491,76,78],()=>{this.zoom=Math.min(3,this.zoom+.25);this.transformMap();});
-        this.hotspot('ZoomOut',[853,565,76,78],()=>{this.zoom=Math.max(1,this.zoom-.25);if(this.zoom===1)this.pan={x:0,y:0};this.transformMap();});
-        this.hotspot('RegionList',[325,1056,293,59],()=>this.showRegions());
-        this.hotspot('ChallengeButton',[289,1405,495,154],()=>{if(this.locked&&this.selected===this.locked)this.options.onChallenge(this.locked);else this.confirmRegion();});
+        // 新UI在地图输入层之后创建，排行榜/缩放按钮不会被 MapInput 吞掉。
+        this.buildUi();
         this.selected=this.locked??'chongqing';
         // 初始化仅展示默认预览，不能把默认重庆当作已经确认的地区。
         const map=this.map;const allow=map.selectionAllowed;map.selectionAllowed=null;
@@ -228,12 +309,11 @@ export class DailyChallengeLobby {
     }
     private soften(sprite:Sprite,key:string):void{
         if(!this.feather||!sprite.spriteFrame)return;
-        const frame=sprite.spriteFrame,mode=key==='page_base_locked'?0:key==='ui_protected_overlay'?1:key==='ui_variable_erase'?2:3;
+        const frame=sprite.spriteFrame,mode=3;
         const id=mode+':'+frame.texture.width+':'+frame.texture.height;
         let material=this.materials.get(id);
         if(!material){material=new Material();material.initialize({effectAsset:this.feather,defines:{USE_TEXTURE:true}});
             material.setProperty('featherParams',new Vec4(frame.texture.width,frame.texture.height,mode,1.5));
-            if(key==='ui_variable_erase')material.setProperty('featherOrigin',new Vec4(VARIABLE_REPAIR_RECT[0],VARIABLE_REPAIR_RECT[1],0,0));
             this.materials.set(id,material);}
         sprite.customMaterial=material;
     }
@@ -259,10 +339,7 @@ export class DailyChallengeLobby {
     private rect(parent:Node,name:string,r:number[]):Node{const [x,y,w,h]=r,n=createUiNode(parent,name,w,h);n.setPosition(x+w/2-941/2,1672/2-y-h/2,0);return n;}
     private picture(parent:Node,name:string,key:string,r:number[]):Node{
         const node=this.rect(parent,name,r),s=node.addComponent(Sprite);s.type=Sprite.Type.SIMPLE;s.sizeMode=Sprite.SizeMode.CUSTOM;s.trim=false;s.color=Color.WHITE;s.spriteFrame=this.frames.get(key)!;
-        if(key==='page_base_locked'||key==='ui_protected_overlay'||key==='ui_variable_erase'||key.startsWith('labels/'))this.soften(s,key);return node;
-    }
-    private hotspot(name:string,rect:number[],action:()=>void,parent=this.design):Node{
-        const node=this.rect(parent,name,rect);node.on(Node.EventType.TOUCH_END,(e:EventTouch)=>{e.propagationStopped=true;if(this.scope.isActive)action();});return node;
+        if(key.startsWith('labels/'))this.soften(s,key);return node;
     }
     private clear(node:Node):void{for(const child of node.children.slice()){child.removeFromParent();child.destroy();}}
     private transformMap():void{
@@ -273,8 +350,8 @@ export class DailyChallengeLobby {
         this.mapNode?.setScale(scale,scale,1);this.mapNode?.setPosition(49.6+this.pan.x,17.72+this.pan.y,0);
     }
     private drawSelection():void{
-        if(!this.decorations||!this.variables)return;
-        this.clear(this.decorations);this.clear(this.variables);
+        if(!this.decorations)return;
+        this.clear(this.decorations);
         const group=this.decorations,active=this.regions.find(r=>r.id===this.selected)!;
         const place=(name:string,key:string,x:number,y:number,w:number,h:number):Node=>{
             const n=createUiNode(group,name,w/.53,h/.53),s=n.addComponent(Sprite);s.sizeMode=Sprite.SizeMode.CUSTOM;s.trim=false;s.spriteFrame=this.frames.get(key)!;if(key.startsWith('labels/'))this.soften(s,key);n.setPosition(x-970,726-y,0);return n;
@@ -303,44 +380,29 @@ export class DailyChallengeLobby {
             place('SelectedName','labels/'+this.selected,(pillX+58-6)/.53,(pillY+24-250)/.53,f.originalSize.width*fit,f.originalSize.height*fit);
         }
         place('SelectedPin','ui/selected_pin',active.anchor[0],active.anchor[1]-29.5/.53,40,59);
-        if(this.selected!=='chongqing'){
-            this.picture(this.variables,'VariableRepair','ui_variable_erase',VARIABLE_REPAIR_RECT);
-            const f=this.frames.get('labels/'+this.selected)!;
-            for(const [i,r] of [[645,1207,155,44]].entries()){
-                const [x,y,w,h]=r,fit=Math.min((w-6)/f.originalSize.width,(h-5)/f.originalSize.height);
-                this.picture(this.variables,'RegionName'+i,'labels/'+this.selected,[x+(w-f.originalSize.width*fit)/2,y+(h-f.originalSize.height*fit)/2,f.originalSize.width*fit,f.originalSize.height*fit]);
-            }
-        }
-        // 覆盖原稿中的固定示例字，地区和等级均由同一份正式称号图集组合；不拉伸画布。
-        if(this.titleArt){
-            const erase=this.rect(this.variables,'BakedTitleTextCover',[480,1288,418,72]),g=erase.addComponent(Graphics);
-            g.fillColor=hexColor('#FFF9F0');g.roundRect(-209,-36,418,72,8);g.fill();
-            const host=this.rect(this.variables,'DailyCurrentTitle',[348,1266,557,112]);
-            const title=createTitleArtwork(host,this.titleArt,{kind:'daily',regionId:this.selected,titleLevel:this.progress?.titleLevel??this.options.titleLevel??1});
-            title.setScale(557/660,557/660,1);
-        }
+        this.drawProgress();
     }
     private line(parent:Node,x:number,y:number,tx:number,ty:number):void{
         const n=createUiNode(parent,'CalloutLeader'),g=n.addComponent(Graphics);g.strokeColor=hexColor('#FFFDF5');g.lineWidth=4/.53;g.moveTo(x,y);g.lineTo(tx,ty);g.stroke();g.strokeColor=hexColor('#5B7891');g.lineWidth=1/.53;g.stroke();
     }
-    private modal(title:string):Node{
-        this.closeDialog();const root=createUiNode(this.design,'DailyModal',941,1672);root.addComponent(BlockInputEvents);this.dialog=root;
+    private modal(title:string,height=1340):Node{
+        this.closeDialog();const root=createUiNode(this.node,'DailyModal',941,1672);root.setScale(720/941,720/941,1);root.addComponent(BlockInputEvents);this.dialog=root;
         const shade=root.addComponent(Graphics);shade.fillColor=new Color(12,34,66,175);shade.rect(-471,-836,942,1672);shade.fill();
-        const panel=createUiNode(root,'Panel',820,1340);drawPanel(panel.addComponent(Graphics),820,1340,'#FFF9F0','#72C5FA',32);
-        const label=createLabelNode(panel,'Title',title,40,hexColor('#173C6A'),760,85);label.node.setPosition(0,590,0);return panel;
+        const panel=createUiNode(root,'Panel',820,height),bg=panel.addComponent(Sprite);bg.type=Sprite.Type.SLICED;bg.sizeMode=Sprite.SizeMode.CUSTOM;bg.trim=false;bg.spriteFrame=this.frame('daily_action_panel_bg');
+        const label=createLabelNode(panel,'Title',title,40,hexColor('#173C6A'),760,85);label.node.setPosition(0,height/2-80,0);return panel;
     }
     private button(parent:Node,title:string,x:number,y:number,action:()=>void):Node{
-        const node=createUiNode(parent,'Button_'+title,330,82);node.setPosition(x,y,0);drawPanel(node.addComponent(Graphics),330,82,'#E9F6FF','#7CBFFF',24);
-        createLabelNode(node,'Text',title,29,hexColor('#173C6A'),310,70);node.on(Node.EventType.TOUCH_END,(e:EventTouch)=>{e.propagationStopped=true;action();});return node;
+        const node=createUiNode(parent,'Button_'+title,330,82);node.setPosition(x,y,0);const sprite=node.addComponent(Sprite);sprite.type=Sprite.Type.SLICED;sprite.sizeMode=Sprite.SizeMode.CUSTOM;sprite.trim=false;sprite.spriteFrame=this.frame(title.includes('视频')?'daily_btn_start':'daily_btn_region_list');
+        createLabelNode(node,'Text',title,29,hexColor(title.includes('视频')?'#FFFFFF':'#173C6A'),310,70);node.on(Node.EventType.TOUCH_END,(e:EventTouch)=>{e.propagationStopped=true;action();});return node;
     }
     showChest3Confirm(onDirect:()=>Promise<boolean>,onDouble:()=>Promise<boolean>):void{
-        const panel=this.modal('今日 3 阶宝箱');
+        const panel=this.modal('今日 3 阶宝箱',860);
         const desc=createLabelNode(panel,'Chest3Desc','恭喜通关今日全部三阶挑战！\n\n可直接领取 1 枚每日日历印章，\n或完整观看视频双倍领取 2 枚印章。\n（未完整观看不会锁定按钮，可继续选择直接领取）',30,hexColor('#214A76'),710,480);
         desc.enableWrapText=true;desc.lineHeight=46;desc.node.setPosition(0,60,0);
         let busy=false;
         const run=(task:()=>Promise<boolean>)=>{if(busy||!this.scope.isActive)return;busy=true;void task().then(ok=>{if(ok&&this.scope.isActive)this.closeDialog();}).finally(()=>{busy=false;});};
-        this.button(panel,'直接领取',-185,-560,()=>run(onDirect));
-        this.button(panel,'▶ 视频双倍',185,-560,()=>run(onDouble));
+        this.button(panel,'直接领取',-185,-330,()=>run(onDirect));
+        this.button(panel,'▶ 视频双倍',185,-330,()=>run(onDouble));
     }
     showRules():void{
         const panel=this.modal('每日挑战 · 规则与阶梯');this.ruleText(panel);

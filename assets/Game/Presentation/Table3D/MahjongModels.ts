@@ -353,7 +353,8 @@ export class MahjongModels {
         const suit = key.slice(0, sep) as Suit;
         if (suit !== 'hua' && suit !== 'zodiac') return null;
         const rank = Number(key.slice(sep + 1));
-        return Number.isSafeInteger(rank) ? { suit, rank } : null;
+        return Number.isSafeInteger(rank) && rank >= 1 && rank <= 9
+            ? { suit, rank: rank as Card['rank'] } : null;
     }
 
     private resolveSpecialRect(key: string): MahjongFaceRect | null {

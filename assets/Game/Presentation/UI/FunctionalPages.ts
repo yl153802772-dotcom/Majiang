@@ -986,12 +986,16 @@ export class FunctionalPages {
     private installWardrobeButton(home: FunctionalPage): void {
         const content = home.node.getChildByName('Content');
         if (!content) return;
-        const btn = createUiNode(content, 'Btn_wardrobe', 132, 56);
-        // 复用首页左上角原隐藏体力槽位置（对称于右上角设置按钮），避免与任何按钮或微信胶囊重叠。
-        btn.setPosition(-272, 552, 0);
-        drawPanel(btn.addComponent(Graphics), 132, 56, '#FFF7DE', '#E1B44D', 26);
-        const label = createLabelNode(btn, 'Label', '装扮', 24, hexColor('#7A4D10'), 112, 42);
-        label.isBold = true;
+        // 正式预制体优先；旧包未带入口时保留原程序化兜底，不重复创建同名按钮。
+        let btn = content.getChildByName('Btn_wardrobe');
+        if (!btn) {
+            btn = createUiNode(content, 'Btn_wardrobe', 132, 56);
+            btn.setPosition(-272, 552, 0);
+            drawPanel(btn.addComponent(Graphics), 132, 56, '#FFF7DE', '#E1B44D', 26);
+            const label = createLabelNode(btn, 'Label', '装扮', 24, hexColor('#7A4D10'), 112, 42);
+            label.isBold = true;
+            label.cacheMode = Label.CacheMode.NONE;
+        }
         btn.on(Node.EventType.TOUCH_END, () => {
             if (!this.scope.isActive || !this.homePause || this.modal || this.cosmeticsModal || this.entering || this.dailyOpening || this.arenaEntering) return;
             GameAudio.Instance.play(GameAudioCue.UiClick, 'ui');
