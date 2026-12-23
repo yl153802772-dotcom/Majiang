@@ -34,22 +34,22 @@ export interface MahjongArt {
     readonly faceInstancingEffect?: EffectAsset;
 }
 
-/** 共用圆角阴影网格。保留柔边的三圈透明度及轴线和拐角采样。 */
+/** 共用圆角阴影网格。加深接地阴影浓度与贴合度，增强叠牌重量感与贴地感。 */
 function contactShadowGeometry(){
     const positions:number[]=[],colors:number[]=[],indices:number[]=[];
-    const rings=[[0.56,0],[0.50,0.16],[0.43,0.27]];
+    const rings=[[0.56,0],[0.49,0.28],[0.41,0.44]];
     const angles = [0, 15, 45, 75, 90, 105, 135, 165, 180, 195, 225, 255, 270, 285, 315, 345];
     const segments = angles.length;
     for(const [radius,alpha] of rings)for(const degrees of angles){
         const angle=degrees*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
         positions.push(Math.sign(c)*Math.pow(Math.abs(c),0.35)*radius,Math.sign(s)*Math.pow(Math.abs(s),0.35)*radius,0);
-        colors.push(0.12,0.20,0.30,alpha);
+        colors.push(0.05,0.09,0.14,alpha);
     }
     for(let ring=0;ring<rings.length-1;ring++)for(let i=0;i<segments;i++){
         const a=ring*segments+i,b=ring*segments+(i+1)%segments,c=a+segments,d=b+segments;
         indices.push(a,b,c,b,d,c);
     }
-    const center=positions.length/3;positions.push(0,0,0);colors.push(0.12,0.20,0.30,0.28);
+    const center=positions.length/3;positions.push(0,0,0);colors.push(0.05,0.09,0.14,0.48);
     for(let i=0;i<segments;i++)indices.push(center,(rings.length-1)*segments+i,(rings.length-1)*segments+(i+1)%segments);
     return{positions,colors,indices};
 }
@@ -173,28 +173,41 @@ export class MahjongModels {
             const mesh = renderer?.mesh, material = renderer?.getSharedMaterial(0);
             if (!mesh || !material) throw new Error('Mahjong prefab mesh/material missing');
             this.sourceMesh = this.trackMesh(mesh, false);
-            // 中文注释：单牌和联牌共用瓷质牌壳，圆角反射主光，透明牌字独立保色。
-            this.normalMaterial = this.trackMaterial(new Material());this.normalMaterial.copy(material,{defines:{USE_INSTANCING:true,USE_PBR_MAP:false,USE_EMISSIVE_MAP:false}});
+            // 中文注释：单牌和联牌共用轻量化玉瓷高光牌壳（替代重型标准PBR），与牌面共享同源流动高光且保持GPU Instancing。
+            this.normalMaterial = this.trackMaterial(new Material());
             const initialPalette = material.getProperty('mainTexture');
             this.defaultPaletteTexture = initialPalette instanceof Texture2D ? initialPalette : null;
-            this.normalMaterial.setProperty('albedoScale',new Vec3(1,1,1));
-            this.normalMaterial.setProperty('emissive',new Color(0,0,0,255));
-            this.normalMaterial.setProperty('metallic',0);
-            this.normalMaterial.setProperty('occlusion',1);
-            this.normalMaterial.setProperty('roughness',0.34);
-            this.normalMaterial.setProperty('specularIntensity',1);
+            if (art.faceInstancingEffect) {
+                this.normalMaterial.initialize({
+                    effectAsset: art.faceInstancingEffect,
+                    technique: 1,
+                    defines: { USE_INSTANCING: true },
+                });
+                if (this.defaultPaletteTexture) this.normalMaterial.setProperty('mainTexture', this.defaultPaletteTexture);
+                this.normalMaterial.setProperty('mainColor', new Color(255, 255, 255, 255));
+                this.normalMaterial.setProperty('albedoScale', new Vec4(1, 1, 1, 1));
+                this.normalMaterial.setProperty('emissive', new Color(0, 0, 0, 255));
+            } else {
+                this.normalMaterial.copy(material,{defines:{USE_INSTANCING:true,USE_PBR_MAP:false,USE_EMISSIVE_MAP:false}});
+                this.normalMaterial.setProperty('albedoScale',new Vec3(1,1,1));
+                this.normalMaterial.setProperty('emissive',new Color(0,0,0,255));
+                this.normalMaterial.setProperty('metallic',0);
+                this.normalMaterial.setProperty('occlusion',1);
+                this.normalMaterial.setProperty('roughness',0.34);
+                this.normalMaterial.setProperty('specularIntensity',1);
+            }
             // 剪纸生肖羊专用朱红鎏金牌壳材质，保持 GPU Instancing 合批且在无专属贴图时一眼可辨。
             this.zodiacBodyMaterial = this.trackMaterial(new Material());
             this.zodiacBodyMaterial.copy(this.normalMaterial);
-            this.zodiacBodyMaterial.setProperty('albedoScale', new Vec3(1.06, 0.86, 0.66));
+            this.zodiacBodyMaterial.setProperty('albedoScale', art.faceInstancingEffect ? new Vec4(1.06, 0.86, 0.66, 1) : new Vec3(1.06, 0.86, 0.66));
             this.zodiacBodyMaterial.setProperty('emissive', new Color(48, 16, 8, 255));
             const positions = mesh.readAttribute(0, gfx.AttributeName.ATTR_POSITION);
             const normals = mesh.readAttribute(0, gfx.AttributeName.ATTR_NORMAL);
             const uv = mesh.readAttribute(0, gfx.AttributeName.ATTR_TEX_COORD);
             const indices = mesh.readIndices(0);
-            if (!positions || !normals || !uv || !indices) throw new Error('Mahjong mesh must retain readable geometry');
+            if (!positions || !normals || !indices || (!art.variants && !uv)) throw new Error('Mahjong mesh must retain readable geometry');
             this.neutralMesh = art.variants ? this.trackMesh(art.white.data.getComponentInChildren(MeshRenderer)!.mesh!,false) : this.trackMesh(utils.MeshUtils.createMesh({ positions: Array.from(positions), normals: Array.from(normals),
-                uvs: neutralFrontUV(uv), indices: Array.from(indices) }));
+                uvs: neutralFrontUV(uv!), indices: Array.from(indices) }));
             if(art.variants){
                 const shellSource = art.lowShell ?? mesh;
                 this.uniformBodyMesh = this.paletteShell(shellSource);
@@ -262,13 +275,15 @@ export class MahjongModels {
     /** 单独提取真正的平整牌面；牌身/倒角继续PBR，字面强度不再受光照与选择状态影响。 */
     private splitSurface(mesh:Mesh,front:boolean):Mesh {
         const p=mesh.readAttribute(0,gfx.AttributeName.ATTR_POSITION),n=mesh.readAttribute(0,gfx.AttributeName.ATTR_NORMAL),uv=mesh.readAttribute(0,gfx.AttributeName.ATTR_TEX_COORD),indices=mesh.readIndices(0);
-        if(!p||!n||!uv||!indices)throw new Error('Mahjong face geometry unavailable');
+        if(!p||!n||!indices)throw new Error('Mahjong face geometry unavailable');
         const selected:number[]=[];
         for(let i=0;i<indices.length;i+=3){const a=indices[i],b=indices[i+1],c=indices[i+2],top=p[a*3+1]>.01199&&p[b*3+1]>.01199&&p[c*3+1]>.01199;
             if(top===front)selected.push(a,b,c);
         }
         if(!selected.length)throw new Error('Mahjong front/body surface missing');
-        return this.trackMesh(utils.MeshUtils.createMesh({positions:Array.from(p),normals:Array.from(n),uvs:Array.from(uv),indices:selected}));
+        let uvs:number[];
+        if(uv){uvs=Array.from(uv);}else{uvs=[];for(let i=0;i<p.length;i+=3)uvs.push(p[i]/.028+.5,p[i+2]/.038+.5);}
+        return this.trackMesh(utils.MeshUtils.createMesh({positions:Array.from(p),normals:Array.from(n),uvs,indices:selected}));
     }
 
     /** 中文注释：封闭牌壳全部受光照；小色板取代随Prefab加载的2K不透明字面图集。 */
@@ -575,6 +590,9 @@ export class MahjongModels {
     }
     updateFaceKey(faceBody: MeshRenderer | undefined, key: string): boolean {
         if (!(faceBody instanceof MahjongFaceAtlasRenderer)) return false;
+        if (!this.resolveSpecialRect(key) && !this.art.glyphRects?.has(key) && !MAHJONG_ALL_RECTS[key] && key !== 'zodiac:1') {
+            return false;
+        }
         this.applyInstancedFace(faceBody, key);
         return true;
     }

@@ -5,8 +5,8 @@ import Module,{createRequire}from'node:module';
 import{loadTypeScript}from'./typescript.mjs';
 const require=createRequire(import.meta.url),{ts}=loadTypeScript();
 require.extensions['.ts']=(m,f)=>m._compile(ts.transpileModule(fs.readFileSync(f,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,f);
-class Vec3{constructor(x=0,y=0,z=0){Object.assign(this,{x,y,z});}clone(){return new Vec3(this.x,this.y,this.z);}}
-class Quat{constructor(x=0,y=0,z=0,w=1){Object.assign(this,{x,y,z,w});}}
+class Vec3{constructor(x=0,y=0,z=0){Object.assign(this,{x,y,z});}set(x=0,y=0,z=0){this.x=x;this.y=y;this.z=z;return this;}clone(){return new Vec3(this.x,this.y,this.z);}}
+class Quat{constructor(x=0,y=0,z=0,w=1){Object.assign(this,{x,y,z,w});}set(x=0,y=0,z=0,w=1){this.x=x;this.y=y;this.z=z;this.w=w;return this;}}
 class Node{constructor(name=''){this.name=name;this.children=[];this.components=[];this.isValid=true;this.hasChangedFlags=0;}addChild(n){this.children.push(n);n.scene=this.scene??this;}setWorldPosition(v){this.worldPosition=v;}setWorldRotation(q){this.worldRotation=q;}addComponent(C){const c=new C();c.node=this;this.components.push(c);return c;}getComponentsInChildren(C){return this.components.filter(c=>c instanceof C).concat(this.children.flatMap(n=>n.getComponentsInChildren(C)));}destroy(){this.isValid=false;}}
 class RigidBody{setMask(){}setLinearVelocity(){}setAngularVelocity(){}clearState(){}}
 class BoxCollider{on(){}off(){}}

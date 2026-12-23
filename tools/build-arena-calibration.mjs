@@ -32,7 +32,7 @@ const scripts={};
 for(const name of ['ArenaPage','ArenaButton'])scripts[name]=compress(JSON.parse(fs.readFileSync(path.join(root,'assets/ArenaUI',name+'.ts.meta'))).uuid);
 const art={};
 const Graph=vm.runInNewContext(source.slice(source.indexOf('class Graph {'),source.indexOf('function rankRow('))+'\nGraph',{art,sample,ref,vec,color,navy,white,blue,gold,uuid,scripts});
-const imageTemplate=JSON.parse(fs.readFileSync(path.join(root,'assets/UIRuntime/ArenaV1/Textures/Calibrated/home/mascot.webp.meta')));
+const imageTemplate=JSON.parse(fs.readFileSync(path.join(root,'assets/UIRuntime/ArenaV1/Textures/Calibrated/home/mascot.png.meta')));
 function install(sourceFile,relative,expectedHash){
     const bytes=fs.readFileSync(sourceFile);
     if(expectedHash&&crypto.createHash('sha256').update(bytes).digest('hex')!==expectedHash)throw Error('Art changed: '+sourceFile);

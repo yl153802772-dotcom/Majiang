@@ -651,18 +651,21 @@ export class GameBootstrap extends Component {
                     const authoredHud = this.sceneHud, table = this.tableRoot!;
                     scope.add(CosmeticsLoader.Instance.onBeforeReleaseGameplay(() => {
                         this.applyTableBgOverlay(null);
-                        ownedRoot?.applyCosmetics(null, null, null, null);
+                        ownedRoot?.applyCosmetics(null, null, null, null, null);
+                        this.skyView?.setTileBackSkin(null);
                         this.skyView?.setSpecialTiles(null, null);
                     }));
                     const applyGameplayCosmetics = (): void => {
                         const active = ownedPages?.activeGameplayCosmetics();
                         if (!active) return;
+                        this.skyView?.setTileBackSkin(active.tileBack);
                         this.skyView?.setSpecialTiles(CosmeticsLoader.Instance.currentGameplayAssets?.specialTilesAtlas ?? null, active.blessingSkin);
                         void CosmeticsLoader.Instance.loadGameplaySet(active.tileBack, active.tableBg).then(assets => {
                             if (!current() || !this.tableVisible || !assets) return;
                             const latest = ownedPages?.activeGameplayCosmetics() ?? active;
                             this.applyTableBgOverlay(assets.tableBgFrame);
-                            ownedRoot?.applyCosmetics(assets.tileBackTexture, assets.tileBackPalette, assets.specialTilesAtlas, latest.blessingSkin);
+                            ownedRoot?.applyCosmetics(assets.tileBackTexture, assets.tileBackPalette, assets.specialTilesAtlas, latest.blessingSkin, latest.tileBack);
+                            this.skyView?.setTileBackSkin(latest.tileBack);
                             this.skyView?.setSpecialTiles(assets.specialTilesAtlas, latest.blessingSkin);
                         });
                     };

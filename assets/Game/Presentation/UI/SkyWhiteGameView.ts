@@ -114,6 +114,8 @@ export class SkyWhiteGameView {
     private readonly faces: HudTileFaces | null;
     private readonly slotLocks: {node: Node; button: Button}[] = [];
     private readonly toolBadges: Array<{tool:BoardTool;video:Node;arena:Node;arenaText:Label;global:Node;globalText:Label}> = [];
+    private lastBufferSnapshot: GameSnapshot | null = null;
+    private lastMeldSnapshot: GameSnapshot | null = null;
     private disposed = false;
     private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -287,6 +289,14 @@ export class SkyWhiteGameView {
     }
     bindUiCards(atlas: SpriteAtlas): void {
         this.faces?.bindCompleteAtlas(atlas);
+    }
+    setTileBackSkin(tileBackId: string | null): void {
+        if (!this.faces) return;
+        const before = this.faces.getTileBackSkin();
+        this.faces.setTileBackSkin(tileBackId);
+        if (this.disposed || this.faces.getTileBackSkin() === before) return;
+        if (this.lastBufferSnapshot) this.renderBuffer(this.lastBufferSnapshot);
+        if (this.lastMeldSnapshot) this.renderMeld(this.lastMeldSnapshot);
     }
     setSpecialTiles(atlas: SpriteAtlas | null, equippedBlessing?: EquippedBlessingSkin): void {
         if (equippedBlessing !== undefined) this.equippedBlessing = equippedBlessing;
@@ -505,6 +515,7 @@ export class SkyWhiteGameView {
         }
     }
     renderBuffer(snapshot: GameSnapshot): void {
+        this.lastBufferSnapshot = snapshot;
         this.blocks.forEach((block, i) => {
             const entry = snapshot.buffer[i]; block.node.active = !!entry;
             if (!entry) { block.tiles.forEach(t=>t.clear()); return; }
@@ -525,6 +536,7 @@ export class SkyWhiteGameView {
         });
     }
     renderMeld(snapshot: GameSnapshot): void {
+        this.lastMeldSnapshot = snapshot;
         this.melds.forEach((panel, i) => {
             const meld = snapshot.melds[i]; panel.index.active = !meld;
             if (panel.paper) panel.paper.active = !meld;

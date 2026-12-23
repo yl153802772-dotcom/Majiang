@@ -129,6 +129,10 @@
     "type": "sprite-frame",
     "fixAlphaTransparencyArtifacts": true,
     "hasAlpha": true,
-    "redirect": "2f63a387-8b33-0435-9fb3-ff657f2b3266@6c48a"
+    "redirect": "2f63a387-8b33-0435-9fb3-ff657f2b3266@6c48a",
+    "compressSettings": {
+      "useCompressTexture": true,
+      "presetId": "wechat-astc-5x5-rgba"
+    }
   }
 }

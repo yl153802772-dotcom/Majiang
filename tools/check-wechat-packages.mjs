@@ -12,7 +12,7 @@ const bundleConfig = directory => {
 const limits = { main: 4_000_000, total: 30_000_000 };
 const requiredPaths = {
     'game-home': ['Prefabs/Pages/HomePage', 'Prefabs/Pages/FailurePage', 'Textures/sky_home/spriteFrame'],
-    'game-3d': ['prefabs/white', 'prefabs/characters_1', 'textures/atlases/glyphs_38/texture', 'textures/atlases/legacy_faces'],
+    'game-3d': ['prefabs/white', 'prefabs/shell_low', 'textures/atlases/glyphs_38/texture', 'textures/atlases/legacy_faces'],
     'game-vfx': ['Prefabs/MahjongComboFx', 'Textures/combo_atlas_v6/texture'],
 };
 const { subpackages, openDataContext } = read('game.json');

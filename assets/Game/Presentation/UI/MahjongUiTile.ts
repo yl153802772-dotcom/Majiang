@@ -9,6 +9,40 @@ import { face42UiSize, MAHJONG_CARD_ART_IDS } from '../Table3D/MahjongFaceLayout
 import type { MahjongFaceRect } from '../Table3D/MahjongFaceLayout';
 const { ccclass, property, executeInEditMode } = _decorator;
 
+const DEFAULT_UI_TILE_BACK_ID = 'tile_back_jade';
+interface UiTileBackPalette {
+    readonly back: Color;
+    readonly rim: Color;
+    readonly upper: Color;
+    readonly face: Color;
+}
+const UI_TILE_BACK_PALETTES: Readonly<Record<string, UiTileBackPalette>> = {
+    tile_back_jade: {
+        back: new Color(66, 147, 88, 255),
+        rim: new Color(216, 216, 207, 255),
+        upper: new Color(251, 248, 239, 255),
+        face: new Color(255, 253, 247, 255),
+    },
+    tile_back_white_jade: {
+        back: new Color(146, 174, 182, 255),
+        rim: new Color(216, 228, 230, 255),
+        upper: new Color(246, 250, 250, 255),
+        face: new Color(255, 255, 254, 255),
+    },
+    tile_back_porcelain: {
+        back: new Color(36, 86, 156, 255),
+        rim: new Color(158, 190, 224, 255),
+        upper: new Color(244, 248, 255, 255),
+        face: new Color(252, 254, 255, 255),
+    },
+    tile_back_obsidian_gold: {
+        back: new Color(34, 38, 46, 255),
+        rim: new Color(198, 162, 92, 255),
+        upper: new Color(244, 241, 234, 255),
+        face: new Color(253, 251, 246, 255),
+    },
+};
+
 /** 中文注释：每个页面共享38张牌面，不逐次点击加载；先解绑Sprite再销毁帧。 */
 export class HudTileFaces {
     private readonly scope = new LifecycleScope();
@@ -16,6 +50,7 @@ export class HudTileFaces {
     private completeAtlas?: SpriteAtlas;
     private specialTiles?: SpriteAtlas;
     private flowerSkin: FlowerSkinSet = 'flowers';
+    private tileBackId = DEFAULT_UI_TILE_BACK_ID;
     constructor(textures: ReadonlyMap<string, Texture2D>, readonly atlasV2=false, readonly delivered42=false,
         rects?:ReadonlyMap<string,MahjongFaceRect>, completeAtlas?: SpriteAtlas, specialTiles?: SpriteAtlas) {
         try {
@@ -60,6 +95,12 @@ export class HudTileFaces {
     getFlowerSkin(): FlowerSkinSet {
         return this.flowerSkin;
     }
+    setTileBackSkin(tileBackId: string | null): void {
+        this.tileBackId = tileBackId && UI_TILE_BACK_PALETTES[tileBackId] ? tileBackId : DEFAULT_UI_TILE_BACK_ID;
+    }
+    getTileBackSkin(): string {
+        return this.tileBackId;
+    }
     specialFrame(card: Card): SpriteFrame | null {
         if (!this.specialTiles) return null;
         const frameId = specialTileFrameId(card, this.flowerSkin);
@@ -79,7 +120,8 @@ export class HudTileFaces {
         return frame;
     }
     completeFrame(key: string, width: number, height: number): SpriteFrame | null {
-        if (!this.completeAtlas) return null;
+        // 非默认翠玉牌背时跳过预烘焙绿背整图，改用实时绘制的对应皮肤牌身 + 高清牌面字纹。
+        if (!this.completeAtlas || this.tileBackId !== DEFAULT_UI_TILE_BACK_ID) return null;
         const artId = MAHJONG_CARD_ART_IDS[key];
         if (!artId) return null;
         const size = (width + 'x' + height).replace(/\./g, 'p');
@@ -108,9 +150,10 @@ export class MahjongUiTile extends Component {
     private specialBadgeNode: Node | null = null;
     private specialBadgeLabel: Label | null = null;
     onLoad(): void { this.drawBody(); }
-    private drawBody(festive = false): void {
+    private drawBody(festive = false, tileBackId = DEFAULT_UI_TILE_BACK_ID): void {
         if (!this.body) return;
-        const w = this.tileWidth, h = this.tileHeight, key = w + ':' + h + ':' + (festive ? 'z' : 'n');
+        const skinKey = festive ? 'z' : tileBackId;
+        const w = this.tileWidth, h = this.tileHeight, key = w + ':' + h + ':' + skinKey;
         this.node.getComponent(UITransform)?.setContentSize(w, h);
         if (key === this.drawn) return;
         this.drawn = key;
@@ -118,18 +161,19 @@ export class MahjongUiTile extends Component {
         const rect = (x:number,y:number,width:number,height:number,r:number,c:Color):void => {
             g.fillColor=c; g.roundRect(x,y,width,height,r); g.fill();
         };
-        rect(-w/2,-h/2,w,h,Math.min(9,w*.13),new Color(37,74,107,60));
+        rect(-w/2,-h/2,w,h,Math.min(9,w*.13),new Color(24,38,54,72));
         if (festive) {
             rect(-w/2,-h/2+2,w,h-4,Math.min(9,w*.13),new Color(193,52,40,255));
             rect(-w/2+1,-h/2+h*.09,w-2,h*.88,Math.min(8,w*.12),new Color(236,193,108,255));
             rect(-w/2+2,-h/2+h*.16,w-4,h*.81,Math.min(7,w*.11),new Color(255,244,225,255));
             return;
         }
-        // 与桌面body_palette绿色色块一致，特效/底槽不再沿用旧蓝色牌背。
-        rect(-w/2,-h/2+2,w,h-4,Math.min(9,w*.13),new Color(66,147,88,255));
-        rect(-w/2+1,-h/2+h*.09,w-2,h*.88,Math.min(8,w*.12),new Color(216,216,207,255));
-        rect(-w/2+1,-h/2+h*.16,w-2,h*.82,Math.min(8,w*.12),new Color(251,248,239,255));
-        rect(-w/2+3,-h/2+h*.20,w-6,h*.75,Math.min(7,w*.11),new Color(255,253,247,255));
+        // 同步桌面当前装备的牌背皮肤配色，确保底槽、凑副与吃/碰/杠/胡特效与 3D 牌背完全一致。
+        const palette = UI_TILE_BACK_PALETTES[tileBackId] ?? UI_TILE_BACK_PALETTES[DEFAULT_UI_TILE_BACK_ID];
+        rect(-w/2,-h/2+2,w,h-4,Math.min(9,w*.13),palette.back);
+        rect(-w/2+1,-h/2+h*.09,w-2,h*.88,Math.min(8,w*.12),palette.rim);
+        rect(-w/2+1,-h/2+h*.16,w-2,h*.82,Math.min(8,w*.12),palette.upper);
+        rect(-w/2+3,-h/2+h*.20,w-6,h*.75,Math.min(7,w*.11),palette.face);
     }
     private hideSpecialBadge(): void {
         if (this.specialBadgeNode && isValid(this.specialBadgeNode, true)) this.specialBadgeNode.active = false;
@@ -168,23 +212,26 @@ export class MahjongUiTile extends Component {
         if (!this.body || !this.face) throw new Error('MahjongUiTile serialized bindings incomplete');
         const key=cardKey(card);
         this.tileWidth=width; this.tileHeight=height;
+        const tileBackSkin = faces.getTileBackSkin();
         const special = faces.specialFrame(card);
         if (special) {
             this.hideSpecialBadge();
-            this.body.enabled = false;
-            this.node.getComponent(UITransform)?.setContentSize(width, height);
+            this.body.enabled = true;
+            this.node.active = true;
+            this.drawBody(isZodiacSheep(card), tileBackSkin);
             this.face.sizeMode = Sprite.SizeMode.CUSTOM;
             this.face.trim = false;
             this.face.spriteFrame = special;
-            this.face.node.getComponent(UITransform)!.setContentSize(width, height);
-            this.face.node.setPosition(0, 0, 0);
-            this.face.node.active = this.node.active = true;
+            const w = Math.min(width * 0.84, height * 0.76 * 128 / 160);
+            this.face.node.getComponent(UITransform)!.setContentSize(w, w * 160 / 128);
+            this.face.node.setPosition(0, height * 0.06, 0);
+            this.face.node.active = true;
             return;
         }
         if (isZodiacSheep(card)) {
             this.body.enabled = true;
             this.node.active = true;
-            this.drawBody(true);
+            this.drawBody(true, tileBackSkin);
             this.face.spriteFrame = null;
             this.face.node.active = false;
             this.showSpecialBadge('羊', width, height, true);
@@ -206,7 +253,7 @@ export class MahjongUiTile extends Component {
             return;
         }
         this.body.enabled = true;
-        this.node.active=true; this.drawBody(false);
+        this.node.active=true; this.drawBody(false, tileBackSkin);
         if (fallbackBadge) this.showSpecialBadge(fallbackBadge, width, height, false);
         else this.hideSpecialBadge();
         if(faces.delivered42){

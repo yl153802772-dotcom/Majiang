@@ -13,8 +13,8 @@ import {SHUFFLE_PRESENTATION} from '../../Config/PresentationConfig';
 
 // 中文注释：物理代理采用10倍单位，降低Bullet固定接触余量相对牌面的误差；渲染/规则仍原单位。
 // SUBSTEPS 限制为 2，防止 iOS 卡顿帧触发 8 次连续 WASM 子步造成 CPU 恶性循环。
-const UNIT=10,LIMIT=24,STEP=1/60,SUBSTEPS=2,GROUP=1<<12,MAX_TAP_CHAIN_WAKES=12;
-const QUICK_DEAL_MIN_TILES=108;
+const UNIT=10,LIMIT=32,STEP=1/60,SUBSTEPS=2,GROUP=1<<12,MAX_TAP_CHAIN_WAKES=12;
+const QUICK_DEAL_MIN_TILES=72;
 const AREA=PILE_PLAY_AREA;
 const RADIUS={1:Math.hypot(.5,19/28,6/28),2:Math.hypot(1.015,19/28,6/28)};
 interface Body {tile:EngineTile;node:Node;rigid:RigidBody;collider:BoxCollider;pose:MahjongPilePose;delay:number;age:number;still:number;frozen:boolean;moved:boolean;impactSpeed:number;verified?:boolean;}
@@ -68,10 +68,10 @@ export class EngineMahjongTable {
   if(EngineMahjongTable.live.tables)throw Error('Engine mahjong table already owned');
   this.system=PhysicsSystem.instance;if(PhysicsSystem.PHYSICS_BUILTIN||!this.system?.physicsWorld)throw Error('Engine 3D rigid-body backend unavailable');
   this.before={gravity:this.system.gravity.clone(),auto:this.system.autoSimulation,step:this.system.fixedTimeStep,max:this.system.maxSubSteps};
-  this.material=new PhysicsMaterial();this.material.friction=.65;this.material.restitution=.08;this.material.rollingFriction=.08;this.material.spinningFriction=.08;
-  // 中文注释：接管仅当前牌桌寿命内的步进；退出必须恢复，暂停不积累/追赶。
+  this.material=new PhysicsMaterial();this.material.friction=.88;this.material.restitution=.015;this.material.rollingFriction=.18;this.material.spinningFriction=.18;
+  // 中文注释：接管仅当前牌桌寿命内的步进；退出必须恢复，暂停不积累/追赶。强重力+高摩擦复刻竞品厚重砸落即稳观感。
   this.system.autoSimulation=false;this.system.fixedTimeStep=STEP/2;this.system.maxSubSteps=SUBSTEPS*2;
-  this.system.gravity=new Vec3(-this.normal.x*18*UNIT,-this.normal.y*18*UNIT,-this.normal.z*18*UNIT);
+  this.system.gravity=new Vec3(-this.normal.x*40*UNIT,-this.normal.y*40*UNIT,-this.normal.z*40*UNIT);
   EngineMahjongTable.live.tables++;
  }
  get running(){return this.moving;}
@@ -91,19 +91,33 @@ export class EngineMahjongTable {
   }
   this.opening=opening;this.verifiedDeal=verified;this.preserveLayout=!opening||verified;this.paused=false;
   if(reuse)for(const tile of tiles){const b=this.bodies.get(tile.id)!;b.tile=tile;this.freeze(b);}
-  // 大牌桌沿用108张已使用的接触阻尼、有限唤醒和固定子步收尾，避免180/324张逐轮撞醒拖长开场。
+  // 中文注释：72张及以上即启用快速收尾与有限唤醒；所有开局发牌均限制底层连锁撞散，复刻竞品稳固底盘叠层感。
   this.quickDeal=opening&&tiles.reduce((sum,tile)=>sum+tile.count,0)>=QUICK_DEAL_MIN_TILES;
-  this.limitDealWakes=opening&&(this.quickDeal||tiles.length>=180);
+  this.limitDealWakes=opening;
   if(!reuse){this.root=new Node('EngineMahjongPhysics');this.parent.scene.addChild(this.root);this.buildFloor();}
   const pattern=this.pattern;this.lastBirth=-Infinity;
-  const cues=pattern.plan(tiles.map(t=>({id:t.id,x:t.pose.x,y:t.pose.y}))),byId=new Map(tiles.map(t=>[t.id,t]));
-  // 中文注释：残局重组已有证明层序，按低到高落牌；不能再按外圈顺序打乱它。
+  const cues=pattern.plan(tiles.map(t=>({id:t.id,x:t.pose.x,y:t.pose.y,depth:t.pose.depth}))),byId=new Map(tiles.map(t=>[t.id,t]));
+  // 中文注释：洗牌保留已验证的层序（底层先落、上层后落），同层内按自上而下、由左向右瀑布流波次倾泻，复刻开局洗牌动效。
   if(verified){
-   this.pending=tiles.slice().sort((a,b)=>a.pose.depth-b.pose.depth||a.id.localeCompare(b.id));
+   const cueById=new Map(cues.map(c=>[c.id,c]));
+   const cueRank=new Map(cues.map((c,index)=>[c.id,index]));
+   this.pending=tiles.slice().sort((a,b)=>{
+    const layerA=Math.round(a.pose.depth/26),layerB=Math.round(b.pose.depth/26);
+    if(layerA!==layerB)return layerA-layerB;
+    return (cueRank.get(a.id)??0)-(cueRank.get(b.id)??0)||a.id.localeCompare(b.id);
+   });
    const delays=cues.map(cue=>cue.delay).sort((a,b)=>a-b);
    this.verifiedDuration=(delays[delays.length-1]??0)+SHUFFLE_PRESENTATION.settleSeconds;
-   this.cues=new Map(this.pending.map((tile,index)=>[tile.id,{id:tile.id,
-    delay:delays[index],spin:0,slideX:0,slideY:0}]));
+   this.cues=new Map(this.pending.map((tile,index)=>{
+    const base=cueById.get(tile.id);
+    return[tile.id,{
+     id:tile.id,
+     delay:delays[index],
+     spin:base?.spin??0,
+     slideX:base?.slideX??0,
+     slideY:base?.slideY??0,
+    }];
+   }));
   }else{this.pending=opening?cues.map(c=>byId.get(c.id)!):this.rebuildBirths(tiles);this.cues=new Map(opening?cues.map(c=>[c.id,c]):[]);}
   for(const tile of tiles)tile.apply(tile.pose,false);this.clock=0;this.moving=tiles.length>0;
  }
@@ -134,18 +148,17 @@ export class EngineMahjongTable {
  private dynamicCount(){return this.activeCount;}
  private spawn(tile:EngineTile, atRest=false){
   const goal=tile.pose,cue=atRest?undefined:this.cues.get(tile.id);
-  // 中文注释：参考开场是贴近桌面的短投放。只设出生偏移、轻转与速度，后续完全交给刚体。
-  // 密集外圈保留斜放的出生朝向，避免先衰减角度再被直边碰撞挤成整齐队列。
+  // 中文注释：复刻竞品高落差垂直俯冲发牌：高位出生展现立体透视与厚边体积感，强重力高速砸落即稳。
   const rim=this.quickDeal&&(goal.x<160||goal.x>510||goal.y<260||goal.y>850);
-  const angle=rim?goal.angle+(cue?.spin??0)*.15:goal.angle*.72+(cue?.spin??0)*.40;
+  const angle=rim?goal.angle+(cue?.spin??0)*.12:goal.angle*.85+(cue?.spin??0)*.28;
   // 中文注释：侧牌略偏离竖直，减少落在窄边后长时间慢慢倾倒的尾帧。
   const edgeTilt=cue&&this.quickDeal ? 75 : 90;
   const concealedTilt=tile.concealed==='edge'?edgeTilt:tile.concealed==='back'?180:0;
-  const tilt=tile.concealed?concealedTilt+(cue?.spin??0)*.16:-12+(cue?.spin??0)*.20;
-  const pose=cue&&!this.verifiedDeal?{...containPilePose({...goal,width:goal.width+12,x:goal.x+cue.slideX*.42,y:goal.y+cue.slideY*.42,angle,tilt,rotation:tableRotation(angle,tilt)},tile.count,AREA),width:goal.width}:goal;
+  const tilt=tile.concealed?concealedTilt+(cue?.spin??0)*.12:-14+(cue?.spin??0)*.22;
+  const pose=cue&&!this.verifiedDeal?{...containPilePose({...goal,width:goal.width+12,x:goal.x+cue.slideX*.35,y:goal.y+cue.slideY*.35,angle,tilt,rotation:tableRotation(angle,tilt)},tile.count,AREA),width:goal.width}:goal;
   const w=this.projector.designToWorldScale(pose.width);
   const p=this.projector.designToWorld(pose.x,pose.y,this.floorDepth(pose.y));
-  // 中文注释：只在出生时给高度和角速度；落点、倾倒、反弹全部由引擎求解。
+  // 中文注释：只在出生时给高位、轻俯冲倾角与初速度；落点、微倾与压稳全部由引擎求解。
   const peers: Body[] = [];
   if (!atRest) {
    const baseReach = RADIUS[tile.count] * (pose.width + 12);
@@ -166,25 +179,25 @@ export class EngineMahjongTable {
    let top=p.z+normalRadius/(100*this.normal.z);
    // 中文注释：飞行牌仅是出生占位，不能当承托，否则会逐张抬高后来牌。
    for(const b of peers)if(b.frozen){const w=verticalContactWindow(tileBox({id:b.tile.id,count:b.tile.count,pose:{...b.pose,width:b.pose.width+12}}),birth);if(w)top=Math.max(top,(b.pose.depth+w[1])/100);}
-   z=top+.34+Math.abs(cue.spin)*.004;
+   z=top+.88+Math.abs(cue.spin)*.012;
   }
   for(let attempt=0;!clear&&attempt<9;attempt++,z+=.15){const spawn={...pose,width:pose.width+12,depth:z*100,rotation:[q.x,q.y,q.z,q.w] as const};if(!peers.some(b=>boxesIntersect({id:tile.id,count:tile.count,pose:spawn},{id:b.tile.id,count:b.tile.count,pose:{...b.pose,width:b.pose.width+12}}))){clear=true;break;}}
   if(!clear)return false; // 中文注释：出生点被占用就等下一物理帧，不叠体、不把新牌逐张抬到天上。
   const n=new Node('Body-'+tile.id);n.active=false;this.root!.addChild(n);this.tmpPos.set(p.x*UNIT,p.y*UNIT,z*UNIT);n.setWorldPosition(this.tmpPos);n.setWorldRotation(q);
-  const rigid=n.addComponent(RigidBody);rigid.type=ERigidBodyType.DYNAMIC;rigid.mass=.12*tile.count;rigid.group=GROUP;rigid.allowSleep=true;
-  rigid.linearDamping=cue&&this.quickDeal ? .44 : .35;
-  rigid.angularDamping=cue&&this.quickDeal ? .84 : .72;
+  const rigid=n.addComponent(RigidBody);rigid.type=ERigidBodyType.DYNAMIC;rigid.mass=.16*tile.count;rigid.group=GROUP;rigid.allowSleep=true;
+  rigid.linearDamping=cue ? .36 : .28;
+  rigid.angularDamping=cue ? .88 : .78;
   // 中文注释：保守碰撞壳抵消求解器接触穿透；不放宽规则的实体相交校验。
   const skin=this.projector.designToWorldScale(TABLE_COLLIDER_SKIN);
   const collider=n.addComponent(BoxCollider);this.tmpSize.set((w*(tile.count===2?2.03:1)+skin)*UNIT,(w*38/28+skin)*UNIT,(w*12/28+skin)*UNIT);collider.size=this.tmpSize;collider.sharedMaterial=this.material;
   // 中文注释：形状/尺寸配置好后再激活，避免按默认小盒计算大牌的惯性张量。
-  n.active=true;rigid.mass=.12*tile.count;rigid.sleepThreshold=.18;rigid.setMask(GROUP);rigid.useCCD=false;
-  this.tmpVel.set(cue?Math.max(-.68,Math.min(.68,(goal.x-pose.x)/24))*UNIT:0,(cue?Math.max(-.68,Math.min(.68,(pose.y-goal.y)/24))*UNIT:0)-this.normal.y*.4*UNIT,-this.normal.z*.4*UNIT);
+  n.active=true;rigid.mass=.16*tile.count;rigid.sleepThreshold=.22;rigid.setMask(GROUP);rigid.useCCD=false;
+  this.tmpVel.set(cue?Math.max(-.35,Math.min(.35,(goal.x-pose.x)/24))*UNIT:0,(cue?Math.max(-.35,Math.min(.35,(pose.y-goal.y)/24))*UNIT:0)-this.normal.y*2.60*UNIT,-this.normal.z*2.60*UNIT);
   rigid.setLinearVelocity(this.tmpVel);
   // 中文注释：规则重组是有序摆牌，不是再次洗牌；只固定朝向，接触时仍允许自由让位。
   // 新局完全自由；同局重组按已证明的层序发牌，不继承斜撑，也不把水平接触锁死。
   if(this.preserveLayout){this.tmpFactor.set(this.verifiedDeal?0:1,this.verifiedDeal?0:1,1);rigid.linearFactor=this.tmpFactor;this.tmpFactor.set(0,0,0);rigid.angularFactor=this.tmpFactor;}
-  if(cue)this.tmpAng.set(.48,0,-cue.spin*.057);else this.tmpAng.set(0,0,0);
+  if(cue)this.tmpAng.set(.32,0,-cue.spin*.032);else this.tmpAng.set(0,0,0);
   rigid.setAngularVelocity(this.tmpAng);
   const body: Body = {tile,node:n,rigid,collider,pose:atRest?pose:{...pose,depth:z*100,rotation:[q.x,q.y,q.z,q.w]},delay:0,age:0,still:0,frozen:false,moved:true,impactSpeed:.4,verified:this.verifiedDeal};
   this.activeCount++;
@@ -219,7 +232,7 @@ export class EngineMahjongTable {
     b.rigid.type=ERigidBodyType.DYNAMIC;b.rigid.wakeUp();b.frozen=false;b.moved=false;b.age=0;b.still=0;this.activeCount++;
    }
    let available=true;
-   while(this.pending.length&&this.activeCount<LIMIT&&available&&(!this.opening||this.clock-this.lastBirth>=STEP*2-1e-9)){
+   while(this.pending.length&&this.activeCount<LIMIT&&available&&(!this.opening||this.clock-this.lastBirth>=STEP-1e-9)){
     available=false;
     // 中文注释：出生点暂被占用时允许附近小批次先发，避免一张牌卡住整条发牌队列。
     for(let i=0;i<Math.min(this.preserveLayout?1:12,this.pending.length);i++){
@@ -253,7 +266,7 @@ export class EngineMahjongTable {
     const calm=linSpeed<.18&&angSpeed<.35;
     // 中文注释：接触微抖用迟滞衰减，不能每一个噪声帧都清零而导致高牌堆永不休眠。
     b.still=calm?Math.min(.25,b.still+STEP):Math.max(0,b.still-STEP*2);
-    const stillTime=this.opening&&this.quickDeal ? .14 : .18;
+    const stillTime=this.opening ? (this.quickDeal ? .10 : .13) : .16;
     if((b.rigid.isSleeping||calm&&b.still>stillTime)&&!this.visualOverlap(b)){this.freeze(b);}
     else if(b.rigid.isSleeping&&this.visualOverlap(b)){b.rigid.wakeUp();b.still=0;}
    }
@@ -261,8 +274,8 @@ export class EngineMahjongTable {
   }
   if(!this.pending.length&&!this.wakeQueue.length&&this.activeCount===0){this.moving=false;this.opening=false;this.verifiedDeal=false;return true;}return false;
  }
- /** 证书已验证每个最终承托位。仅洗牌做静态代理＋短落位，牌多时同帧批量发出；
-  * 不占动态刚体预算、不重新撞散证明布局。按前台帧时间推进，低帧率不积累发牌队列。 */
+ /** 证书已验证每个最终承托位。洗牌复用静态代理，执行与开局一致的高速倾泻落牌＋微弹收尾动画，
+  * 不占动态刚体预算、不破坏已证明承托布局，收尾后精确对齐目标 pose。 */
  private updateVerifiedDeal(dt:number):boolean{
   this.clock+=dt;
   while(this.pending.length){
@@ -274,10 +287,34 @@ export class EngineMahjongTable {
    this.bodies.get(tile.id)!.delay=cue.delay;
   }
   const finished=this.clock+1e-9>=this.verifiedDuration;
+  const settle=SHUFFLE_PRESENTATION.settleSeconds;
   for(const b of this.bodies.values()){
    if(!this.revealed.has(b.tile.id))continue;
-   const remaining=finished?0:Math.max(0,1-(this.clock-b.delay)/SHUFFLE_PRESENTATION.settleSeconds);
-   b.pose={...b.tile.pose,depth:b.tile.pose.depth+14*remaining*remaining};
+   const progress=finished?1:Math.min(1,Math.max(0,(this.clock-b.delay)/settle));
+   if(progress>=1){
+    b.pose={...b.tile.pose};
+    b.tile.apply(b.pose,true);
+    continue;
+   }
+   const goal=b.tile.pose,cue=this.cues.get(b.tile.id);
+   const slideX=cue?.slideX??0,slideY=cue?.slideY??0,spin=cue?.spin??0;
+   const dropRatio=0.34,settleEnd=0.72;
+   let x=goal.x,y=goal.y,depth=goal.depth,angle=goal.angle,tilt=goal.tilt;
+   if(progress<dropRatio){
+    // 第一段：高位强重力三次方加速俯冲砸落 + 紧致垂直归位 + 轻微前倾入场角
+    const u=progress/dropRatio,inv=1-u;
+    depth=goal.depth+132*(1-u*u*u);
+    x=goal.x+slideX*0.55*inv*inv;
+    y=goal.y+slideY*0.55*inv*inv;
+    angle=goal.angle+spin*0.55*inv;
+    tilt=goal.tilt+(-15+spin*0.20)*inv;
+   }else if(progress<settleEnd){
+    // 第二段：瓷玉厚重触桌一拍微弹 + 迅速阻尼压稳
+    const v=(progress-dropRatio)/(settleEnd-dropRatio),damp=1-v;
+    depth=goal.depth+Math.sin(v*Math.PI)*damp*damp*4.5;
+    tilt=goal.tilt+Math.sin(v*Math.PI*2)*damp*damp*2.2;
+   }
+   b.pose={...goal,x,y,depth,angle,tilt,rotation:tableRotation(angle,tilt)};
    b.tile.apply(b.pose,true);
   }
   this.system.syncSceneToPhysics();

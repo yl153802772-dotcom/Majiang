@@ -15,11 +15,28 @@ CCEffect %{
       frag: face-fs:frag
       phase: deferred-forward
       propertyIndex: 0
+  - name: jade-shell
+    passes:
+    - vert: shell-vs:vert
+      frag: shell-fs:frag
+      depthStencilState:
+        depthTest: true
+        depthWrite: true
+      properties:
+        mainTexture: { value: white }
+        mainColor: { value: [1, 1, 1, 1], linear: true, editor: { type: color } }
+        albedoScale: { value: [1, 1, 1, 1] }
+        emissive: { value: [0, 0, 0, 1], linear: true, editor: { type: color } }
+        specParams: { value: [76.0, 0.58, 0.18, 0.48] }
+    - vert: shell-vs:vert
+      frag: shell-fs:frag
+      phase: deferred-forward
+      propertyIndex: 0
 }%
 
 CCProgram face-vs %{
   precision highp float;
-  #include <legacy/input>
+  #include <legacy/input-standard>
   #include <builtin/uniforms/cc-global>
   #include <legacy/decode-base>
   #include <legacy/local-batch>
@@ -36,17 +53,18 @@ CCProgram face-vs %{
   #endif
 
   vec4 vert () {
-    vec4 position;
-    CCVertInput(position);
-    mat4 world;
-    CCGetWorldMatrix(world);
+    StandardVertInput In;
+    CCVertInput(In);
+    mat4 matWorld;
+    CCGetWorldMatrix(matWorld);
+    vec4 worldPos = matWorld * In.position;
     #if USE_INSTANCING
       v_uv = (a_texCoord * a_instanced_faceRect.zw + a_instanced_faceRect.xy) / faceAtlas.xy;
     #else
       v_uv = a_texCoord;
     #endif
-    CC_TRANSFER_FOG(world * position);
-    return cc_matProj * (cc_matView * world) * position;
+    CC_TRANSFER_FOG(worldPos);
+    return cc_matProj * (cc_matView * worldPos);
   }
 }%
 
@@ -64,8 +82,84 @@ CCProgram face-fs %{
   vec4 frag () {
     vec4 color = texture(mainTexture, v_uv);
     if (color.a < faceAtlas.z) discard;
+    // 2D 牌面字纹保持纯无光原色，避免高光与漫反射冲淡字迹；光泽仅作用于 3D 牌体（jade-shell）。
     color.rgb = SRGBToLinear(color.rgb);
     CC_APPLY_FOG(color);
     return CCFragOutput(color);
+  }
+}%
+
+CCProgram shell-vs %{
+  precision highp float;
+  #include <legacy/input-standard>
+  #include <builtin/uniforms/cc-global>
+  #include <legacy/decode-base>
+  #include <legacy/local-batch>
+  #include <legacy/fog-vs>
+
+  out vec2 v_uv;
+  out vec3 v_worldPos;
+  out vec3 v_normal;
+
+  vec4 vert () {
+    StandardVertInput In;
+    CCVertInput(In);
+    mat4 matWorld, matWorldIT;
+    CCGetWorldMatrixFull(matWorld, matWorldIT);
+    vec4 worldPos = matWorld * In.position;
+    v_worldPos = worldPos.xyz;
+    v_normal = normalize((matWorldIT * vec4(In.normal, 0.0)).xyz);
+    v_uv = a_texCoord;
+    CC_TRANSFER_FOG(worldPos);
+    return cc_matProj * (cc_matView * worldPos);
+  }
+}%
+
+CCProgram shell-fs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+  #include <legacy/output-standard>
+  #include <legacy/fog-fs>
+
+  uniform JadeShellProps {
+    vec4 mainColor;
+    vec4 albedoScale;
+    vec4 emissive;
+    vec4 specParams;
+  };
+  uniform sampler2D mainTexture;
+  in vec2 v_uv;
+  in vec3 v_worldPos;
+  in vec3 v_normal;
+
+  vec4 frag () {
+    vec4 tex = texture(mainTexture, v_uv);
+    vec3 albedo = SRGBToLinear(tex.rgb) * mainColor.rgb * albedoScale.rgb;
+
+    // 复刻竞品玉瓷体积感与流动高光：主光自左上前方斜打拉开侧壁明暗层次，双层瓷釉高光+暗部补光塑造厚重圆角
+    vec3 N = normalize(v_normal);
+    vec3 V = normalize(cc_cameraPos.xyz - v_worldPos);
+    vec3 L = normalize(vec3(-0.36, 0.44, 0.82));
+    vec3 L2 = normalize(vec3(0.45, -0.55, 0.70));
+    vec3 H = normalize(L + V);
+
+    float ndl = max(dot(N, L), 0.0);
+    float ndlFill = max(dot(N, L2), 0.0);
+    float ndh = max(dot(N, H), 0.0);
+    float ndv = max(dot(N, V), 0.0);
+
+    // 冷调暗部与暖白亮面对比，显著增强立体厚度与牌壁体积感；同时加微量斜向补光避免黑曜皮肤死黑
+    float diffFactor = mix(specParams.w, 1.08, pow(ndl, 0.85) * 0.78 + 0.22);
+    vec3 shadowTint = mix(vec3(0.86, 0.91, 0.97), vec3(1.03, 1.02, 1.00), ndl);
+    vec3 diffuse = albedo * shadowTint * diffFactor + albedo * (ndlFill * 0.10);
+
+    float spec = pow(ndh, specParams.x) * specParams.y;
+    float sheen = pow(ndh, 14.0) * 0.14;
+    float rim = pow(1.0 - ndv, 3.0) * specParams.z;
+
+    vec3 lit = diffuse + emissive.rgb + vec3(1.0, 0.995, 0.98) * (spec + sheen) + vec3(0.92, 0.96, 1.0) * rim;
+    vec4 outColor = vec4(lit, 1.0);
+    CC_APPLY_FOG(outColor);
+    return CCFragOutput(outColor);
   }
 }%

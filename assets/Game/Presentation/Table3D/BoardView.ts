@@ -1,4 +1,4 @@
-import { specialCardName } from '../../Domain/CardTypes';
+import { cardKey, specialCardName } from '../../Domain/CardTypes';
 import {EngineMahjongTable} from './EngineMahjongTable';
 import {MahjongGeometry} from '../../Domain/MahjongGeometry';
 import type {MahjongPilePose} from '../../Domain/MahjongGeometry';
@@ -553,8 +553,9 @@ export class BoardView {
                 slot=this.flightPool.joined={node,card};
                 root=node;pooled=true;
             } else if(slot.card.faceBodies.length===2
-                &&models.updateFaceKey(slot.card.faceBodies[0],entry.definition.cards[0].suit+entry.definition.cards[0].rank)
-                &&models.updateFaceKey(slot.card.faceBodies[1],entry.definition.cards[1].suit+entry.definition.cards[1].rank)){
+                &&models.updateFaceKey(slot.card.faceBodies[0],cardKey(entry.definition.cards[0]))
+                &&models.updateFaceKey(slot.card.faceBodies[1],cardKey(entry.definition.cards[1]))){
+                slot.card.body.setSharedMaterial(models.bodyMaterialFor(entry.definition.cards),0);
                 root=slot.node;pooled=true;
             }
             if(root&&slot){slot.card.root.setScale(scale,scale,scale);}
@@ -567,7 +568,8 @@ export class BoardView {
                 card.edgeNode.active=false;card.shadowNode.active=false;applyLayer(node);
                 slot=this.flightPool.single={node,card};
                 root=node;pooled=true;
-            } else if(models.updateFaceKey(slot.card.faceBody,entry.definition.cards[0].suit+entry.definition.cards[0].rank)){
+            } else if(models.updateFaceKey(slot.card.faceBody,cardKey(entry.definition.cards[0]))){
+                slot.card.body.setSharedMaterial(models.bodyMaterialFor([entry.definition.cards[0]]),0);
                 root=slot.node;pooled=true;
             }
             if(root&&slot){slot.card.root.setScale(scale,scale,scale);}

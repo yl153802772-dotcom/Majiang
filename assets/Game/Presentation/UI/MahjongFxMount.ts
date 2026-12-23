@@ -1,9 +1,10 @@
-import { isValid, Node, Prefab, instantiate, Camera, RenderTexture, Texture2D, Color, SpriteFrame, Rect, Size, director, Director } from 'cc';
+import { isValid, Node, Prefab, instantiate, Camera, RenderTexture, Texture2D, Color, SpriteAtlas, SpriteFrame, Rect, Size, director, Director } from 'cc';
 import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
 import { ResManager } from '../../../Framework/Core/ResManager';
 import { MahjongModels } from '../Table3D/MahjongModels';
 import type { MahjongArt } from '../Table3D/MahjongModels';
 import { ALL_CARDS } from '../../Domain/CardTypes';
+import type { FlowerSkinSet } from '../../Domain/SpecialTileSkin';
 import { HudTileFaces } from './MahjongUiTile';
 import { MahjongComboFx } from './MahjongComboFx';
 import { MahjongFxEventBridge } from './MahjongFxEventBridge';
@@ -28,7 +29,17 @@ export async function mountMahjongComboFx(parent: Node, art: MahjongArt, owner: 
         parent.addChild(node); fx.bindFaces(faces);fx.bindRenderedCards(rendered);
         const bridge = new MahjongFxEventBridge(fx);
         scope.add(() => bridge.dispose());
-        return { fx, bridge, node, dispose: (): void => scope.dispose() };
+        const setSpecialTiles = (atlas: SpriteAtlas | null, flowerSkin: FlowerSkinSet): void => {
+            if (!scope.isActive) return;
+            if (!atlas && fx.isValid !== false) fx.cancelAll();
+            faces.setSpecialTiles(atlas);
+            faces.setFlowerSkin(flowerSkin);
+        };
+        const setTileBackSkin = (tileBackId: string | null): void => {
+            if (!scope.isActive) return;
+            faces.setTileBackSkin(tileBackId);
+        };
+        return { fx, bridge, node, setSpecialTiles, setTileBackSkin, dispose: (): void => scope.dispose() };
     } catch (error) { throw scope.rollback(error); }
 }
 

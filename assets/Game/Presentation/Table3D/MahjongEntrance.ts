@@ -102,22 +102,35 @@ export function createMahjongEntrance(style:MahjongEntranceStyle):MahjongEntranc
 }
 
 /** 中文注释：发牌顺序策略只描述表现，不重排牌池或决定游戏规则；可替换为其他开场。 */
-export interface MahjongDealTarget {readonly id:BlockID;readonly x:number;readonly y:number;}
+export interface MahjongDealTarget {readonly id:BlockID;readonly x:number;readonly y:number;readonly depth?:number;}
 export interface MahjongDealCue {readonly id:BlockID;readonly delay:number;readonly spin:number;readonly slideX:number;readonly slideY:number;}
 export interface MahjongDealPattern {plan(targets:readonly MahjongDealTarget[]):readonly MahjongDealCue[];}
-/** 录屏参考：左下起步，沿底边→右边→顶边→左边绕外圈，再向中心填充。 */
+/** 复刻竞品分层瀑布流铺牌：底层→中层→顶层逐层推进，每层内自上而下、由左向右高速倾泻落定。 */
 export class PerimeterMahjongDeal implements MahjongDealPattern {
-    // 中文注释：逐张间隔比上版缩短约20%，保留外圈到中央的节奏；实际出生仍受物理占位与24活动体上限限制。
-    constructor(private readonly span=(count:number)=>Math.max(0,count-1)*(count<=12?.12:count<=36?.08:count<=72?.06:count<=144?.044:.036)){}
+    // 中文注释：10张约0.65s，72张约1.85s，100张约2.08s（每张间隔>=0.020s），贴合竞品高速密集麻将雨节奏。
+    constructor(private readonly span=(count:number)=>Math.max(0,count-1)*(count<=12?.072:count<=36?.042:count<=72?.026:count<=144?.021:.020)){}
     plan(targets:readonly MahjongDealTarget[]):readonly MahjongDealCue[]{
         if(!targets.length)return[];
-        const xs=targets.map(t=>t.x),ys=targets.map(t=>t.y),cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2;
-        const rx=Math.max(1,(Math.max(...xs)-Math.min(...xs))/2),ry=Math.max(1,(Math.max(...ys)-Math.min(...ys))/2);
-        const ordered=targets.map(t=>{const u=(t.x-cx)/rx,v=(t.y-cy)/ry,r=Math.max(Math.abs(u),Math.abs(v)),ring=r>.66?0:r>.33?1:2;
-            const edge=v>=Math.abs(u)?(u+1)/2:u>=Math.abs(v)?1+(1-v)/2:-v>=Math.abs(u)?2+(1-u)/2:3+(v+1)/2;
-            return{t,ring,edge};
-        }).sort((a,b)=>a.ring-b.ring||a.edge-b.edge||a.t.id.localeCompare(b.t.id));
+        const xs=targets.map(t=>t.x),ys=targets.map(t=>t.y);
+        const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
+        const cx=(minX+maxX)/2,rx=Math.max(1,(maxX-minX)/2),spanX=Math.max(1,maxX-minX),spanY=Math.max(1,maxY-minY);
+        const ordered=targets.map(t=>{
+            const layer=Math.round((t.depth??0)/26);
+            const ny=(t.y-minY)/spanY,nx=(t.x-minX)/spanX;
+            const band=Math.min(5,Math.floor(ny*6));
+            const wave=band*1.25+nx+ny*0.15;
+            return{t,layer,wave};
+        }).sort((a,b)=>a.layer-b.layer||a.wave-b.wave||a.t.id.localeCompare(b.t.id));
         const duration=this.span(targets.length);
-        return ordered.map(({t},i)=>{const prev=ordered[Math.max(0,i-1)].t,dx=prev.x-t.x,dy=prev.y-t.y,d=Math.max(1,Math.hypot(dx,dy));return{id:t.id,delay:targets.length===1?0:i/(targets.length-1)*duration,spin:(i%2?1:-1)*(10+i%4*4),slideX:dx/d*30,slideY:dy/d*30-14};});
+        return ordered.map(({t},i)=>{
+            const normX=(t.x-cx)/rx;
+            return{
+                id:t.id,
+                delay:targets.length===1?0:i/(targets.length-1)*duration,
+                spin:(i%2?1:-1)*(3+(i%4)*1.8),
+                slideX:-normX*6+((i%3)-1)*3,
+                slideY:-16-(i%3)*4,
+            };
+        });
     }
 }

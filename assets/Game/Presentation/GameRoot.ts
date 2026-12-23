@@ -135,6 +135,9 @@ export class GameRoot {
     private comboFx: Awaited<ReturnType<typeof mountMahjongComboFx>> | null = null;
     private readonly comboMeldTarget: GameRootOptions['comboMeldTarget'];
     private comboScope?: LifecycleScope;
+    private specialTilesAtlas: SpriteAtlas | null = null;
+    private equippedBlessing: EquippedBlessingSkin = null;
+    private tileBackId: string | null = null;
     private settlements:MahjongSettlement[]=[];
     private get settlement():MahjongSettlement|null{return this.settlements[0]??null;}
     private get readyForInput():boolean{return this.boardView.canSelect??!this.boardView.isOpening;}
@@ -254,6 +257,8 @@ export class GameRoot {
             mounted.node.setSiblingIndex(this.contentRoot.children.indexOf(this.resultView.node));
             mounted.bridge.setSession(this.currentSessionId);
             mounted.bridge.setPaused(this.paused);
+            mounted.setTileBackSkin(this.tileBackId);
+            this.syncSpecialTiles();
         } catch(error) {
             if(!scope.isActive)return;
             this.comboFx=null;
@@ -280,6 +285,7 @@ export class GameRoot {
             this.audioPrompts.reset();
             this.currentSessionId = initial.sessionId;
             this.comboFx?.bridge.setSession(this.currentSessionId);
+            this.syncSpecialTiles(initial);
             this.touchPerformance.reset(this.currentSessionId);
             view.on('canvas-resize', this.resizeHandler);
             this.lifetime.add(() => { if (view && typeof view.off === 'function') view.off('canvas-resize', this.resizeHandler); });
@@ -615,15 +621,24 @@ export class GameRoot {
         catch(error){ console.error('[COMBO-FX] Round cleanup failed',error); }
     }
 
-    /** 应用局内 3D 牌背纹样与特色牌图集；离桌释放时传 null 还原默认贴图并解绑引用。 */
-    applyCosmetics(tileBackTexture: Texture2D | null, tileBackPalette: Texture2D | null, specialTilesAtlas: SpriteAtlas | null, equippedBlessing: EquippedBlessingSkin): void {
+    /** 应用局内 3D 牌背纹样、特效牌背皮肤与特色牌图集；离桌释放时传 null 还原默认贴图并解绑引用。 */
+    applyCosmetics(tileBackTexture: Texture2D | null, tileBackPalette: Texture2D | null, specialTilesAtlas: SpriteAtlas | null, equippedBlessing: EquippedBlessingSkin, tileBackId?: string | null): void {
+        this.specialTilesAtlas = specialTilesAtlas;
+        this.equippedBlessing = equippedBlessing;
+        this.tileBackId = tileBackId ?? null;
         const artwork = this.boardResources.artwork;
-        if (!artwork) return;
-        artwork.setTileBackSkin(tileBackTexture, tileBackPalette);
-        const snap = this.currentSnapshot ?? this.session?.getSnapshot();
+        if (artwork) artwork.setTileBackSkin(tileBackTexture, tileBackPalette);
+        this.comboFx?.setTileBackSkin(this.tileBackId);
+        this.syncSpecialTiles();
+    }
+
+    private syncSpecialTiles(snapshot?: GameSnapshot | null): void {
+        const snap = snapshot ?? this.currentSnapshot ?? this.session?.getSnapshot();
         const tileCount = snap?.generation?.tileCount ?? snap?.audit.totalTileCount ?? 0;
         const seed = snap?.generation?.seed ?? 0;
-        artwork.setSpecialTiles(specialTilesAtlas, resolveFlowerSkin(tileCount, seed, equippedBlessing));
+        const flowerSkin = resolveFlowerSkin(tileCount, seed, this.equippedBlessing);
+        this.boardResources.artwork?.setSpecialTiles(this.specialTilesAtlas, flowerSkin);
+        this.comboFx?.setSpecialTiles(this.specialTilesAtlas, flowerSkin);
     }
 
     trimMemory(aggressive: boolean): void {
@@ -726,6 +741,7 @@ export class GameRoot {
             this.currentSessionId = snapshot.sessionId;this.flyingId=null;this.settlements=[];this.resetMeldLanding?.();
             this.lastCollisionCount=0;
             this.comboFx?.bridge.setSession(snapshot.sessionId);
+            this.syncSpecialTiles(snapshot);
         }
         if (this.currentSnapshot?.sessionId === snapshot.sessionId && result.events.some(e => e.kind === 'ultimate-resolved')) {
             const remaining = new Set(snapshot.board.map(b => b.definition.id));

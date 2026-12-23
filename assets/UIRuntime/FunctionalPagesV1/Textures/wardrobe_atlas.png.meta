@@ -40,7 +40,7 @@
     "redirect": "27f14bd4-08c5-43ec-b4ce-daed5d5efdaa@6c48a",
     "compressSettings": {
       "useCompressTexture": true,
-      "presetId": "wechat-astc-6x6-rgba"
+      "presetId": "wechat-astc-5x5-rgba"
     }
   }
 }

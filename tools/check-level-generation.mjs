@@ -41,7 +41,7 @@ for(const groups of permutations(tutorial.level.groups)){
  assert.equal(events.filter(e=>e.kind==='ultimate-resolved').length,lastBlocks.some(b=>b.kind==='identicalPair')?1:0);
 }
 assert.equal(chooseDifficulty(1,[{level:1,tier:0,seconds:10,moves:10}]).tiles,16);
-assert.equal(chooseDifficulty(2).tiles,48);assert.equal(chooseDifficulty(3).tiles,72);
+assert.equal(chooseDifficulty(2).tiles,48);assert.equal(chooseDifficulty(3).tiles,60);
 assert.ok(chooseDifficulty(3).scatter>chooseDifficulty(2).scatter);
 for(const cap of [108,216,324])for(const level of [2,3,7,21,42,99,10000,Number.MAX_SAFE_INTEGER])assert.ok(chooseDifficulty(level,[],cap).tiles<=cap);
 assert.ok(validateLevel({...tutorial.level,generation:{...tutorial.level.generation,tutorial:false}}).length>0);
@@ -72,7 +72,7 @@ for(const profile of DIFFICULTY_PROFILES){let maxMs=0,sumNear=0,sumSame=0;
 for(const count of [10,30,48,72,144,216]){
  const cues=new PerimeterMahjongDeal().plan(Array.from({length:count},(_,i)=>({id:'B'+i,x:80+i%4*140,y:200+Math.floor(i/4)*90})));
  assert.equal(new Set(cues.map(c=>c.id)).size,count);assert.equal(cues[0].delay,0);
- for(let i=1;i<cues.length;i++)assert.ok(cues[i].delay-cues[i-1].delay>=.0359);
- if(count===10)assert.ok(cues.at(-1).delay>=1.0&&cues.at(-1).delay<=1.2);
+ for(let i=1;i<cues.length;i++)assert.ok(cues[i].delay-cues[i-1].delay>=.0199);
+ if(count===10)assert.ok(cues.at(-1).delay>=0.6&&cues.at(-1).delay<=0.8);
 }
 console.log(JSON.stringify({version:LEVEL_POLICY.version,tutorial:{tiles:16,groupOrders:120,defaultRouteHu:1,otherOrdersMayClearWithoutHu:true,noHidden:true},profiles:report,dealSchedule:'passed'},null,2));

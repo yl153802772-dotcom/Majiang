@@ -7,7 +7,7 @@
  * - 关闭弹窗时调用 CosmeticsLoader.releaseUiCosmetics() 释放所有衣橱与图集显存。
  */
 
-import { BlockInputEvents, Color, Graphics, Label, Node, Prefab, Sprite, SpriteFrame, UITransform, instantiate, isValid } from 'cc';
+import { BlockInputEvents, Color, Graphics, Label, Node, Prefab, Sprite, SpriteAtlas, SpriteFrame, UITransform, instantiate, isValid } from 'cc';
 import { LifecycleScope } from '../../../Framework/Kernel/LifecycleScope';
 import { ResManager } from '../../../Framework/Core/ResManager';
 import { CosmeticsLoader } from '../CosmeticsLoader';
@@ -45,7 +45,7 @@ export class CosmeticsModal {
     private readonly root: Node;
     private readonly resourceScope: LifecycleScope;
     private readonly fallbackRoot: Node;
-    private readonly tabNodes = new Map<CosmeticSlot, { node: Node; bg?: Graphics; activeArt?: Node; label: Label }>();
+    private readonly tabNodes = new Map<CosmeticSlot, { node: Node; bg?: Graphics; activeArt?: Node; label: Label; artText?: Sprite }>();
     private previewSprite: Sprite;
     private previewFallback: Label;
     private previewTitle: Label;
@@ -56,6 +56,7 @@ export class CosmeticsModal {
     private readonly actionBg: Graphics;
     private actionLabel: Label;
     private actionSprite: Sprite | null = null;
+    private actionTrialArt: Node | null = null;
     private playIcon: Node | null = null;
     private readonly itemBackgrounds: Sprite[] = [];
     private readonly styles = new Map<string, SpriteFrame>();
@@ -186,10 +187,21 @@ export class CosmeticsModal {
     private async loadPrefab(loading: Node): Promise<void> {
         let candidate: Node | null = null;
         try {
-            const handle = await ResManager.Instance.acquire('Prefabs/Pages/CosmeticsPage', Prefab, {
-                bundle: 'game-home', scope: this.resourceScope, timeoutMs: 10000, evictWhenUnused: true,
-            });
+            const [handle, atlasHandle] = await Promise.all([
+                ResManager.Instance.acquire('Prefabs/Pages/CosmeticsPage', Prefab, {
+                    bundle: 'game-home', scope: this.resourceScope, timeoutMs: 10000, evictWhenUnused: true,
+                }),
+                ResManager.Instance.acquire('Textures/wardrobe_atlas', SpriteAtlas, {
+                    bundle: 'game-home', scope: this.resourceScope, timeoutMs: 10000, evictWhenUnused: true,
+                }).catch(() => null),
+            ]);
             if (!this.scope.isActive || this.disposed) return;
+            const wardrobeAtlas = atlasHandle?.value ?? null;
+            const atlasFrame = (name: string): SpriteFrame | null => {
+                const f = wardrobeAtlas?.getSpriteFrame(name) ?? wardrobeAtlas?.getSpriteFrame(name + '.png') ?? null;
+                if (f) f.packable = false;
+                return f;
+            };
             candidate = instantiate(handle.value);
             const content = candidate.getChildByName('Content');
             const requireNode = (p: string): Node => {
@@ -257,9 +269,47 @@ export class CosmeticsModal {
             this.actionSprite = action; this.playIcon = playIcon; this.gridRoot = grid;
             this.itemBackgrounds.push(...backgrounds);
             palette.forEach(p => this.styles.set(p.name, p.frame));
+            // 顶部主标题「云端装扮」已精修合入 wardrobe_title_plaque，隐藏系统字体叠加
+            requireLabel('Title').node.active = false;
+            // 替换关闭按钮为匹配设计稿的圆金边玉面 × 切图
+            const closeArt = atlasFrame('wardrobe_btn_close');
+            const closeBg = content?.getChildByPath('Art/CloseBackground')?.getComponent(Sprite);
+            if (closeArt && closeBg) {
+                closeBg.spriteFrame = closeArt;
+                const closeLbl = close.getChildByName('Label');
+                if (closeLbl) closeLbl.active = false;
+            }
+            // 替换底部固定提示为艺术字切图
+            const footerArt = atlasFrame('wardrobe_text_footer_hint');
+            if (footerArt) {
+                const footerLbl = footer.getComponent(Label);
+                if (footerLbl) footerLbl.enabled = false;
+                const fn = createUiNode(footer, 'FooterArt', 196, 32);
+                const fs = fn.addComponent(Sprite);
+                fs.sizeMode = Sprite.SizeMode.CUSTOM; fs.trim = false; fs.spriteFrame = footerArt;
+            }
+            // 底部蓝金试用按钮固定艺术字切图
+            const trialArt = atlasFrame('wardrobe_text_trial_btn');
+            if (trialArt) {
+                const tn = createUiNode(actionNode, 'TrialTextArt', 334, 52);
+                tn.setPosition(16, 2, 0);
+                const ts = tn.addComponent(Sprite);
+                ts.sizeMode = Sprite.SizeMode.CUSTOM; ts.trim = false; ts.spriteFrame = trialArt;
+                tn.active = false;
+                this.actionTrialArt = tn;
+            }
             this.tabNodes.clear();
             tabs.forEach(({ slot, node, label, art }) => {
-                this.tabNodes.set(slot, { node, label, activeArt: art });
+                let artText: Sprite | undefined;
+                const tf = atlasFrame('wardrobe_tab_text_' + slot);
+                if (tf) {
+                    label.node.active = false;
+                    const an = createUiNode(node, 'ArtText', tf.originalSize.width, tf.originalSize.height);
+                    const sp = an.addComponent(Sprite);
+                    sp.sizeMode = Sprite.SizeMode.CUSTOM; sp.trim = false; sp.spriteFrame = tf;
+                    artText = sp;
+                }
+                this.tabNodes.set(slot, { node, label, activeArt: art, artText });
                 node.on(Node.EventType.TOUCH_END, () => { if (!this.busy && this.activeSlot !== slot) this.selectSlot(slot); });
             });
             sprite.node.parent!.on(Node.EventType.TOUCH_END, () => this.retryPreview());
@@ -359,7 +409,9 @@ export class CosmeticsModal {
             const active = slot === this.activeSlot;
             if (tab.activeArt) tab.activeArt.active = active;
             else if (tab.bg) drawPanel(tab.bg, 112, 48, active ? '#4EA8F0' : '#E3F2FF', active ? '#257EC8' : '#A9D2F2', 16);
-            tab.label.color = hexColor(active ? '#FFFFFF' : '#1E4C7C');
+            const tint = hexColor(active ? '#FFFFFF' : '#1E4C7C');
+            tab.label.color = tint;
+            if (tab.artText) tab.artText.color = tint;
         }
 
         // 刷新 2×3 列表卡片
@@ -408,7 +460,7 @@ export class CosmeticsModal {
                     ? '已装备'
                     : unlocked
                         ? '已解锁'
-                        : '未解锁 · 可视频试用';
+                        : '未解锁';
             const tagColor = isTrial
                 ? '#B06A12'
                 : isEffective
@@ -423,7 +475,7 @@ export class CosmeticsModal {
 
             if (selected) {
                 const diamond = createLabelNode(card, 'SelectedDiamond', '◆', 17, hexColor('#C78A24'), 20, 28);
-                diamond.cacheMode = Label.CacheMode.NONE; diamond.node.setPosition(-120, 14, 0);
+                diamond.cacheMode = Label.CacheMode.NONE; diamond.node.setPosition(-120, 0, 0);
             }
             card.on(Node.EventType.TOUCH_END, () => {
                 if (!this.busy) this.selectItem(item.id);
@@ -439,14 +491,17 @@ export class CosmeticsModal {
 
         this.previewTitle.string = def.name;
         this.previewStatus.string = isTrial
-            ? `状态：限时试用中（剩余 ${trial!.remainingRounds} 局）`
+            ? `试用中 · 剩 ${trial!.remainingRounds} 局`
             : isEffective
-                ? '状态：当前已装备'
+                ? '当前已装备'
                 : unlocked
-                    ? '状态：已解锁（可随时装备）'
-                    : '状态：未解锁（可看视频免费试用 3 局）';
+                    ? '已解锁 · 可随时装备'
+                    : `未解锁 · 可视频试用 ${COSMETIC_TRIAL_ROUNDS} 局`;
         this.previewHint.string = `解锁条件：${def.unlockHint}`;
+        const showTrialArt = !this.busy && !isTrial && !unlocked && !!this.actionTrialArt;
         if (this.playIcon) this.playIcon.active = !this.busy && !isTrial && !unlocked;
+        if (this.actionTrialArt) this.actionTrialArt.active = showTrialArt;
+        this.actionLabel.node.active = !showTrialArt;
 
         if (this.busy) {
             this.paintAction('#D5E5F4', '#9EBBD6', 'disabled');
@@ -459,7 +514,7 @@ export class CosmeticsModal {
         } else if (isEffective && unlocked) {
             this.paintAction('#DCEAF7', '#A5C7E4', 'disabled');
             this.actionLabel.string = '当前已装备';
-            this.actionLabel.color = hexColor('#466A8E');
+            this.actionLabel.color = hexColor('#2C557E');
         } else if (unlocked) {
             this.paintAction('#4CA9F2', '#1F7BC8', 'blue');
             this.actionLabel.string = '装备此装扮';
@@ -524,15 +579,19 @@ export class CosmeticsModal {
             return;
         }
 
-        // 按原图比例自适应 188×188 预览框，避免桌布/榜纹拉伸变形
+        // 牌背按麻将竖牌比例(142×182)展示，其余按原图比例自适应 188×188 预览框
         const orig = frame.originalSize;
-        const maxW = 188;
-        const maxH = 188;
-        const scale = orig.width > 0 && orig.height > 0 ? Math.min(maxW / orig.width, maxH / orig.height) : 1;
-        this.previewSprite.node.getComponent(UITransform)!.setContentSize(
-            Math.max(24, orig.width * scale),
-            Math.max(24, orig.height * scale),
-        );
+        if (this.activeSlot === 'tileBack') {
+            this.previewSprite.node.getComponent(UITransform)!.setContentSize(142, 182);
+        } else {
+            const maxW = 188;
+            const maxH = 188;
+            const scale = orig.width > 0 && orig.height > 0 ? Math.min(maxW / orig.width, maxH / orig.height) : 1;
+            this.previewSprite.node.getComponent(UITransform)!.setContentSize(
+                Math.max(24, orig.width * scale),
+                Math.max(24, orig.height * scale),
+            );
+        }
         this.previewSprite.spriteFrame = frame;
         this.previewFallback.node.active = false;
     }

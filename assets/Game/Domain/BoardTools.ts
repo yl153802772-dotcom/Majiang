@@ -291,12 +291,24 @@ function redealCandidate(position: RulesPosition, seed: number, concealed?: Conc
     const routed = new Set(route);
     const ordered = randomOrder(board.filter(block => !routed.has(block.definition.id)), random)
         .concat(route.slice().reverse().map(id => byId.get(id)!));
-    const seats = randomOrder(SEATS, random);
+    // 改为全桌面 2D R2 塑料常数低差异散点 + 自然扰动，彻底消除对角线带状聚拢并保持可解证明不破。
+    const padX = 64, padYTop = 60, padYBot = 64;
+    const minX = AREA.left + padX, maxX = AREA.right - padX;
+    const minY = AREA.top + padYTop, maxY = AREA.bottom - padYBot;
+    const spanX = Math.max(80, maxX - minX), spanY = Math.max(120, maxY - minY);
+    const phiX = 0.7548776662466927, phiY = 0.5698402909980532;
+    const baseU = random(), baseV = random();
     const raw = ordered.map((block, index) => {
-        const seat = seats[index % seats.length], count = block.definition.cards.length as 1 | 2;
+        const count = block.definition.cards.length as 1 | 2;
         const hidden = concealedOnBoard(position, block, concealed);
-        const tilt = hidden === 'back' ? 180 : hidden === 'edge' ? 90 : 0;
-        const pose = upright(seat.x + (random() - .5) * 46, seat.y + (random() - .5) * 62, (random() - .5) * 40, count, tilt);
+        // 独立 2D R2 准随机步进叠加随机扰动：全桌面均匀铺满、自然微斜（±22°），无对角线斜排。
+        const u = (baseU + index * phiX + (random() - .5) * 0.16 + 1) % 1;
+        const v = (baseV + index * phiY + (random() - .5) * 0.16 + 1) % 1;
+        const x = minX + u * spanX;
+        const y = minY + v * spanY;
+        const angle = (random() - .5) * 44;
+        const tilt = hidden === 'back' ? 180 : hidden === 'edge' ? 90 : (random() - .5) * 10;
+        const pose = upright(x, y, angle, count, tilt);
         return { id: block.definition.id, count, order: index, pose: containPilePose({ ...pose, width: pose.width + TABLE_COLLIDER_SKIN }, count, AREA) };
     });
     const poses = new Map(supportPlan(raw, false, undefined, TABLE_VIEW_TILT).tiles.map(tile =>

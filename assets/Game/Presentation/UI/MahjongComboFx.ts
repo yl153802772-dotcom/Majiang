@@ -113,7 +113,9 @@ export class MahjongComboFx extends Component {
         });
     }
     private card(tile:MahjongUiTile,card:NonNullable<ComboFxRequest['cards'][number]>,w=92,h=120):void{
-        tile.setCard(card,this.faces!,w,h);const rendered=this.renderedCards.get(card.suit+':'+card.rank);
+        tile.setCard(card,this.faces!,w,h);
+        if(this.faces?.specialFrame(card)||this.faces?.fallbackSpecialGlyph(card))return;
+        const rendered=this.renderedCards.get(card.suit+':'+card.rank);
         if(rendered&&isValid(rendered,true)&&isValid(rendered.texture,true)&&tile.face){tile.hideBodyForModel();tile.face.spriteFrame=rendered;tile.face.node.setPosition(0,0,0);tile.face.node.getComponent(UITransform)!.setContentSize(w*136/92,h*204/120);}
     }
     getDebugInfo(){return{active:this.clock.activeCount,capacity:this.voices.length,paused:this.clock.paused,jobs:this.clock.slots.filter(j=>j!==null).map(j=>({kind:j!.request.kind,age:j!.age}))};}
